@@ -290,3 +290,107 @@ Failed / discarded attempts:
   ~130: Postgres answered `could not extend file ...: Read-only file system` and then the Docker
   daemon went away (host disk at 99 %, 13 GiB free). The snapshot row comes from the interactive run
   just before it (same build and configuration, 200 rounds).
+
+## 2026-11-28 · Ports · Go port of the v2 search · local-m3max
+`ports/go` (Go 1.23.5, standard library only). Raw outputs in `docs/results/ports/`. Golden data
+from `GoldenExport` (catalog `DatasetSpec.benchmark(10,100,1000)`, 1,110 hotels, 900 requests).
+
+**Correctness: 900/900 requests equal, 212,107/212,107 result lines**, on the first run of the
+golden test. Line-by-line port of `SearchEngine` + `Rules` over the same packed arrays (`hdr []int32`,
+`cal []int16`, `masks`/`bits []uint64`). Also checked: the Go port of `SplittableRandom` +
+`RequestMix` regenerates `requests.csv` exactly (so the benchmark uses the Java requests), 0 allocs
+per search (`testing.AllocsPerRun`), a `ZCBI` event applied copy-on-write and swapped through
+`atomic.Pointer`. No bugs to debug; the places that needed care: Java masks shift counts (`1L << n`
+uses `n & 63`, Go gives 0 for n ≥ 64: `anySet` masks explicitly), `Math.floorMod` for weekdays, Java
+`byte` is signed (`int8`), `NOT_SELLABLE` is `Integer.MAX_VALUE`.
+
+**Golden-data coverage (mutation check on the Go code).** Mutations that the golden set catches:
+tie-break reversed (201/900 requests differ), release checked on arrival only (2/900). Mutations
+it does **not** catch: free-night tie-break (`<=` → `<`), weekday of an epoch day off by one
+(weekday packages), percent offer rounding half-up → truncation. Pruning off (both bounds) gives
+identical results (as it must) in ~2× the time. Suggestion: add requests to `GoldenExport` that hit
+weekday packages, free nights with ties and percent rounding before trusting the Rust/C ports.
+
+**Format ambiguity (not a bug):** the `SnapshotCodec` javadoc says `u16 version`, the code writes a
+4-byte int; the Go decoder follows the code. Arrays are `u32` length + elements (also for `boolean[]`,
+1 byte each) and the decoder checks for trailing bytes.
+
+**Latency per search, 1 core, 7 nights, 2 adults** (same catalog, same 4,096 requests per destination;
+machine loaded by other agents, `uptime` load 5.5–9.4 on 14 cores, so ±30 % at 1000 hotels):
+
+| destination | Go mean / p50 / p99 µs | Go searches/s | Java same run mean / p50 / p99 µs | Java ref. (A+B, earlier, quieter) |
+|---|---|---:|---|---:|
+| 10 hotels | **3.76** / 4.12 / 6.38 | 263 k | 4.24 / 4.00 / 8.66 | 3.36 |
+| 100 hotels | **36.4** / 35.7 / 74.1 | 27.4 k | 40.4 / 39.1 / 111 | 40.1 |
+| 1000 hotels | **962** / 903 / 2,039 | 1,040 | 957 / 894 / 2,174 | 601 |
+
+Go: `go run ./cmd/zcbe-bench` (GOMAXPROCS=1, locked OS thread, warm-up 5 s, 2 × 10 s, every search
+timed, GC off; load 5.48 → 8.19). Java: JMH SampleTime, 2 forks, 5 × 1 s + 5 × 2 s,
+`-Dzcbe.hotels=10,100,1000` so it searches the same catalog (load 9.37 → 8.65, and another agent's
+JMH ran at the same time). A quick Go run at load ~4 gave 3.72 / 39.2 / **666** µs. Reading: **Go and
+Java are at parity** (within ±10 %, Go slightly ahead in cache with a tighter p99, equal out of
+cache, where it is memory-bound); no JIT warm-up in Go. The final comparison must be re-run on a quiet machine.
+
+Go-specific optimisation attempts (quick runs, alternated binaries):
+- bounds checks off (`-gcflags=-B`): no measurable change (±3 %, noise). The hot path is branches
+  and memory, not index checks: nothing to win with `unsafe`.
+- PGO (`-pgo` with a CPU profile of the benchmark): +2–5 % at 10/100 hotels, noise at 1000. Not
+  adopted (one more artefact to maintain for a gain below the noise of this machine).
+- Profile (pprof): `searchHotel` 42 % flat (night pricing and bounds), `weights` 11 % (not
+  inlined: over Go's inlining budget), `inventory` + `anySet` 20 %, `restrictionsOk` 7 %.
+
+**Lines of code** (non-blank, non-comment):
+
+| part | Java | Go |
+|---|---:|---:|
+| hot path (`SearchEngine` + `Rules` + `Bits` / `search.go` + `rules.go`) | 686 | 625 |
+| snapshot + codec (`HotelSnapshot` + `SnapshotCodec` / `snapshot.go` + `codec.go`) | 978 | 395 |
+| request + result + catalog + limits | 330 | 213 |
+| request mix (`SplittableRandom` port) / golden loader + tests / bench harness / HTTP node | — | 114 / 321 / 150 / 339 |
+
+(Java's `Rules` also serves the valuator and `HotelSnapshot` carries accessors and introspection
+the port does not need, so the snapshot difference is not a language effect.)
+
+**Maintainability observations.**
+- The packed layout ported mechanically: offsets and strides read the same in both languages. Go
+  sub-slices (`hdr[o : o+planStride]`) name a block and let the compiler drop bounds checks;
+  otherwise the hot path is almost a transliteration.
+- Easier in Go: value types. `Request` holds its working arrays inline (one struct, no objects),
+  `Result` is a slice of small structs instead of 10 parallel arrays, the catalog swap is
+  `atomic.Pointer[Catalog]`, `WithInventory` is a struct copy (`c := *h`). No warm-up, no heap flags,
+  0 allocations checked by the test tooling itself; startup (load 1,110 snapshots) 250 ms.
+- Harder in Go: integer semantics must be spelled out (shift counts, signed bytes, `floorMod`);
+  the inliner budget is small (`weights` and `restrictionsOk` stay calls; Java's C2 inlines more);
+  no `switch` on enums with exhaustiveness. The rule code reads the same.
+
+**HTTP (`cmd/zcbe-node`, net/http, vegeta from the same laptop, 15 s per rate).** Responses carry no
+names (StaticInfo not ported): 14.9 KB vs 22.3 KB per 50 hotels.
+
+| destination | offered req/s | 200 | 503 | served/s | p50 ms | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 hotels | 2,000 | 100 % | 0 % | 2,000 | 0.19 | 0.79 |
+| 100 hotels | 6,000 | 99.1 % | 0.9 % | 5,949 | 0.19 | 24.4 |
+| 100 hotels | 10,000 | 93.1 % | 6.9 % | 9,311 | 1.86 | 39.6 |
+| 100 hotels | 14,000 | 91.4 % | 8.6 % | 12,790 | 9.80 | 12.5 |
+| 100 hotels | 20,000 | 57.7 % | 42.3 % | 11,532 | 9.98 | 33.0 |
+| 1000 hotels | 500 | 100 % | 0 % | 500 | 1.27 | 2.66 |
+| 1000 hotels | 1,000 | 94.0 % | 6.0 % | 931 | 122 | 176 |
+| 1000 hotels | 1,500 | 54.0 % | 46.0 % | 802 | 128 | 273 |
+| 1000 hotels | 3,000 | 30.8 % | 69.2 % | 917 | 0.08 | 164 |
+| 100 hotels (after the overload) | 2,000 | 100 % | 0 % | 2,000 | 0.19 | 4.56 |
+
+`-procs 2 -workers 1 -queue 128` (one search at a time, like Java's 1 worker thread; the second P
+serves the network). Saturation ~12,800 req/s at 100 hotels (Java ~10,700) and ~900 req/s at 1000
+hotels (Java ~1,140; load 12 at that point); sheds with 503 and recovers.
+
+**Failed attempt, for the record:** first HTTP run with `GOMAXPROCS=1`. Up to the search capacity it
+is fine, but past it the node does not shed: the accept/read goroutines wait behind the searches on
+the single P, no request reaches the admission check (0 % 503) and clients time out (5 s, 53–100 %
+errors at 10,000 req/s on 100 hotels, 1,500 req/s on 1000 hotels); it recovers once the load stops.
+Java's "1 worker thread" never had this problem because its dispatcher is another OS thread on
+another core. Lesson for the article: "one core" for an HTTP node means pinning the whole process
+(taskset on Linux), not one worker thread. A second run was cut by a full disk (another
+process); the remaining rates were re-run.
+
+Events (phase 4) not ported: the catalog is an immutable value behind `atomic.Pointer`, so a Kafka
+consumer only has to decode, `WithHotel`/`WithInventory` and `Store`.

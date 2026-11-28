@@ -1,0 +1,19 @@
+# Java engine-bench on the golden catalog (DatasetSpec.benchmark(10,100,1000)), local-m3max, 2026-11-28
+# java -Djmh.ignoreLock=true -cp engine-bench/target/benchmarks.jar org.openjdk.jmh.Main 'SearchBenchmark.search$' \
+#   -p hotels=10,100,1000 -p nights=7 -p occupancy=A2 -bm sample -tu us -f 2 -wi 5 -w 1 -i 5 -r 2 \
+#   -jvmArgsAppend "-Xms4g -Xmx4g -XX:+AlwaysPreTouch -Dzcbe.hotels=10,100,1000"
+# Corretto 26.0.2. Another agent's JMH run held the JMH lock at the same time (ignoreLock).
+# uptime before: 20:05 load averages: 9.37 6.47 5.22   after: 20:07 load averages: 8.65 7.02 5.58
+
+SearchBenchmark.search                10         7           A2  sample  642844      4,235 ± 0,219  us/op
+SearchBenchmark.search:p0.50          10         7           A2  sample              4,000          us/op
+SearchBenchmark.search:p0.99          10         7           A2  sample              8,656          us/op
+SearchBenchmark.search:p0.999         10         7           A2  sample             82,344          us/op
+SearchBenchmark.search               100         7           A2  sample  249314     40,383 ± 0,252  us/op
+SearchBenchmark.search:p0.50         100         7           A2  sample             39,104          us/op
+SearchBenchmark.search:p0.99         100         7           A2  sample            111,360          us/op
+SearchBenchmark.search:p0.999        100         7           A2  sample            345,088          us/op
+SearchBenchmark.search              1000         7           A2  sample   20933    956,564 ± 9,430  us/op
+SearchBenchmark.search:p0.50        1000         7           A2  sample            893,952          us/op
+SearchBenchmark.search:p0.99        1000         7           A2  sample           2173,583          us/op
+SearchBenchmark.search:p0.999       1000         7           A2  sample           3258,753          us/op

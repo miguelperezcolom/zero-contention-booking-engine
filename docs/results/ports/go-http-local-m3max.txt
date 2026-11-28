@@ -1,0 +1,33 @@
+# Go node (ports/go/cmd/zcbe-node), vegeta from the same laptop, local-m3max, 2026-11-28
+# ports/go/run-vegeta.sh 18190 15; 15 s per rate; destination 1 = 100 hotels, 2 = 1000 hotels
+
+## -procs 1 -workers 1 -queue 128 (GOMAXPROCS=1: collapses past saturation)
+uptime: 20:10  load averages: 7.11 7.20 6.00
+d100     2000/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s   2000  p50   0.19 ms  p99    1.07 ms  KB/resp  14.9
+d100     6000/s  200:  87.6%  503:  12.1%  other:  0.2%  ok/s   3897  p50   0.51 ms  p99 3627.88 ms  KB/resp  13.0
+d100    10000/s  200:   7.1%  503:   1.5%  other: 91.3%  ok/s     89  p50 8737.54 ms  p99 17414.38 ms  KB/resp   1.0
+d100    14000/s  200:   0.0%  503:   0.0%  other: 100.0%  ok/s      0  p50 5054.04 ms  p99 12031.74 ms  KB/resp   0.0
+d100    20000/s  200:  11.6%  503:   0.0%  other: 88.4%  ok/s    184  p50 17564.02 ms  p99 25591.79 ms  KB/resp   1.7
+d1000     500/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s    500  p50   1.31 ms  p99    2.64 ms  KB/resp  19.5
+d1000    1000/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s    993  p50  15.40 ms  p99   91.82 ms  KB/resp  19.7
+d1000    1500/s  200:  46.4%  503:   0.0%  other: 53.6%  ok/s    531  p50 5000.03 ms  p99 5002.86 ms  KB/resp   9.1
+d1000    3000/s  200:  14.1%  503:   0.0%  other: 85.9%  ok/s    240  p50 5004.80 ms  p99 9124.36 ms  KB/resp   2.7
+d100     2000/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s   2000  p50   0.19 ms  p99   11.62 ms  KB/resp  14.9
+uptime: 20:14  load averages: 10.00 9.51 7.34
+
+## -procs 2 -workers 1 -queue 128 (first three rates; the run was cut by a full disk, rest re-run below)
+uptime: 20:15  load averages: 6.37 8.61 7.12
+d100     2000/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s   2000  p50   0.19 ms  p99    0.79 ms  KB/resp  14.9
+d100     6000/s  200:  99.1%  503:   0.9%  other:  0.0%  ok/s   5949  p50   0.19 ms  p99   24.42 ms  KB/resp  14.8
+d100    10000/s  200:  93.1%  503:   6.9%  other:  0.0%  ok/s   9311  p50   1.86 ms  p99   39.60 ms  KB/resp  13.9
+
+## -procs 2 -workers 1 -queue 128 (rest)
+uptime: 20:19  load averages: 6.47 8.72 7.68
+d100    14000/s  200:  91.4%  503:   8.6%  other:  0.0%  ok/s  12790  p50   9.80 ms  p99   12.48 ms  KB/resp  13.6
+d100    20000/s  200:  57.7%  503:  42.3%  other:  0.0%  ok/s  11532  p50   9.98 ms  p99   33.00 ms  KB/resp   8.6
+d1000     500/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s    500  p50   1.27 ms  p99    2.66 ms  KB/resp  19.5
+d1000    1000/s  200:  94.0%  503:   6.0%  other:  0.0%  ok/s    931  p50 121.70 ms  p99  176.43 ms  KB/resp  18.6
+d1000    1500/s  200:  54.0%  503:  46.0%  other:  0.0%  ok/s    802  p50 127.65 ms  p99  273.46 ms  KB/resp  10.6
+d1000    3000/s  200:  30.8%  503:  69.2%  other:  0.0%  ok/s    917  p50   0.08 ms  p99  164.34 ms  KB/resp   6.1
+d100     2000/s  200: 100.0%  503:   0.0%  other:  0.0%  ok/s   2000  p50   0.19 ms  p99    4.56 ms  KB/resp  14.9
+uptime: 20:21  load averages: 12.10 9.62 8.13
