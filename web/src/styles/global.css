@@ -21,6 +21,10 @@ a { color: var(--brand); }
 
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 
+/* Slim, always-visible notice above the header (in the flow, not sticky: the booking pages' sticky TEST banner is unaffected). */
+.demo-banner { background: var(--ink); color: #fff; font-size: 13px; line-height: 1.4; text-align: center; padding: 6px 16px; }
+.demo-banner strong { color: #ffd166; }
+.demo-banner a { color: #fff; font-weight: 600; text-decoration: underline; margin-left: 6px; white-space: nowrap; }
 .topbar { background: var(--brand); color: #fff; }
 .topbar .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .brand { display: flex; gap: 10px; align-items: center; color: #fff; text-decoration: none; font-weight: 700; letter-spacing: .3px; }
