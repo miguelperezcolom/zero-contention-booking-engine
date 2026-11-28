@@ -56,3 +56,7 @@ docker compose -f deploy/local/docker-compose.yml up -d && java -jar backoffice/
 
 Every measurement, including the failed optimisation attempts and the mistakes, is logged in
 [docs/results/JOURNAL.md](docs/results/JOURNAL.md).
+
+## License
+
+[Apache License 2.0](LICENSE).
