@@ -144,7 +144,12 @@ public class OutboxRelay implements SmartLifecycle, Outbox.Sender {
         Properties p = new Properties();
         p.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
         try (Admin admin = Admin.create(p)) {
-            Map<String, String> config = Map.of("cleanup.policy", "compact", "max.message.bytes", String.valueOf(MAX_MESSAGE));
+            // compacted, and compacted soon: the active segment is never compacted, so segments roll hourly (or at
+            // 64 MB) and the cleaner runs at 10 % duplicates. A node's bootstrap then reads about one record per
+            // hotel plus at most an hour of changes, however long the system has been running.
+            Map<String, String> config = Map.of("cleanup.policy", "compact", "max.message.bytes", String.valueOf(MAX_MESSAGE),
+                    "segment.ms", "3600000", "segment.bytes", "67108864",
+                    "min.cleanable.dirty.ratio", "0.1", "max.compaction.lag.ms", "3600000");
             for (String topic : List.of(ContractEvents.SNAPSHOTS, ContractEvents.INVENTORY)) {
                 try {
                     admin.createTopics(List.of(new NewTopic(topic, partitions, (short) 1).configs(config))).all().get();

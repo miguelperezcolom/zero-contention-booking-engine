@@ -1165,3 +1165,14 @@ non-refundable fee. Second run `TEST-9TK3KQ`: same. From the internet, `/`, `/ap
 Observed once, not reproduced: the response body of the first cancel of `TEST-MRFXRW` failed JSON
 parsing (a control character around offset 1,130); the same booking read again, the idempotent
 second cancel and a full second run were all valid JSON. Kept here in case it shows up again.
+
+## 2026-11-28 · Compaction settings of the event topics (bootstrap bounded in time)
+Question from review: does a node's bootstrap need every event since the beginning? By design no:
+both topics are compacted by hotel, and inventory events carry the hotel's whole inventory (not
+deltas), so the latest record per hotel is enough. But the topics used Kafka's defaults, and
+Kafka never compacts the active segment, which only rolls at **1 GB or 7 days**: until then every
+inventory event (~7 KB) stays, so a busy system could make a node read 100,000+ records at start.
+Fix: `segment.ms=3600000`, `segment.bytes=67108864`, `min.cleanable.dirty.ratio=0.1`,
+`max.compaction.lag.ms=3600000` on both topics (live cluster altered with kafka-configs; manifests,
+local compose, OutboxRelay and SyntheticPublisher topic creation). Bootstrap now reads about one
+record per hotel per topic plus at most about an hour of changes.

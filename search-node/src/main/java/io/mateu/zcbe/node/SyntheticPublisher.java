@@ -81,7 +81,9 @@ public final class SyntheticPublisher {
         Properties p = new Properties();
         p.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
         try (Admin admin = Admin.create(p)) {
-            Map<String, String> config = Map.of("cleanup.policy", "compact", "max.message.bytes", String.valueOf(8 * 1024 * 1024));
+            Map<String, String> config = Map.of("cleanup.policy", "compact", "max.message.bytes", String.valueOf(8 * 1024 * 1024),
+                    "segment.ms", "3600000", "segment.bytes", "67108864",
+                    "min.cleanable.dirty.ratio", "0.1", "max.compaction.lag.ms", "3600000");
             for (String topic : List.of(KafkaFeed.SNAPSHOTS, KafkaFeed.INVENTORY)) {
                 try {
                     admin.createTopics(List.of(new NewTopic(topic, partitions, (short) 1).configs(config))).all().get();
