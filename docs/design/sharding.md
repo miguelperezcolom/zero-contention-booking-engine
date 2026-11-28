@@ -75,9 +75,14 @@ synthetic 25,100,400*24
 
 ### Not done / open
 
-- One router is a single point of failure and, as measured, a throughput ceiling: run several
-  (they are stateless) or route on the client / in the ingress (an nginx `map $arg_destination`
-  generated from the same file covers searches; valuations need the hotel table).
+- Measured (journal, phase 7): the Java router adds ~1–2 ms p50 and saturates at ~3,500
+  forwarded req/s on a cx23; nginx with the generated configuration
+  (`-Dzcbe.router.nginx=nginx.conf`: upstream per group, `map $arg_destination`, `map` hotel id →
+  group for valuations, `/v2/destinations` proxied to a Java Router that merges) adds ~0.6 ms and
+  was not the limit at 3,900 req/s. Admission control in the Java router:
+  `zcbe.router.maxInFlight` (256, then 503).
+- One router is a single point of failure and a ceiling: run several (stateless), or route on the
+  client / in the ingress with the generated nginx configuration.
 - No health checks: a dead replica costs a connection error per round-robin turn.
 - Rebalancing (moving a destination between groups) = start the new shard, switch the map,
   stop the old one; the catalog is immutable per node, so there is no migration protocol.

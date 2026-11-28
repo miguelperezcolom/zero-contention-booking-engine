@@ -37,11 +37,14 @@ def main():
     codes = defaultdict(int)
     lat = []
     per = defaultdict(lambda: {"lat": [], "compute": [], "hotels": 0})
+    errors = defaultdict(int)
     n = 0
     for line in sys.stdin:
         r = json.loads(line)
         n += 1
         codes[r["code"]] += 1
+        if r.get("error"):
+            errors[r["error"].split(": ")[-1][:60]] += 1
         if r["code"] != 200:
             continue
         lat.append(r["latency"])
@@ -63,6 +66,7 @@ def main():
         "p50_ms": round(pct(lat, 50) / 1e6, 3) if lat else None,
         "p99_ms": round(pct(lat, 99) / 1e6, 3) if lat else None,
         "by_size": {},
+        "errors": dict(sorted(errors.items(), key=lambda e: -e[1])[:3]),
     }
     total_compute = total_hotels = 0
     for size in sorted(per):
