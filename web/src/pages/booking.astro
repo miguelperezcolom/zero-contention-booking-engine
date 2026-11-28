@@ -1,0 +1,100 @@
+---
+import Base from '../layouts/Base.astro';
+import TestBanner from '../components/TestBanner.astro';
+---
+<Base title="Test booking confirmed">
+  <TestBanner />
+  <div class="wrap page">
+    <h1 id="title">Test booking</h1>
+    <p class="lead">Demo only — fictional hotels, test bookings. Nothing is reserved and nothing is charged.
+      The confirmation below is stored by the demo backoffice; it is never emailed.</p>
+    <div id="state" class="panel"><div class="skeleton"></div></div>
+  </div>
+
+  <script>
+    import { money, cancellationText } from '../scripts/api';
+    import { booking, type BookingRS } from '../scripts/booking';
+
+    const params = new URLSearchParams(location.search);
+    const id = params.get('bookingId') ?? '';
+    const back = params.get('back') ?? '/';
+    const title = document.getElementById('title')!;
+    const state = document.getElementById('state')!;
+    const FINAL = ['CONFIRMED', 'FAILED', 'REJECTED', 'CANCELLED'];
+    const TITLES: Record<string, string> = {
+      CONFIRMED: 'Test booking confirmed', CANCELLED: 'Test booking cancelled', FAILED: 'Test booking failed',
+      REJECTED: 'Test booking rejected by the (fictional) hotel', PENDING_HOTEL: 'Test booking waiting for the (fictional) hotel',
+    };
+
+    function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    function render(b: BookingRS) {
+      title.textContent = TITLES[b.status] ?? 'Test booking in progress…';
+      document.title = `${title.textContent} · ZCBE Hotels (demo)`;
+      const box = el('div', 'held');
+      const ref = el('div', 'reference');
+      ref.append(el('span', undefined, 'Booking reference (test)'), el('strong', undefined, b.bookingId ?? '—'));
+      box.append(ref, el('div', 'option', `Status: ${b.status}${b.sagaState ? ` · saga: ${b.sagaState}` : ''}`),
+        el('h2', undefined, b.hotelName),
+        el('div', 'option', `${b.roomName} · ${b.boardName} · ${b.planName} rate`),
+        el('div', 'option', `${b.checkin} → ${b.checkout} · ${b.rooms} room(s) · occupancy ${b.occupancy}`));
+      if (b.holder) box.append(el('div', 'option', `Guest (fictional): ${b.holder.name}`));
+      const price = el('div', 'price-line');
+      price.append(el('span', undefined, 'Total (simulated, nothing was charged)'), el('strong', undefined, money(b.total)));
+      box.append(price);
+      box.append(el('h3', undefined, 'Cancellation conditions'), el('p', 'note', cancellationText(b.cancellation, b.refundable)));
+      if (b.failureReason) box.append(el('div', 'error', `The saga undid the booking: ${b.failureReason}. The room is back on sale.`));
+      if (b.status === 'CANCELLED') {
+        box.append(el('div', 'notice-changed', `Cancelled. Cancellation fee (simulated): ${b.cancellationFee ? money(b.cancellationFee) : '—'}`
+          + ` · refund (simulated): ${b.refund ? money(b.refund) : '—'}. The room is back on sale.`));
+      }
+      if (b.confirmation) box.append(el('pre', 'confirmation', b.confirmation));
+      const actions = el('div', 'actions');
+      if (b.status === 'CONFIRMED') {
+        const cancel = el('button', 'btn', 'Cancel booking') as HTMLButtonElement;
+        cancel.type = 'button';
+        cancel.addEventListener('click', async () => {
+          cancel.disabled = true;
+          try {
+            render(await booking.cancel(id));
+          } catch (e) {
+            box.append(el('div', 'error', (e as Error).message));
+            cancel.disabled = false;
+          }
+        });
+        actions.append(cancel);
+      }
+      const a = el('a', 'btn ghost', 'Back to the search') as HTMLAnchorElement;
+      a.href = back;
+      actions.append(a);
+      box.append(actions);
+      state.replaceChildren(box);
+    }
+
+    async function poll(started: number) {
+      try {
+        const b = await booking.get(id);
+        render(b);
+        // the saga runs on EventConductor: poll until it settles (on-request bookings wait for the hotel)
+        if (!FINAL.includes(b.status) && b.status !== 'PENDING_HOTEL' && Date.now() - started < 120_000) {
+          setTimeout(() => poll(started), 500);
+        } else if (b.status === 'PENDING_HOTEL') {
+          setTimeout(() => poll(started), 5000);
+        }
+      } catch (e) {
+        state.replaceChildren(el('div', 'error', `Could not load the booking: ${(e as Error).message}`));
+      }
+    }
+
+    if (!id) {
+      state.replaceChildren(el('div', 'error', 'No booking reference given.'));
+    } else {
+      poll(Date.now());
+    }
+  </script>
+</Base>

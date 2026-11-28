@@ -314,7 +314,7 @@ public final class SearchNode {
                     .name(F_STARS).value(info.stars(hi))
                     .name(F_BEST_DEAL).beginObject()
                     .name(F_RATE_ID);
-            rateId(j, w, hi, r.plan(i), r.room(i), r.board(i), req);
+            rateId(j, w, r.hotelId(i), r.plan(i), r.room(i), r.board(i), req);
             j.name(F_PLAN_ID).value(r.plan(i))
                     .name(F_PLAN_NAME).rawValue(info.planName(hi, r.plan(i)))
                     .name(F_ROOM_ID).rawValue(info.roomCode[r.room(i) % info.roomCode.length])
@@ -348,7 +348,8 @@ public final class SearchNode {
     }
 
     private void valuation(Worker w) {
-        // rateId = h<hotel>.p<plan>.r<room>.b<board>.<checkin>.<nights>.<booking>.<rooms>.<channel>.<market>.<adults>[.<age>]*
+        // rateId = h<hotelId>.p<plan>.r<room>.b<board>.<checkin>.<nights>.<booking>.<rooms>.<channel>.<market>.<adults>[.<age>]*
+        // h carries the hotel id, not this node's catalog index: the write side prebooks with the same rateId
         String id = w.query.get("rateId");
         if (id == null) {
             throw new ApiException(400, "rateId required");
@@ -357,12 +358,12 @@ public final class SearchNode {
         if (p.length < 11 || p[0].charAt(0) != 'h' || p[1].charAt(0) != 'p' || p[2].charAt(0) != 'r' || p[3].charAt(0) != 'b') {
             throw new ApiException(400, "malformed rateId");
         }
-        int hotelIndex = Integer.parseInt(p[0].substring(1));
         int plan = Integer.parseInt(p[1].substring(1));
         int room = Integer.parseInt(p[2].substring(1));
         int board = Integer.parseInt(p[3].substring(1));
-        Catalog cat = catalog.get();
         StaticInfo info = this.info;
+        Catalog cat = catalog.get();
+        int hotelIndex = cat.indexOf(Integer.parseInt(p[0].substring(1)));
         if (hotelIndex < 0 || hotelIndex >= cat.size()) {
             throw new ApiException(404, "unknown hotel");
         }
@@ -487,10 +488,10 @@ public final class SearchNode {
         }
     }
 
-    private static void rateId(JsonWriter j, Worker w, int hotelIndex, int plan, int room, int board, SearchRequest req) {
+    private static void rateId(JsonWriter j, Worker w, int hotelId, int plan, int room, int board, SearchRequest req) {
         StringBuilder sb = w.text;
         sb.setLength(0);
-        sb.append('h').append(hotelIndex).append(".p").append(plan).append(".r").append(room).append(".b").append(board)
+        sb.append('h').append(hotelId).append(".p").append(plan).append(".r").append(room).append(".b").append(board)
                 .append('.').append(req.checkIn()).append('.').append(req.nights())
                 .append('.').append(req.bookingDay()).append('.').append(req.rooms())
                 .append('.').append(req.channel()).append('.').append(req.market())

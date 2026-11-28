@@ -1,7 +1,19 @@
 import { defineConfig } from 'astro/config';
 
 // Static site: every call to the engine happens from the browser (PUBLIC_API_BASE).
+// Booking (phase 5) goes to the write side under /api/booking/*: in `npm run dev` the dev server
+// proxies it to the backoffice (ZCBE_BACKOFFICE, default http://localhost:8090), so the browser
+// sees one origin. Production has no booking backend yet (public deployment is a later step).
+const backoffice = process.env.ZCBE_BACKOFFICE ?? 'http://localhost:8090';
+
 export default defineConfig({
   output: 'static',
   server: { port: 4321 },
+  vite: {
+    server: {
+      proxy: {
+        '/api/booking': { target: backoffice, changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/booking/, '') },
+      },
+    },
+  },
 });

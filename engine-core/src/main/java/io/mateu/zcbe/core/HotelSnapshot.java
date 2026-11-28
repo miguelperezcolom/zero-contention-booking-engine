@@ -415,6 +415,24 @@ public final class HotelSnapshot {
         return withInventory(a, bits);
     }
 
+    /**
+     * Availability after bookings (phase 5): the allotment minus {@code used[room * days() + dayIndex]}
+     * (units sold plus held), clamped at 0, in one copy. {@code used} must have {@code rooms() * days()}
+     * entries; the contract allotment is the snapshot this is called on.
+     */
+    public HotelSnapshot minusUsage(int[] used) {
+        if (used.length != allotment.length) {
+            throw new IllegalArgumentException("usage does not match hotel " + hotelId);
+        }
+        short[] a = allotment.clone();
+        for (int i = 0; i < a.length; i++) {
+            if (used[i] != 0) {
+                a[i] = (short) Math.max(0, Math.min(Limits.MAX_ALLOTMENT, a[i] - used[i]));
+            }
+        }
+        return withInventory(a, bits);
+    }
+
     /** Hotel ({@code room} = -1) or room stop sales on or off for epoch days {@code [from, to)}. */
     public HotelSnapshot withStopSales(int room, int from, int to, boolean stopped) {
         long[] b = bits.clone();

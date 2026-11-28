@@ -1,0 +1,26 @@
+# Releases every hold whose expiry has passed (phase 5): a schedule, one process every 15 s whatever
+# the prebook rate. It is the safety net behind the per-hold timers (zcbe-hold-expiry), and the only
+# expiry mechanism when the backoffice runs with zcbe.booking.hold-timers=false: a per-hold process
+# costs one orchestrator process per prebook, which this local orchestrator (amd64 image under
+# emulation) starts at ~10/s — far below the prebook rate (docs/results/JOURNAL.md, phase 5).
+id: zcbe-hold-sweep
+name: ZCBE hold sweep
+version: 1
+status: ACTIVE
+cronExpression: "*/15 * * * * *"
+steps:
+  - id: start
+    type: START
+    name: Sweep due
+
+  - id: expire-overdue
+    type: ACTION
+    name: Release the expired holds
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    preconditionStepId: start
+
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: expire-overdue

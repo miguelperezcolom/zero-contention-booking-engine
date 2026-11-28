@@ -1,0 +1,16 @@
+21:54  up 24 days, 17:57, 1 user, load averages: 4.66 7.44 6.90
+prebook load: 1657 options, 1 threads, 15 s, release=true
+held (200): n=1462 p50 3,87 ms, p90 4,72 ms, p99 6,11 ms, max 8,01 ms
+refused (409): n=0
+throughput: 122 prebooks/s held, 122/s answered (each held prebook also releases its hold: 2 write transactions), errors 0
+21:54  up 24 days, 17:58, 1 user, load averages: 5.78 7.55 6.95
+prebook load: 1657 options, 50 threads, 20 s, release=true
+held (200): n=3907 p50 85,35 ms, p90 207,12 ms, p99 518,12 ms, max 1423,75 ms
+refused (409): n=29 p50 64,95 ms, p90 166,70 ms, p99 375,74 ms, max 375,74 ms
+throughput: 230 prebooks/s held, 232/s answered (each held prebook also releases its hold: 2 write transactions), errors 0
+21:54  up 24 days, 17:58, 1 user, load averages: 9.31 8.26 7.22
+prebook load: 1657 options, 50 threads, 20 s, release=false
+held (200): n=4889 p50 35,01 ms, p90 128,39 ms, p99 557,97 ms, max 1657,96 ms
+refused (409): n=55402 p50 7,30 ms, p90 15,39 ms, p99 35,89 ms, max 1120,05 ms
+throughput: 288 prebooks/s held, 3547/s answered (no release), errors 0
+21:55  up 24 days, 17:58, 1 user, load averages: 11.68 8.86 7.46

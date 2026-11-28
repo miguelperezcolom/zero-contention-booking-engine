@@ -28,6 +28,10 @@ public class BackofficeHome {
     @Label("Commercial")
     Comercial comercial;
 
+    /** Phase 5: TEST bookings (nothing is reserved or charged). */
+    @Menu
+    Bookings bookings;
+
     public static class Catalogo {
         @Menu
         @Label("Destinations")

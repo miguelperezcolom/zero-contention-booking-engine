@@ -70,15 +70,27 @@ java -jar search-node/target/search-node.jar        # API on :8080 with the synt
 The whole system, locally:
 
 ```bash
-docker compose -f deploy/local/docker-compose.yml up -d          # Postgres :5433, Kafka :9094
+docker compose -f deploy/local/docker-compose.yml up -d          # Postgres :5433, Kafka :9094, EventConductor :8105
 java -jar backoffice/target/backoffice-*.jar --zcbe.kafka=localhost:9094 \
+     --zcbe.eventconductor.url=http://localhost:8105 \
      --zcbe.events.republish-on-startup=true                     # backoffice on :8090
 java -Dzcbe.kafka=localhost:9094 -jar search-node/target/search-node.jar
-cd web && npm install && npm run dev                             # see web/README.md for the API base
+cd web && npm install && ZCBE_BACKOFFICE=http://localhost:8090 npm run dev   # "Book (test)" on each result
 ```
 
 The ports: see [ports/README.md](ports/README.md) (golden data, and one command per language to
 test and benchmark).
+
+### Test bookings (nothing is reserved or charged)
+
+
+Pre-booking, booking (an EventConductor saga whose workers run in the backoffice) and cancellation:
+`docs/api/easytravelapi-v2.md` (Booking); the bookings and their saga state are in the backoffice under
+"Bookings". Concurrency test against a real, **scratch** Postgres (it rewrites hotel 7's allotment), e.g. a
+second compose project: `ZCBE_PG_PORT=5434 ZCBE_KAFKA_PORT=9095 ZCBE_EC_PORT=8115 docker compose -p zcbe-p5 -f
+deploy/local/docker-compose.yml up -d postgres` then `mvn -pl backoffice -am test -Dtest=BookingConcurrencyPgIT
+-Dsurefire.failIfNoSpecifiedTests=false -Dzcbe.pg.url=jdbc:postgresql://localhost:5434/zcbe`; load and visibility:
+`docs/results/phase5/run-load.sh`.
 
 Every measurement, including the failed optimisation attempts and the mistakes, is logged in
 [docs/results/JOURNAL.md](docs/results/JOURNAL.md).

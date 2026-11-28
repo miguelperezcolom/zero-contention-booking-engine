@@ -1,0 +1,65 @@
+# Booking saga for ON_REQUEST rooms (phase 5): as zcbe-booking, but the hotel decides first. The
+# backoffice's "Confirm" / "Reject" actions deliver the message zcbe-hotel-decision (correlation =
+# business key = booking reference) with the variable hotelDecision = CONFIRMED | REJECTED; the
+# charge worker fails a rejected booking, which compensates confirm-hold.
+id: zcbe-booking-on-request
+name: ZCBE booking on request (test)
+version: 1
+status: ACTIVE
+steps:
+  - id: start
+    type: START
+    name: Booking requested
+
+  - id: confirm-hold
+    type: ACTION
+    name: Record the request (pending hotel)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 2
+    compensable: true
+    compensationStepId: release-booking
+    preconditionStepId: start
+
+  - id: hotel-decision
+    type: WAIT_FOR_MESSAGE
+    name: Wait for the hotel's decision
+    messageName: zcbe-hotel-decision
+    correlationExpression: businessKey
+    preconditionStepId: confirm-hold
+
+  - id: charge
+    type: ACTION
+    name: Charge (simulated), fails if rejected
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    compensable: true
+    compensationStepId: refund
+    preconditionStepId: hotel-decision
+
+  - id: send-confirmation
+    type: ACTION
+    name: Store the confirmation (simulated send)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 2
+    preconditionStepId: charge
+
+  - id: end
+    type: END
+    name: Booked
+    preconditionStepId: send-confirmation
+
+  - id: release-booking
+    type: ACTION
+    name: Release units, cancel the booking
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 5
+
+  - id: refund
+    type: ACTION
+    name: Refund (simulated)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 5

@@ -9,6 +9,7 @@ Static Astro, no UI framework: plain TypeScript islands and CSS.
 |---|---|
 | `/` , `/search` | Availability search, results with the cheapest option per hotel, per-night breakdown (valuation) |
 | `/performance` | Runs N searches with random dates against destinations of 10 / 100 / 1000 hotels and compares the server-side compute time (`meta.computeNanos`) and the browser round trip |
+| `/book`, `/booking` | **TEST** booking (phase 5): "Book (test)" on a result prebooks it on the write side (15-minute hold, countdown, price-changed notice), a fictional guest name, then the confirmation with its `TEST-` reference, cancellation conditions and "Cancel booking". A banner on every booking page says it: fictional hotels, nothing is reserved, nothing is charged; there are no payment fields and no email is sent |
 | `/try-in-your-browser` | The engine compiled to WebAssembly, running in the tab. Shows "coming soon" until the wasm package is dropped in (see below) |
 
 ```bash
@@ -18,6 +19,21 @@ mvn -B -DskipTests install && java -jar search-node/target/search-node.jar
 # 2. the site
 cd web && npm install && npm run dev      # http://localhost:4321, calls http://localhost:8080
 ```
+
+### Booking pages (local only)
+
+The booking pages call the write side under `/api/booking/*`. `npm run dev` proxies that path to the
+backoffice (`ZCBE_BACKOFFICE`, default `http://localhost:8090`), which needs EventConductor and Kafka
+running (`deploy/local/docker-compose.yml`) and `--zcbe.kafka=localhost:9094
+--zcbe.eventconductor.url=http://localhost:8105`. The search node must be fed by the same Kafka
+(`-Dzcbe.kafka=localhost:9094`) so the rateIds point at the backoffice's hotels:
+
+```bash
+ZCBE_BACKOFFICE=http://localhost:8090 PUBLIC_API_BASE=http://localhost:8080 npm run dev
+```
+
+The public deployment has no booking backend (a later, separate step): `/api/booking` is not proxied
+there. `PUBLIC_BOOKING_API_BASE` overrides the base.
 
 API base: `PUBLIC_API_BASE` if set; otherwise `http://localhost:8080` in dev and `/api` in a production
 build (Netlify proxies `/api/*` to the search node, see `netlify.toml` and `deploy/netlify/README.md`).

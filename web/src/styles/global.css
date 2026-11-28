@@ -114,3 +114,26 @@ footer { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 1
 .prose code, .page code { background: #f1ede6; border-radius: 6px; padding: 1px 6px; font-size: 13px; }
 .prose pre { background: #17252a; color: #e8efe9; border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; }
 .soon { border: 1px dashed var(--line); background: #fffaf3; border-radius: var(--radius); padding: 22px; }
+
+/* ---------------------------------------------------------------- test bookings (phase 5) */
+.test-banner { position: sticky; top: 0; z-index: 20; display: flex; gap: 12px; align-items: center; justify-content: center;
+  background: repeating-linear-gradient(-45deg, #fff3bf, #fff3bf 14px, #ffe8a3 14px, #ffe8a3 28px); color: #5c3c00;
+  border-bottom: 2px solid #e0a800; padding: 9px 16px; font-size: 14px; text-align: center; }
+.test-banner strong { background: #5c3c00; color: #fff3bf; border-radius: 6px; padding: 2px 8px; letter-spacing: 1px; }
+.price .btn { text-align: center; text-decoration: none; }
+.held h2 { margin: 6px 0 4px; }
+.price-line { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.price-line strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.countdown { margin-top: 12px; font-weight: 600; color: var(--brand-2); font-variant-numeric: tabular-nums; }
+.notice-changed { margin-top: 12px; background: #fff1e6; color: #8a3b0a; border: 1px solid #f6c9a4; border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.book-form { display: grid; gap: 14px; max-width: 560px; }
+.book-form h2 { margin: 0; font-size: 18px; }
+.book-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-soft); }
+.book-form input { font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); }
+.hint { font-size: 12px; color: var(--ink-soft); }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.actions .btn { text-decoration: none; }
+.reference { display: flex; flex-direction: column; gap: 4px; }
+.reference strong { font-size: 28px; letter-spacing: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+pre.confirmation { white-space: pre-wrap; background: #fffaf3; border: 1px dashed #e0a800; border-radius: 10px; padding: 12px; font-size: 13px; }
+.book-form[hidden], .test-banner[hidden] { display: none; }

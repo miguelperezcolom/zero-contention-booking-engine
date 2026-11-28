@@ -1,0 +1,10 @@
+22:04  up 24 days, 18:07, 1 user, load averages: 9.38 7.02 6.96
+round 4: not gone in 10 s
+round 5: not gone in 10 s
+round 25: not gone in 10 s
+round 43: not gone in 10 s
+round 48: not gone in 10 s
+round 53: not gone in 10 s
+hold commit -> room gone from the node's search (from the prebook answer): n=42 p50 1,22 ms, p90 1,97 ms, p99 2,82 ms, max 2,82 ms
+                                  (from the prebook request): n=42 p50 52,90 ms, p90 62,23 ms, p99 66,11 ms, max 66,11 ms
+22:07  up 24 days, 18:10, 1 user, load averages: 8.89 7.27 7.04

@@ -1,0 +1,4 @@
+prebook load: 1657 options, 50 threads, 20 s, release=true
+held (200): n=3997 p50 82,11 ms, p90 204,15 ms, p99 510,38 ms, max 1160,19 ms
+refused (409): n=27 p50 69,25 ms, p90 397,63 ms, p99 441,87 ms, max 441,87 ms
+throughput: 235 prebooks/s held, 237/s answered (each held prebook also releases its hold: 2 write transactions), errors 1

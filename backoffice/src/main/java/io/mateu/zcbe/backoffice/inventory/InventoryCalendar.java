@@ -3,6 +3,7 @@ package io.mateu.zcbe.backoffice.inventory;
 import io.mateu.zcbe.core.InventoryMode;
 import io.mateu.zcbe.core.Limits;
 import io.mateu.zcbe.backoffice.events.ContractEvents;
+import io.mateu.zcbe.backoffice.persistence.InventoryUsage;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,10 +39,20 @@ public class InventoryCalendar {
 
     private final JdbcTemplate jdbc;
     private final ContractEvents events;
+    private final InventoryUsage usage;
 
-    public InventoryCalendar(JdbcTemplate jdbc, ContractEvents events) {
+    public InventoryCalendar(JdbcTemplate jdbc, ContractEvents events, InventoryUsage usage) {
         this.jdbc = jdbc;
         this.events = events;
+        this.usage = usage;
+    }
+
+    /**
+     * Units taken by bookings (phase 5) over {@code [from, to]}: {@code [0][room][day]} sold,
+     * {@code [1][room][day]} held, rooms in {@link #roomCodes} order. Available = allotment − sold − held.
+     */
+    public int[][][] usage(long hotelId, LocalDate from, LocalDate to) {
+        return usage.view(hotelId, roomCodes(hotelId), from, (int) ChronoUnit.DAYS.between(from, to) + 1);
     }
 
     /** In the same transaction as the edit: the new inventory goes to the search nodes (outbox). */

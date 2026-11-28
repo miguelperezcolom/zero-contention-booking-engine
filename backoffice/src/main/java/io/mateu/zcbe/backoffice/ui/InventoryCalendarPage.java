@@ -171,6 +171,7 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
                     new MatrixRow("mode:" + code, "Mode", modes, false, false),
                     new MatrixRow("stop:" + code, "Stop sale", stops, false, false))));
         }
+        sections.add(bookingsSection(view, ym));
         return MatrixGrid.builder()
                 .id("inventory")
                 .rowHeaderLabel("Room")
@@ -179,6 +180,31 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
                 .editActionId("cellEdited")
                 .cellActionId("cellClicked")
                 .build();
+    }
+
+    /** Phase 5: units sold and held by (TEST) bookings per room and day; available = allotment − sold − held. */
+    private MatrixSection bookingsSection(InventoryCalendar.View view, YearMonth ym) {
+        int[][][] used = calendar.usage(hotelId(), ym.atDay(1), ym.atEndOfMonth());
+        List<MatrixRow> rows = new ArrayList<>();
+        for (int r = 0; r < view.roomCodes().size(); r++) {
+            String code = view.roomCodes().get(r);
+            List<MatrixCell> sold = new ArrayList<>();
+            List<MatrixCell> held = new ArrayList<>();
+            List<MatrixCell> free = new ArrayList<>();
+            for (int d = 0; d < view.days(); d++) {
+                int s = used[0][r][d];
+                int h = used[1][r][d];
+                int left = view.allotment()[r][d] - s - h;
+                sold.add(new MatrixCell(s == 0 ? "·" : String.valueOf(s), s == 0 ? null : "info", false));
+                held.add(new MatrixCell(h == 0 ? "·" : String.valueOf(h), h == 0 ? null : "warning", false));
+                free.add(new MatrixCell(view.mode()[r][d] == InventoryMode.ALLOTMENT ? String.valueOf(Math.max(0, left)) : "∞",
+                        view.mode()[r][d] == InventoryMode.ALLOTMENT && left <= 0 ? "danger" : null, false));
+            }
+            rows.add(new MatrixRow("sold:" + code, code + " sold", sold, false, false));
+            rows.add(new MatrixRow("held:" + code, code + " held (15 min holds)", held, false, false));
+            rows.add(new MatrixRow("free:" + code, code + " available", free, false, false));
+        }
+        return new MatrixSection("bookings", "TEST bookings: sold / held / available", false, rows);
     }
 
     /** An allotment cell was typed: the room's units for that day. */
