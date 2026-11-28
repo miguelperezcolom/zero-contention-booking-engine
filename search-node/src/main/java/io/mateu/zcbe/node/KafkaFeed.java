@@ -48,6 +48,8 @@ final class KafkaFeed implements Runnable {
     static final String H_PLANS = "zcbe-plan-names";
 
     private static final boolean TRACE = Boolean.getBoolean("zcbe.feed.trace");
+    /** Read every partition even when sharded (topics written by a producer that does not partition by destination). */
+    private static final boolean ALL_PARTITIONS = Boolean.getBoolean("zcbe.kafka.all-partitions");
     private final CatalogFeed feed;
     private final DestinationFilter destinations;
     private final KafkaConsumer<byte[], byte[]> consumer;
@@ -86,7 +88,7 @@ final class KafkaFeed implements Runnable {
         for (String topic : List.of(SNAPSHOTS, INVENTORY)) {
             int p = partitionCount(topic, topicWait);
             total += p;
-            parts.addAll(assignment(topic, p, destinations));
+            parts.addAll(assignment(topic, p, ALL_PARTITIONS ? DestinationFilter.ALL : destinations));
         }
         consumer.assign(parts);
         consumer.seekToBeginning(parts);
