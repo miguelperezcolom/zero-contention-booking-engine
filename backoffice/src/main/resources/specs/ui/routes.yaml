@@ -4,3 +4,5 @@ routes:
     viewModel: io.mateu.zcbe.backoffice.ui.HotelContractPage
   - route: tariffs/:id
     viewModel: io.mateu.zcbe.backoffice.ui.TariffEditor
+  - route: inventory/:id
+    viewModel: io.mateu.zcbe.backoffice.ui.InventoryCalendarPage

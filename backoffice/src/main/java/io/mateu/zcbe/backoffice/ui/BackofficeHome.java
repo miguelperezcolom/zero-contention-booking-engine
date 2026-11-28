@@ -51,6 +51,8 @@ public class BackofficeHome {
 
     public static class Inventario {
         @Menu
+        InventoryCalendars calendario;
+        @Menu
         AllotmentPeriods cupos;
         @Menu
         StopSalesCrud parosDeHotel;
