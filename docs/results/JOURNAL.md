@@ -692,3 +692,115 @@ Rust request-mix tests assumed every request of `requests.csv` comes from `Reque
 all destination ids up to the highest one and compared request 900 with a generated one; Rust
 asserted 900 = file length). Fixed: they check the `RequestMix` requests of the synthetic
 destinations and that the rest are in destinations of their own.
+
+## 2026-11-28 · Public demo node · why computeNanos is above JMH · hetzner-cx23 (Skylake, shared vCPU)
+Question: the demo (`search-node` 0.1.2, 1-CPU limit, 2 workers, JDK 25, G1) reported `computeNanos`
+0.6–3.4 ms (100 hotels) and 6–10 ms (1000 hotels) warm, 34–49 ms for the first search after minutes
+idle, while JMH on a cx23 said 81 µs / 1.9 ms. `computeNanos` brackets only `engine.search` (no
+parsing, sorting or JSON), so the gap had to be in the machine or in how the search is called.
+All probes ran on the demo's own node (`adapted-pipefish…`, Intel Xeon Skylake IBRS, 2 vCPU),
+pinned with `nodeName` in a throw-away namespace (deleted afterwards); jar built with `mvn clean`
+and SHA-checked (core `SearchEngine.class` in the shaded jar = freshly compiled). Probe programs
+(`Gap`, `Rep`, an HTTP `Client`) lived in the session scratchpad, not in the repository.
+
+**1. Hardware/JDK: JMH on the demo's node** (quick profile, 1 thread, `-Xms700m -Xmx700m
+-XX:+AlwaysPreTouch`, `phase3-quick-demo-node-skylake-jdk25.md`):
+
+| 7 nights, A2, mean / p50 µs | JDK 25.0.5.1 | JDK 21.0.13.1 | earlier JMH, cx23 **EPYC** (v2opt entry) |
+|---|---:|---:|---:|
+| 100 hotels | 179 / 158 | 164 / 152 | 81 / 79 |
+| 1000 hotels | 3,532 / 3,387 | 4,018 / 3,908 | 1,861 / 1,784 |
+
+JDK 25 vs 21: no difference (within noise). **The comparison baseline was the wrong CPU**: this
+cx23 is a Skylake, ×2 slower than the EPYC the 81 µs figure came from (Hetzner does not fix the CPU
+of the type; already seen in the v2opt entry). Ratio demo/JMH on the same node: ×4 (100) / ×2 (1000).
+
+**2. Same code, in process, with an idle gap between searches** (`Gap`: demo-like requests,
+booking = today, channel 0, 2A, 7 nights; time around `engine.search` only, as `computeNanos`;
+G1, `-Xmx512m`, 100 samples):
+
+| gap between searches | 100 hotels p50 µs | 1000 hotels p50 µs |
+|---|---:|---:|
+| 0 (back to back) | 176 | 3,289 |
+| 200 ms `Thread.sleep` | 740 | 6,387 |
+| 200 ms busy spin (`onSpinWait`) | 617 | 4,952 |
+| 2,000 ms sleep | 798 | 7,288 |
+
+This reproduces the demo's numbers **without HTTP**. A lone search on a shared-vCPU host finds the
+L1/L2/L3 caches, TLB and branch predictors full of other tenants' work and reads the destination's
+data from DRAM again; JMH (and back-to-back loops) measures the hot case. Busy-spinning the core
+does not help much, so it is not C-states or frequency: it is eviction by the rest of the host.
+Request shape ruled out on the M3 (RequestMix vs demo-like lead times/channel: ≤ 10 %).
+Same experiment on the M3 Max: 48 → 473 µs (100) and 632 µs → 4.0 ms (1000) with a 200 ms sleep, so
+this is not Hetzner-specific (on macOS, partly also E-core scheduling after sleep).
+
+**3. Is the HTTP path slower than the in-process search? No.** `Rep` in process with the demo's
+flags (mixed JIT warm-up over every destination/nights/occupancy, as the node's warm-up), then:
+back-to-back stream of different requests 147 µs (100) / 2,964 µs (1000), i.e. a mixed JIT profile
+is not slower than JMH's per-configuration forks (hypothesis "megamorphic/deopt in the node" fails).
+Demo protocol after a 1 s gap: first run 671 / 6,120 µs, median of 4 immediate repeats
+336 / 3,979 µs. Through the real node over HTTP (`&repeat=5`, below): 247–356 / 3,949–4,576 µs.
+Same figures: the HTTP path adds nothing to the search. Four repeats after a cold start do not fully
+re-warm the caches, hence warm ≈ ×1.5 (100) / ×1.2 (1000) JMH.
+
+**4. Variables tried on the node** (one at a time, 100 samples, cold = 200 ms gap):
+
+| change | hot 100 / 1000 µs | cold 100 / 1000 µs | verdict |
+|---|---|---|---|
+| default (`-Xmx512m`, 4 KB pages), 3 runs | 176–194 / 2,857–3,289 | 676–766 / 5,123–6,387 | baseline |
+| `-Xms512m -XX:+AlwaysPreTouch -XX:+UseTransparentHugePages` (2 MB pages, checked with `-Xlog:pagesize`), 3 runs | 157–174 / 2,545–3,259 | 547–573 / 4,466–6,022 | **cold −20 % at 100 hotels**, 1000 within noise; kept |
+| CPU limit removed (demo pod, via HTTP, `repeat=5`, 30 samples, 1 s gap) | warm 356 / 3,949 | 751 / 6,714 | no gain (limit 1: 247 / 4,576 warm, 777 / 7,326 cold); CFS throttling is not the cause; limit restored |
+| JDK 21 instead of 25 | 189 / 3,526 | 672 / 5,116 | same |
+
+**5. First search after minutes idle** (0.1.3, THP; 3 × 3 min idle, then 1000 hotels, then 100):
+1000 hotels 17.5–19.3 ms (warm repeats 1.4–3.2 ms); the 100-hotel search right after it
+1.6–4.6 ms. The reported 34–49 ms was on 0.1.2 (4 KB pages; not re-measured under identical
+conditions, so the halving is indicative only). After minutes idle even the page tables and the
+JVM's own code are out of cache; nothing in our code can keep them in without spending CPU.
+
+**6. Where the time of one `/v2/hotel/available` goes on the node** (temporary `nanoTime`
+instrumentation, not committed; node in a probe pod with the demo's flags and a 1-CPU limit, a Java
+`HttpClient` in a second container of the same pod calling `localhost`, page of 20 hotels,
+~11 KB of JSON; p50 µs over 200 requests; "parse" = query string + request setup, "send" =
+`sendResponseHeaders` + body write + close; the JDK server's own header parsing before the handler
+is not included):
+
+| | parse | search | sort page | JSON (20 hotels) | send | total |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 hotels, back to back | 60 | 581 | 32 | 101 | 595 | 1,478 |
+| 100 hotels, 200 ms gap | 34 | 629 | 13 | 76 | 443 | 1,248 |
+| 1000 hotels, back to back | 48 | 5,167 | 75 | 92 | 476 | 5,990 |
+| 1000 hotels, 200 ms gap | 33 | 5,591 | 76 | 100 | 450 | 6,292 |
+
+Even "back to back" over HTTP the search is cold (581 µs, not 176): the client JVM, the HTTP server
+and the kernel run between two searches on the same 2 vCPUs. JSON writing of a 20-hotel page is
+75–100 µs (6–8 % of the request at 100 hotels, < 2 % at 1000); the send (JDK `HttpServer` + loopback
+TCP, whose receive side also runs on the sender's CPU) is ~0.45 ms. A binary protocol (gRPC,
+protobuf) could only shave part of the 75–100 µs of JSON; the search dominates from 100 hotels up,
+and the transport cost is the server and kernel, which gRPC does not remove.
+
+**Changes (image `miguelperezcolom/zcbe-search-node:0.1.3`, site redeployed)**
+- `deploy/demo/search-node.yaml`: `-Xms512m -XX:+AlwaysPreTouch -XX:+UseTransparentHugePages`
+  (RSS 581 MiB of the 1 GiB limit), `-Dzcbe.warmup=5`, `-Dzcbe.maxRepeat=5`.
+- `SearchNode`: `zcbe.warmup` (seconds of RequestMix searches over every destination before
+  listening: 2,496 searches in 5.2 s on the demo), so the first visitor after a deploy does not pay
+  for the interpreter/C1; `&repeat=N` (capped by `zcbe.maxRepeat`, default 1 = off) adds
+  `meta.repeat` and `meta.warmComputeNanos` (median of N−1 immediate repeats). `computeNanos` keeps
+  its meaning (first run). Cost: ~30 lines; repeat multiplies the CPU of a request by ≤ 5 (rate limit
+  and queue still apply).
+- Website `/performance`: requests `repeat=5` and shows a "Back to back (median)" column next to
+  the cold compute, with an explanation.
+
+**Before → after via the Netlify proxy** (30 searches per destination, 1 s apart, 2A, 7 nights):
+
+| | 0.1.2 computeNanos p50 | 0.1.3 computeNanos p50 | 0.1.3 warmComputeNanos p50 | JMH same node mean / p50 |
+|---|---:|---:|---:|---:|
+| 100 hotels | 781 µs | 777 µs | 247 µs | 179 / 158 µs |
+| 1000 hotels | 7,840 µs | 7,326 µs | 4,576 µs | 3,532 / 3,387 µs |
+
+Reading: the engine on the demo is as fast as JMH says **for this CPU** (Skylake, not EPYC); a lone
+search pays ×4 (100) / ×2 (1000) for cold caches on a shared host, which our code cannot change
+(THP trims ~20 % of it in process; via the proxy at a 1 s gap the change is within noise). The
+honest way to show it is both numbers, which the demo now does. Failed hypotheses: JDK version, CFS
+throttling, request shape (lead time, channel), JIT profile of mixed traffic, a slower code path
+under HTTP.
