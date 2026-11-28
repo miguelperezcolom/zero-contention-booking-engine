@@ -1,6 +1,9 @@
 // Client for the search node (easytravelapi v2 draft, see docs/api/easytravelapi-v2.md).
 
-export const API_BASE: string = (import.meta.env.PUBLIC_API_BASE as string | undefined) ?? 'http://localhost:8080';
+// In production the site calls its own origin: Netlify proxies /api/* to the search node (netlify.toml),
+// so the browser only talks HTTPS to one host and no CORS or mixed content arises.
+export const API_BASE: string = (import.meta.env.PUBLIC_API_BASE as string | undefined)
+  ?? (import.meta.env.PROD ? '/api' : 'http://localhost:8080');
 
 export interface Money { cents: number; amount: number; currency: string; }
 export interface Offer {
@@ -21,7 +24,7 @@ export interface AvailableHotel { hotelId: number; hotelName: string; stars: num
 export interface AvailableRS {
   hotels: AvailableHotel[];
   minPrice?: Money; maxPrice?: Money;
-  meta: { hotelsEvaluated: number; hotelsAvailable: number; computeNanos: number };
+  meta: { hotelsEvaluated: number; hotelsAvailable: number; offset: number; returned: number; computeNanos: number };
 }
 
 export interface NightLine { date: string; base: Money; extraAdultsAmount: Money; children: Money; offer: Money; packages: Money; nightTotal: Money; }
@@ -49,6 +52,7 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export const api = {
+  base: API_BASE,
   destinations: () => get<DestinationsRS>('/v2/destinations'),
   available: (p: SearchParams) =>
     get<AvailableRS>(`/v2/hotel/available?${new URLSearchParams({ ...p }).toString()}`),

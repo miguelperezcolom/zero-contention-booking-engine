@@ -1,0 +1,20 @@
+# Netlify site for the demo (base directory: web/). See deploy/netlify/README.md.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# The browser only talks HTTPS to this site: /api/* is proxied (status 200 = rewrite, not redirect)
+# to the search node on the Kubernetes cluster. No CORS, no mixed content.
+[[redirects]]
+  from = "/api/*"
+  to = "https://zcbe.ec1.mateu.io/:splat"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/_astro/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

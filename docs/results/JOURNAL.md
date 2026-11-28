@@ -235,3 +235,14 @@ hotels) saturated the node, and at 6,000 req/s the unbounded executor queue exha
 Saturation ~10,700 req/s (100 hotels) and ~1,140 req/s (1000 hotels): HTTP and JSON add little over
 the in-process search. Past saturation the node sheds the excess with 503s, keeps serving at its
 capacity and recovers; no OutOfMemoryError.
+
+## 2026-11-28 · Public demo node · observations (not a benchmark) · hetzner-cx23 (shared, 1-CPU limit)
+
+`search-node` 0.1.1 in a pod limited to 1 CPU / 1 GiB (`-Xmx512m`, 2 worker threads), on a cx23 node
+it shares only with the cluster daemonsets; see `deploy/demo/README.md`. Catalog build at start-up:
+29 s (5.7 s on the M3 Max). Server-side `computeNanos`, 2 adults, 7 nights, after ~200 warm-up
+searches, sampled from inside the cluster: 10 hotels ~50-100 µs, 100 hotels ~0.4-0.7 ms, 1000 hotels
+~2.3-3.4 ms. From the website's `/rendimiento` page (20 searches per destination, random dates,
+JIT still warming): medians 91 µs / 0.74 ms / 6.7 ms. Several times slower per hotel than the JMH
+figures for the same machine type: CFS throttling at a 1-CPU limit, a cold-ish JIT and random dates
+over the whole year. Demo numbers, not to be quoted as engine performance.
