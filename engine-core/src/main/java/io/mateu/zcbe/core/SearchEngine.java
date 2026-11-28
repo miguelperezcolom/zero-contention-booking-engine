@@ -29,11 +29,11 @@ public final class SearchEngine {
         if (lead < 0) {
             return 0;                                   // arrival in the past
         }
-        final int[] candidates = cat.hotelsOf(req.destinationId);
-        final HotelSnapshot[] hotels = cat.hotels;
-        for (int k = 0; k < candidates.length; k++) {
-            final int hi = candidates[k];
-            searchHotel(hotels[hi], hi, req, lead, out);
+        final Catalog.Chunk chunk = cat.chunk(req.destinationId);
+        final HotelSnapshot[] hotels = chunk.hotels;   // the destination's hotels, in catalog order
+        final int[] indexes = chunk.indexes;
+        for (int k = 0; k < hotels.length; k++) {
+            searchHotel(hotels[k], indexes[k], req, lead, out);
         }
         return out.size();
     }

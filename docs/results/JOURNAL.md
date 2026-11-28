@@ -692,3 +692,72 @@ Rust request-mix tests assumed every request of `requests.csv` comes from `Reque
 all destination ids up to the highest one and compared request 900 with a generated one; Rust
 asserted 900 = file length). Fixed: they check the `RequestMix` requests of the synthetic
 destinations and that the rest are in destinations of their own.
+
+## 2026-11-28 · Phase 4 · per-destination catalog chunks · local-m3max
+Fix for the finding above: the update cost grew with the catalog because `Catalog.withHotel` copied
+the whole reference and version arrays.
+
+**Design.** `Catalog` holds one immutable `Chunk` per destination id (`HotelSnapshot[]`, `long[]`
+versions, `int[]` catalog index of each slot, ascending). Replacing a hotel within its destination
+clones that chunk's two arrays and the top-level `Chunk[]` (one reference per destination id);
+every other chunk, every snapshot and the index maps (`chunkOf`/`slotOf` per catalog index, sorted
+ids for `indexOf`) are shared. The hotel index stays dense and stable (`0..size()-1`, new hotels
+appended), so `SearchResult.hotelIndex`, `Valuator`, `Diagnostics`, `StaticInfo` arrays and rate ids
+in the search node are unchanged. Search: one volatile read, then `cat.chunk(dest)` and a walk over
+the chunk's contiguous arrays (one indirection less than `byDestination[d][k]` → `hotels[hi]`).
+Adding a hotel, or moving one to another destination, rebuilds the catalog (O(hotels), indexes and
+versions kept): rare events. Stale/duplicate versions are ignored as before (also for moves).
+Tests: `ChunkedCatalogTest` (sharing of untouched chunks, per-hotel version rules, add, move between
+destinations, 200 random swaps equal to a full rebuild). `-Ppi` (release 11) compiles.
+
+**Method.** `UpdateCostBenchmark` now takes `hotels` = catalog size in destinations of up to 500
+(`DatasetSpec.large`): 1000 = 2×500, 5000 = 10×500, 20000 = 40×500 (the phase 4 figure used one
+1000-hotel destination). JMH avgt, 2 forks, 5×1 s warm-up, 5×2 s, `-prof gc`, `-Xms4g -Xmx4g`.
+Jars: `mvn clean install -DskipTests -pl engine-core,engine-datagen,engine-bench`, copied aside as
+`before.jar` / `after.jar`; checked that `after.jar` contains `Catalog$Chunk` and that its
+`SearchEngine` references it, and that `before.jar` does not.
+```
+java -cp before.jar org.openjdk.jmh.Main UpdateCostBenchmark -prof gc
+java -cp after.jar  org.openjdk.jmh.Main UpdateCostBenchmark -prof gc
+java -cp {before,after}.jar org.openjdk.jmh.Main 'SearchBenchmark.search$' -p hotels=10,100,1000 \
+     -p nights=7 -p occupancy=A2 -bm avgt -tu us -f 1 -wi 3 -w 1 -i 5 -r 2
+```
+Load: other agents were using the machine (load average 3.5–9 on 14 cores during the runs).
+
+**Cost of one update** (µs and bytes allocated per update, mean ± 99.9 % CI):
+
+| catalog | allotment change before → after | inventory event before → after | contract published before → after |
+|---|---|---|---|
+| 1,000 (2×500) | 0.89 µs, 18.2 KB → **0.77 µs, 12.3 KB** | 0.95 µs, 19.4 KB → **0.66 µs, 13.5 KB** | 3.13 µs, 68 KB → **3.03 µs, 63 KB** |
+| 5,000 (10×500) | 2.69 µs, 66 KB → **1.19 ± 0.35 µs, 12.3 KB** | 2.73 µs, 67 KB → **0.64 µs, 13.5 KB** | 4.83 µs, 122 KB → **3.20 µs, 67 KB** |
+| 20,000 (40×500) | 7.44 µs, 246 KB → **1.05 µs, 12.4 KB** | 6.82 µs, 247 KB → **0.59 µs, 13.6 KB** | 8.80 µs, 300 KB → **3.24 µs, 65 KB** |
+
+The cost no longer depends on the catalog size: it depends on the size of the touched destination
+(500 refs + 500 versions ≈ 6 KB, plus ~6 KB of copied inventory) and, marginally, on the number of
+destinations (top-level array). ×7 faster and ×20 less garbage at 20,000 hotels; one writer thread
+absorbs ~1.5 M inventory events/s whatever the catalog size.
+
+**Search latency** (µs, 7 nights, 2A, full benchmark catalog; runs interleaved
+before/after/before/after/before to spread the load):
+
+| destination | before (3 runs) | after (2 runs) |
+|---|---|---|
+| 10 hotels | 3.39 / 3.42 / 3.50 | 3.38 / 3.32 |
+| 100 hotels | 44.4 / 42.8 / 41.5 | 42.4 / 42.0 |
+| 1000 hotels | 763 / 753 / 771 (±160–700) | 724 / 650 (±110–220) |
+
+No regression; at 1000 hotels possibly slightly faster (contiguous chunk walk) but within the noise
+of the loaded machine. Allocation on the search path still 0 (`ZeroAllocationTest` green).
+
+**Failed attempt, for the record.** The first "after" run hung on its last combination
+(`inventoryEvent`, 20,000): the forked JVM disappeared during warm-up and the JMH parent waited for
+~80 min (probably killed by the concurrent activity on the machine; not reproduced). Killed it and
+re-ran only that combination (0.59 µs, 13.6 KB); the other eight results come from the first run.
+
+**Maintainability cost: low.** `Catalog` grows from ~140 to ~210 lines: a nested immutable `Chunk`,
+two index maps and a `flatten` for the rebuild paths. The hotel index is now an indirection
+(`chunks[chunkOf[i]].hotels[slotOf[i]]`) instead of a plain array position: `hotel(i)` and
+`version(i)` cost two more loads (only valuation and diagnostics use them; the search does not).
+The invariants to keep (slots ascending by catalog index, maps shared only when nothing moves) are
+covered by `ChunkedCatalogTest`. Not done: chunking inside a large destination (a 1000-hotel
+destination still copies ~12 KB per update) and batching several updates per swap.

@@ -75,7 +75,8 @@ class UpdatesTest {
         assertNotSame(c0, c1);
         assertSame(updated, c1.hotel(1));
         assertSame(c0.hotel(0), c1.hotel(0), "other hotels shared");
-        assertSame(c0.byDestination, c1.byDestination, "index shared");
+        assertSame(c0.chunk(99), c1.chunk(99), "other destinations shared");
+        assertSame(c0.chunk(DEST).indexes, c1.chunk(DEST).indexes, "index shared");
         assertEquals(10, c1.version(1));
         assertSame(c1, c1.withHotel(c0.hotel(1), 9), "older event ignored");
         assertSame(c1, c1.withHotel(c0.hotel(1), 10), "duplicate ignored");
@@ -106,7 +107,8 @@ class UpdatesTest {
         assertSame(c1, c2, "nothing newer");
         Catalog c3 = c1.withHotels(new HotelSnapshot[]{stale}, new long[]{1});
         assertSame(stale, c3.hotel(1));
-        assertSame(c1.byDestination, c3.byDestination, "index shared when no hotel moves or is added");
+        assertSame(c1.chunk(99), c3.chunk(99), "an untouched destination is shared, not copied");
+        assertNotSame(c1.chunk(DEST), c3.chunk(DEST), "only the touched destination is copied");
     }
 
     @Test

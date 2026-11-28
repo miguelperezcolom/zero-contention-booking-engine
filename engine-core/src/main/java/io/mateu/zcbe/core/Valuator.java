@@ -22,7 +22,7 @@ public final class Valuator {
     public static boolean valuate(Catalog catalog, int hotelIndex, int plan, int room, int board,
                                   SearchRequest req, ValuationGrid out) {
         out.nights = 0;
-        final HotelSnapshot h = catalog.hotels[hotelIndex];
+        final HotelSnapshot h = catalog.hotel(hotelIndex);
         final int nights = req.nights;
         final int lead = req.checkIn - req.bookingDay;
         if (lead < 0 || plan < 0 || plan >= h.plans || room < 0 || room >= h.rooms || board < 0 || board >= h.boards) {

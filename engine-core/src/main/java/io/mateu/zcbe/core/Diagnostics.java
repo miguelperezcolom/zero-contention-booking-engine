@@ -12,7 +12,7 @@ public final class Diagnostics {
 
     /** First reason why the hotel cannot be sold at all for the request, or NONE. */
     public static DiscardReason hotel(Catalog catalog, int hotelIndex, SearchRequest req) {
-        HotelSnapshot h = catalog.hotels[hotelIndex];
+        HotelSnapshot h = catalog.hotel(hotelIndex);
         int d0 = req.checkIn - h.firstDay;
         if (req.checkIn < req.bookingDay || d0 < 0 || d0 + req.nights > h.days) {
             return DiscardReason.OUT_OF_HORIZON;
@@ -29,7 +29,7 @@ public final class Diagnostics {
         if (hotel != DiscardReason.NONE) {
             return hotel;
         }
-        HotelSnapshot h = catalog.hotels[hotelIndex];
+        HotelSnapshot h = catalog.hotel(hotelIndex);
         int d0 = req.checkIn - h.firstDay;
         int n = req.nights;
         int lead = req.checkIn - req.bookingDay;
