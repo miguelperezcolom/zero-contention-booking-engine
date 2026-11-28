@@ -3,26 +3,70 @@ package io.mateu.zcbe.core;
 import java.util.Arrays;
 
 /**
- * Immutable read model of one hotel (model v2, docs/design/model-v2.md): everything a search
- * needs as flat primitive arrays. Built by {@link HotelSnapshotBuilder}.
+ * Immutable read model of one hotel (model v2, docs/design/model-v2.md), packed for locality.
  *
- * <p>Layouts ({@code R} rooms, {@code P} plans, {@code D} days, {@code W} bitset words, {@code B}
- * boards, {@code S} slots of the plan):
+ * <p>A search touches a few hundred bytes of each hotel, spread over its contract. Instead of one
+ * small array per concept (dozens of objects scattered over the heap, each a cold cache line), the
+ * data a search reads is packed into a handful of arrays:
  * <ul>
- *   <li>inventory per room × day: {@code allotment[r*D+d]}; bitsets {@code [r*W+word]};</li>
- *   <li>dictionary indexes per plan × room × day: {@code tariffIndex[(p*R+r)*D+d]},
- *       {@code restrictionIndex[(p*R+r)*D+d]};</li>
- *   <li>tariff values of plan {@code p}: {@code tariffValues[tariffOffset[p] + (t*B+b)*S + slot]}, cents;
- *       tariff 0 is all zeros (not for sale);</li>
- *   <li>restriction sets (hotel-wide table): {@code rs*[set]}; set 0 is fully open.</li>
+ *   <li>{@code hdr} ({@code int[]}): room blocks, plan blocks, the restriction-set table and every
+ *       plan's tariff table, contiguous;</li>
+ *   <li>{@code cal} ({@code short[]}): per plan × room × day, the tariff index and the restriction
+ *       set index side by side ({@code cal[((p*R+r)*D+d)*2]} and {@code +1});</li>
+ *   <li>{@code masks} ({@code long[]}): allowed occupancies, plan channels and markets, closed
+ *       channels of each restriction set;</li>
+ *   <li>inventory, kept apart because it changes with every booking: {@code allotment}
+ *       ({@code short[R*D]}) and {@code bits} ({@code long[]}: hotel stop sales, room stop sales,
+ *       free sale, on request). An inventory update copies only these (see {@link #withInventory}).</li>
  * </ul>
+ * Packages, offers and cancellation tiers keep their own small arrays (absent for many hotels).
  * Fields are package-private and final: the engine reads them directly; nobody mutates them.
  */
 public final class HotelSnapshot {
 
-    static final byte RS_CLOSED = 1;
-    static final byte RS_CTA = 2;
-    static final byte RS_CTD = 4;
+    // ---------------------------------------------------------------- packed layout
+    static final int ROOM_STRIDE = 7;
+    static final int RM_MIN_ADULTS = 0;
+    static final int RM_MAX_ADULTS = 1;
+    static final int RM_MAX_CHILDREN = 2;
+    static final int RM_MAX_INFANTS = 3;
+    static final int RM_MIN_OCC = 4;
+    static final int RM_MAX_OCC = 5;
+    static final int RM_INCLUDED = 6;
+
+    static final int PLAN_STRIDE = 31;
+    static final int PL_MODE = 0;
+    static final int PL_COMMERCIAL = 1;
+    static final int PL_SELL_FROM = 2;
+    static final int PL_SELL_TO = 3;
+    static final int PL_SLOTS = 4;
+    static final int PL_TARIFFS = 5;        // absolute index of the plan's tariff table in hdr
+    static final int PL_COMMISSION = 6;
+    static final int PL_REFUNDABLE = 7;
+    static final int PL_INFANT_PCT = 8;
+    static final int PL_INFANT_FACTOR = 9;
+    static final int PL_CHILD_PCT = 10;     // + band (MAX_BANDS)
+    static final int PL_ADULT_FACTOR = 14;  // + position (5)
+    static final int PL_CHILD_FACTOR = 19;  // + band * 2 + position (8)
+    static final int PL_TARIFF_COUNT = 27;
+    static final int PL_BLOCK_MIN = 28;     // absolute index in hdr of [room][board][block] minimums
+    static final int PL_ROOM_ORDER = 29;    // absolute index in hdr of the rooms, cheapest first
+    static final int PL_BOARD_ORDER = 30;   // absolute index in hdr of the boards, cheapest first
+
+    static final int RS_STRIDE = 8;
+    static final int RS_FLAGS = 0;
+    static final int RS_MIN_LOS_ARRIVAL = 1;
+    static final int RS_MAX_LOS_ARRIVAL = 2;
+    static final int RS_LOS_MASK = 3;
+    static final int RS_MIN_THROUGH = 4;
+    static final int RS_MAX_THROUGH = 5;
+    static final int RS_MIN_ADVANCE = 6;
+    static final int RS_MAX_ADVANCE = 7;
+
+    static final int RS_CLOSED = 1;
+    static final int RS_CTA = 2;
+    static final int RS_CTD = 4;
+    static final int RS_HAS_CHANNELS = 8;
 
     private static final OfferType[] OFFER_TYPES = OfferType.values();
     private static final OfferEffect[] OFFER_EFFECTS = OfferEffect.values();
@@ -42,60 +86,31 @@ public final class HotelSnapshot {
     final int plans;
     final int words;
     final String currency;
-
-    // ---------------------------------------------------------------- guests and rooms
     final int infantMaxAge;          // -1: no infants
     final byte[] bandFromAge;
     final byte[] bandToAge;
-    final byte[] minAdults;
-    final byte[] maxAdults;
-    final byte[] maxChildren;
-    final byte[] maxInfants;
-    final byte[] minOccupancy;
-    final byte[] maxOccupancy;
-    final byte[] includedAdults;
-    final long[] allowedOccupancy;   // bit 8*A+C; 0 = any combination within the maxima
+
+    // ---------------------------------------------------------------- packed contract
+    final int[] hdr;
+    final short[] cal;
+    final long[] masks;
+    final int planBase;              // hdr offset of plan 0
+    final int rsBase;                // hdr offset of restriction set 0
+    final int planOrderBase;         // hdr offset of the plans, cheapest first
+    final int boundBlocks;           // 28-day blocks of the price lower bounds
+    final int restrictionSets;
+    final int maskPlanChannels;      // masks offset of plan channels
+    final int maskPlanMarkets;
+    final int maskClosedChannels;    // masks offset of restriction set closed channels
+    final short[] markupBp;          // [p*MAX_CHANNELS + channel]
+    final int[] markupFixed;
 
     // ---------------------------------------------------------------- inventory (shared by plans)
     final short[] allotment;
-    final long[] freeSale;
-    final long[] onRequest;
-    final long[] roomStopSales;
-    final long[] hotelStopSales;
-
-    // ---------------------------------------------------------------- rate plans
-    final byte[] planMode;
-    final byte[] planCommercial;
-    final long[] planChannels;
-    final long[] planMarkets;
-    final int[] planSellFrom;        // booking day window [from, to)
-    final int[] planSellTo;
-    final short[] planCommissionBp;
-    final short[] markupBp;          // [p*MAX_CHANNELS + channel]
-    final int[] markupFixed;         // cents per room and stay
-    final short[] childPct;          // per room: [p*MAX_BANDS + band], bp of the extra adult
-    final short[] infantPct;         // per room: bp of the extra adult
-    final short[] adultFactor;       // per person: [p*5 + position], position 0 = single use
-    final short[] childFactor;       // per person: [(p*MAX_BANDS + band)*2 + position(0 first, 1 others)]
-    final short[] infantFactor;      // per person
-    final byte[] planSlots;
-    final int[] tariffOffset;
-    final int[] tariffCount;
-    final int[] tariffValues;
-    final short[] tariffIndex;
-    final boolean[] planRefundable;
-
-    // ---------------------------------------------------------------- restrictions
-    final short[] restrictionIndex;
-    final byte[] rsFlags;
-    final byte[] rsMinLosArrival;
-    final byte[] rsMaxLosArrival;
-    final byte[] rsLosMask;
-    final byte[] rsMinThrough;
-    final byte[] rsMaxThrough;
-    final short[] rsMinAdvance;
-    final short[] rsMaxAdvance;
-    final long[] rsClosedChannels;
+    final long[] bits;
+    final int bitsRoomStop;          // bits offsets; hotel stop sales start at 0
+    final int bitsFreeSale;
+    final int bitsOnRequest;
 
     // ---------------------------------------------------------------- packages
     final long[] pkgPlans;
@@ -131,15 +146,15 @@ public final class HotelSnapshot {
     final byte[] offPay;
 
     // ---------------------------------------------------------------- cancellation and taxes
-    final int[] cxPlanStart;         // tiers of plan p: [cxPlanStart[p], cxPlanStart[p+1])
+    final int[] cxPlanStart;
     final byte[] cxFrom;
     final short[] cxDays;
     final int[] cxDate;
     final byte[] cxBasis;
     final int[] cxValue;
-    final int taxCents;              // per payer and night
+    final int taxCents;
     final int taxMinAge;
-    final int taxMaxNights;          // 0 = every night
+    final int taxMaxNights;
 
     HotelSnapshot(HotelSnapshotBuilder.Arrays a) {
         hotelId = a.hotelId;
@@ -154,49 +169,100 @@ public final class HotelSnapshot {
         infantMaxAge = a.infantMaxAge;
         bandFromAge = a.bandFromAge;
         bandToAge = a.bandToAge;
-        minAdults = a.minAdults;
-        maxAdults = a.maxAdults;
-        maxChildren = a.maxChildren;
-        maxInfants = a.maxInfants;
-        minOccupancy = a.minOccupancy;
-        maxOccupancy = a.maxOccupancy;
-        includedAdults = a.includedAdults;
-        allowedOccupancy = a.allowedOccupancy;
-        allotment = a.allotment;
-        freeSale = a.freeSale;
-        onRequest = a.onRequest;
-        roomStopSales = a.roomStopSales;
-        hotelStopSales = a.hotelStopSales;
-        planMode = a.planMode;
-        planCommercial = a.planCommercial;
-        planChannels = a.planChannels;
-        planMarkets = a.planMarkets;
-        planSellFrom = a.planSellFrom;
-        planSellTo = a.planSellTo;
-        planCommissionBp = a.planCommissionBp;
+
+        // hdr: rooms | plans | restriction sets | tariff tables
+        restrictionSets = a.rsFlags.length;
+        planBase = rooms * ROOM_STRIDE;
+        rsBase = planBase + plans * PLAN_STRIDE;
+        int tariffBase = rsBase + restrictionSets * RS_STRIDE;
+        int boundBase = tariffBase + a.tariffValues.length;
+        int orderBase = boundBase + a.blockMin.length;
+        boundBlocks = a.boundBlocks;
+        planOrderBase = orderBase;
+        hdr = new int[orderBase + plans + a.roomOrder.length + a.boardOrder.length];
+        for (int r = 0; r < rooms; r++) {
+            int o = r * ROOM_STRIDE;
+            hdr[o + RM_MIN_ADULTS] = a.minAdults[r];
+            hdr[o + RM_MAX_ADULTS] = a.maxAdults[r];
+            hdr[o + RM_MAX_CHILDREN] = a.maxChildren[r];
+            hdr[o + RM_MAX_INFANTS] = a.maxInfants[r];
+            hdr[o + RM_MIN_OCC] = a.minOccupancy[r];
+            hdr[o + RM_MAX_OCC] = a.maxOccupancy[r];
+            hdr[o + RM_INCLUDED] = a.includedAdults[r];
+        }
+        for (int p = 0; p < plans; p++) {
+            int o = planBase + p * PLAN_STRIDE;
+            hdr[o + PL_MODE] = a.planMode[p];
+            hdr[o + PL_COMMERCIAL] = a.planCommercial[p];
+            hdr[o + PL_SELL_FROM] = a.planSellFrom[p];
+            hdr[o + PL_SELL_TO] = a.planSellTo[p];
+            hdr[o + PL_SLOTS] = a.planSlots[p];
+            hdr[o + PL_TARIFFS] = tariffBase + a.tariffOffset[p];
+            hdr[o + PL_COMMISSION] = a.planCommissionBp[p];
+            hdr[o + PL_REFUNDABLE] = a.planRefundable[p] ? 1 : 0;
+            hdr[o + PL_INFANT_PCT] = a.infantPct[p];
+            hdr[o + PL_INFANT_FACTOR] = a.infantFactor[p];
+            for (int band = 0; band < Limits.MAX_BANDS; band++) {
+                hdr[o + PL_CHILD_PCT + band] = a.childPct[p * Limits.MAX_BANDS + band];
+                hdr[o + PL_CHILD_FACTOR + band * 2] = a.childFactor[(p * Limits.MAX_BANDS + band) * 2];
+                hdr[o + PL_CHILD_FACTOR + band * 2 + 1] = a.childFactor[(p * Limits.MAX_BANDS + band) * 2 + 1];
+            }
+            for (int pos = 0; pos < 5; pos++) {
+                hdr[o + PL_ADULT_FACTOR + pos] = a.adultFactor[p * 5 + pos];
+            }
+            hdr[o + PL_TARIFF_COUNT] = a.tariffCount[p];
+            hdr[o + PL_BLOCK_MIN] = boundBase + p * rooms * boards * boundBlocks;
+            hdr[o + PL_ROOM_ORDER] = orderBase + plans + p * rooms;
+            hdr[o + PL_BOARD_ORDER] = orderBase + plans + plans * rooms + p * boards;
+        }
+        for (int s = 0; s < restrictionSets; s++) {
+            int o = rsBase + s * RS_STRIDE;
+            hdr[o + RS_FLAGS] = a.rsFlags[s] | (a.rsClosedChannels[s] != 0 ? RS_HAS_CHANNELS : 0);
+            hdr[o + RS_MIN_LOS_ARRIVAL] = a.rsMinLosArrival[s];
+            hdr[o + RS_MAX_LOS_ARRIVAL] = a.rsMaxLosArrival[s];
+            hdr[o + RS_LOS_MASK] = a.rsLosMask[s] & 0xFF;
+            hdr[o + RS_MIN_THROUGH] = a.rsMinThrough[s];
+            hdr[o + RS_MAX_THROUGH] = a.rsMaxThrough[s];
+            hdr[o + RS_MIN_ADVANCE] = a.rsMinAdvance[s];
+            hdr[o + RS_MAX_ADVANCE] = a.rsMaxAdvance[s];
+        }
+        System.arraycopy(a.tariffValues, 0, hdr, tariffBase, a.tariffValues.length);
+        System.arraycopy(a.blockMin, 0, hdr, boundBase, a.blockMin.length);
+        System.arraycopy(a.planOrder, 0, hdr, orderBase, plans);
+        System.arraycopy(a.roomOrder, 0, hdr, orderBase + plans, a.roomOrder.length);
+        System.arraycopy(a.boardOrder, 0, hdr, orderBase + plans + a.roomOrder.length, a.boardOrder.length);
+
+        // cal: tariff and restriction indexes side by side
+        int cells = plans * rooms * days;
+        cal = new short[cells * 2];
+        for (int i = 0; i < cells; i++) {
+            cal[2 * i] = a.tariffIndex[i];
+            cal[2 * i + 1] = a.restrictionIndex[i];
+        }
+
+        // masks: allowed occupancy | plan channels | plan markets | closed channels per set
+        maskPlanChannels = rooms;
+        maskPlanMarkets = rooms + plans;
+        maskClosedChannels = rooms + 2 * plans;
+        masks = new long[maskClosedChannels + restrictionSets];
+        System.arraycopy(a.allowedOccupancy, 0, masks, 0, rooms);
+        System.arraycopy(a.planChannels, 0, masks, maskPlanChannels, plans);
+        System.arraycopy(a.planMarkets, 0, masks, maskPlanMarkets, plans);
+        System.arraycopy(a.rsClosedChannels, 0, masks, maskClosedChannels, restrictionSets);
         markupBp = a.markupBp;
         markupFixed = a.markupFixed;
-        childPct = a.childPct;
-        infantPct = a.infantPct;
-        adultFactor = a.adultFactor;
-        childFactor = a.childFactor;
-        infantFactor = a.infantFactor;
-        planSlots = a.planSlots;
-        tariffOffset = a.tariffOffset;
-        tariffCount = a.tariffCount;
-        tariffValues = a.tariffValues;
-        tariffIndex = a.tariffIndex;
-        planRefundable = a.planRefundable;
-        restrictionIndex = a.restrictionIndex;
-        rsFlags = a.rsFlags;
-        rsMinLosArrival = a.rsMinLosArrival;
-        rsMaxLosArrival = a.rsMaxLosArrival;
-        rsLosMask = a.rsLosMask;
-        rsMinThrough = a.rsMinThrough;
-        rsMaxThrough = a.rsMaxThrough;
-        rsMinAdvance = a.rsMinAdvance;
-        rsMaxAdvance = a.rsMaxAdvance;
-        rsClosedChannels = a.rsClosedChannels;
+
+        // inventory
+        allotment = a.allotment;
+        bitsRoomStop = words;
+        bitsFreeSale = words + rooms * words;
+        bitsOnRequest = words + 2 * rooms * words;
+        bits = new long[words + 3 * rooms * words];
+        System.arraycopy(a.hotelStopSales, 0, bits, 0, words);
+        System.arraycopy(a.roomStopSales, 0, bits, bitsRoomStop, rooms * words);
+        System.arraycopy(a.freeSale, 0, bits, bitsFreeSale, rooms * words);
+        System.arraycopy(a.onRequest, 0, bits, bitsOnRequest, rooms * words);
+
         pkgPlans = a.pkgPlans;
         pkgRooms = a.pkgRooms;
         pkgBoards = a.pkgBoards;
@@ -235,6 +301,109 @@ public final class HotelSnapshot {
         taxCents = a.taxCents;
         taxMinAge = a.taxMinAge;
         taxMaxNights = a.taxMaxNights;
+    }
+
+    /** Copy-on-write of the inventory only: every contract array is shared with {@code base}. */
+    private HotelSnapshot(HotelSnapshot base, short[] allotment, long[] bits) {
+        hotelId = base.hotelId;
+        destinationId = base.destinationId;
+        firstDay = base.firstDay;
+        days = base.days;
+        rooms = base.rooms;
+        boards = base.boards;
+        plans = base.plans;
+        words = base.words;
+        currency = base.currency;
+        infantMaxAge = base.infantMaxAge;
+        bandFromAge = base.bandFromAge;
+        bandToAge = base.bandToAge;
+        hdr = base.hdr;
+        cal = base.cal;
+        masks = base.masks;
+        planBase = base.planBase;
+        rsBase = base.rsBase;
+        planOrderBase = base.planOrderBase;
+        boundBlocks = base.boundBlocks;
+        restrictionSets = base.restrictionSets;
+        maskPlanChannels = base.maskPlanChannels;
+        maskPlanMarkets = base.maskPlanMarkets;
+        maskClosedChannels = base.maskClosedChannels;
+        markupBp = base.markupBp;
+        markupFixed = base.markupFixed;
+        this.allotment = allotment;
+        this.bits = bits;
+        bitsRoomStop = base.bitsRoomStop;
+        bitsFreeSale = base.bitsFreeSale;
+        bitsOnRequest = base.bitsOnRequest;
+        pkgPlans = base.pkgPlans;
+        pkgRooms = base.pkgRooms;
+        pkgBoards = base.pkgBoards;
+        pkgFrom = base.pkgFrom;
+        pkgTo = base.pkgTo;
+        pkgRhythm = base.pkgRhythm;
+        pkgWeekdays = base.pkgWeekdays;
+        pkgPerRoom = base.pkgPerRoom;
+        pkgPerAdult = base.pkgPerAdult;
+        pkgPerChild = base.pkgPerChild;
+        pkgFlat = base.pkgFlat;
+        offType = base.offType;
+        offEffect = base.offEffect;
+        offCombinable = base.offCombinable;
+        offPlans = base.offPlans;
+        offRooms = base.offRooms;
+        offBoards = base.offBoards;
+        offChannels = base.offChannels;
+        offBookFrom = base.offBookFrom;
+        offBookTo = base.offBookTo;
+        offTravelFrom = base.offTravelFrom;
+        offTravelTo = base.offTravelTo;
+        offMinNights = base.offMinNights;
+        offMaxNights = base.offMaxNights;
+        offMinAdvance = base.offMinAdvance;
+        offMaxAdvance = base.offMaxAdvance;
+        offValue = base.offValue;
+        offStay = base.offStay;
+        offPay = base.offPay;
+        cxPlanStart = base.cxPlanStart;
+        cxFrom = base.cxFrom;
+        cxDays = base.cxDays;
+        cxDate = base.cxDate;
+        cxBasis = base.cxBasis;
+        cxValue = base.cxValue;
+        taxCents = base.taxCents;
+        taxMinAge = base.taxMinAge;
+        taxMaxNights = base.taxMaxNights;
+    }
+
+    /**
+     * New snapshot with a changed inventory, sharing every contract array with this one: the cheap
+     * copy-on-write path for bookings, allotment changes and stop sales (a few KB per update).
+     * The arrays passed in become owned by the snapshot.
+     */
+    HotelSnapshot withInventory(short[] allotment, long[] bits) {
+        return new HotelSnapshot(this, allotment, bits);
+    }
+
+    // ---------------------------------------------------------------- index helpers (package)
+
+    int room(int r, int field) {
+        return hdr[r * ROOM_STRIDE + field];
+    }
+
+    int plan(int p, int field) {
+        return hdr[planBase + p * PLAN_STRIDE + field];
+    }
+
+    int rs(int set, int field) {
+        return hdr[rsBase + set * RS_STRIDE + field];
+    }
+
+    int tariffIndexAt(int p, int r, int d) {
+        return cal[((p * rooms + r) * days + d) * 2];
+    }
+
+    int restrictionSetAt(int p, int r, int d) {
+        return cal[((p * rooms + r) * days + d) * 2 + 1];
     }
 
     // ---------------------------------------------------------------- shape accessors
@@ -292,35 +461,35 @@ public final class HotelSnapshot {
     }
 
     public int minAdults(int room) {
-        return minAdults[room];
+        return room(room, RM_MIN_ADULTS);
     }
 
     public int maxAdults(int room) {
-        return maxAdults[room];
+        return room(room, RM_MAX_ADULTS);
     }
 
     public int maxChildren(int room) {
-        return maxChildren[room];
+        return room(room, RM_MAX_CHILDREN);
     }
 
     public int maxInfants(int room) {
-        return maxInfants[room];
+        return room(room, RM_MAX_INFANTS);
     }
 
     public int minOccupancy(int room) {
-        return minOccupancy[room];
+        return room(room, RM_MIN_OCC);
     }
 
     public int maxOccupancy(int room) {
-        return maxOccupancy[room];
+        return room(room, RM_MAX_OCC);
     }
 
     public int includedAdults(int room) {
-        return includedAdults[room];
+        return room(room, RM_INCLUDED);
     }
 
     public long allowedOccupancy(int room) {
-        return allowedOccupancy[room];
+        return masks[room];
     }
 
     // ---------------------------------------------------------------- inventory
@@ -330,49 +499,49 @@ public final class HotelSnapshot {
     }
 
     public InventoryMode inventoryMode(int room, int day) {
-        if (Bits.get(freeSale, room * words, day)) {
+        if (Bits.get(bits, bitsFreeSale + room * words, day)) {
             return InventoryMode.FREE_SALE;
         }
-        return Bits.get(onRequest, room * words, day) ? InventoryMode.ON_REQUEST : InventoryMode.ALLOTMENT;
+        return Bits.get(bits, bitsOnRequest + room * words, day) ? InventoryMode.ON_REQUEST : InventoryMode.ALLOTMENT;
     }
 
     public boolean roomStopSales(int room, int day) {
-        return Bits.get(roomStopSales, room * words, day);
+        return Bits.get(bits, bitsRoomStop + room * words, day);
     }
 
     public boolean stopSales(int day) {
-        return Bits.get(hotelStopSales, 0, day);
+        return Bits.get(bits, 0, day);
     }
 
     // ---------------------------------------------------------------- plans
 
     public PricingMode pricingMode(int plan) {
-        return MODES[planMode[plan]];
+        return MODES[plan(plan, PL_MODE)];
     }
 
     public CommercialModel commercialModel(int plan) {
-        return COMMERCIAL[planCommercial[plan]];
+        return COMMERCIAL[plan(plan, PL_COMMERCIAL)];
     }
 
     public long planChannels(int plan) {
-        return planChannels[plan];
+        return masks[maskPlanChannels + plan];
     }
 
     public long planMarkets(int plan) {
-        return planMarkets[plan];
+        return masks[maskPlanMarkets + plan];
     }
 
     /** Booking-day window, epoch days {@code [from, to)}; unbounded ends are MIN/MAX_VALUE. */
     public int planSellFrom(int plan) {
-        return planSellFrom[plan];
+        return plan(plan, PL_SELL_FROM);
     }
 
     public int planSellTo(int plan) {
-        return planSellTo[plan];
+        return plan(plan, PL_SELL_TO);
     }
 
     public int commissionBp(int plan) {
-        return planCommissionBp[plan];
+        return plan(plan, PL_COMMISSION);
     }
 
     public int markupBp(int plan, int channel) {
@@ -384,98 +553,94 @@ public final class HotelSnapshot {
     }
 
     public int childPct(int plan, int band) {
-        return childPct[plan * Limits.MAX_BANDS + band];
+        return plan(plan, PL_CHILD_PCT + band);
     }
 
     public int infantPct(int plan) {
-        return infantPct[plan];
+        return plan(plan, PL_INFANT_PCT);
     }
 
     public int adultFactor(int plan, int position) {
-        return adultFactor[plan * 5 + position];
+        return plan(plan, PL_ADULT_FACTOR + position);
     }
 
     public int childFactor(int plan, int band, int position) {
-        return childFactor[(plan * Limits.MAX_BANDS + band) * 2 + position];
+        return plan(plan, PL_CHILD_FACTOR + band * 2 + position);
     }
 
     public int infantFactor(int plan) {
-        return infantFactor[plan];
+        return plan(plan, PL_INFANT_FACTOR);
     }
 
     public boolean refundable(int plan) {
-        return planRefundable[plan];
+        return plan(plan, PL_REFUNDABLE) != 0;
     }
 
     /** Number of price slots per board in this plan's tariffs. */
     public int slots(int plan) {
-        return planSlots[plan];
+        return plan(plan, PL_SLOTS);
     }
 
     /** Distinct tariffs of a plan (dictionary size, including the empty tariff 0). */
     public int tariffs(int plan) {
-        return tariffCount[plan];
+        return plan(plan, PL_TARIFF_COUNT);
     }
 
     /** Price slot of a plan, room, board and day, in cents (0 = not for sale on the main slot). */
     public int price(int plan, int room, int board, int day, int slot) {
-        int t = tariffIndex[(plan * rooms + room) * days + day];
-        return tariffValues[tariffOffset[plan] + (t * boards + board) * planSlots[plan] + slot];
+        int slots = plan(plan, PL_SLOTS);
+        return hdr[plan(plan, PL_TARIFFS) + (tariffIndexAt(plan, room, day) * boards + board) * slots + slot];
     }
 
     // ---------------------------------------------------------------- restrictions
 
     /** Distinct restriction sets of the hotel (dictionary size, including the open set 0). */
     public int restrictionSets() {
-        return rsFlags.length;
-    }
-
-    private int rs(int plan, int room, int day) {
-        return restrictionIndex[(plan * rooms + room) * days + day];
+        return restrictionSets;
     }
 
     public boolean closed(int plan, int room, int day) {
-        return (rsFlags[rs(plan, room, day)] & RS_CLOSED) != 0;
+        return (rs(restrictionSetAt(plan, room, day), RS_FLAGS) & RS_CLOSED) != 0;
     }
 
     public boolean closedToArrival(int plan, int room, int day) {
-        return (rsFlags[rs(plan, room, day)] & RS_CTA) != 0;
+        return (rs(restrictionSetAt(plan, room, day), RS_FLAGS) & RS_CTA) != 0;
     }
 
     public boolean closedToDeparture(int plan, int room, int day) {
-        return (rsFlags[rs(plan, room, day)] & RS_CTD) != 0;
+        return (rs(restrictionSetAt(plan, room, day), RS_FLAGS) & RS_CTD) != 0;
     }
 
     public long closedChannels(int plan, int room, int day) {
-        return rsClosedChannels[rs(plan, room, day)];
+        return masks[maskClosedChannels + restrictionSetAt(plan, room, day)];
     }
 
     public int minLosArrival(int plan, int room, int day) {
-        return rsMinLosArrival[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MIN_LOS_ARRIVAL);
     }
 
     public int maxLosArrival(int plan, int room, int day) {
-        return rsMaxLosArrival[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MAX_LOS_ARRIVAL);
     }
 
     public int losNotAvailable(int plan, int room, int day) {
-        return rsLosMask[rs(plan, room, day)] & 0xFF;
+        return rs(restrictionSetAt(plan, room, day), RS_LOS_MASK);
     }
 
     public int minStayThrough(int plan, int room, int day) {
-        return rsMinThrough[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MIN_THROUGH);
     }
 
     public int maxStayThrough(int plan, int room, int day) {
-        return rsMaxThrough[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MAX_THROUGH);
     }
 
     public int minAdvance(int plan, int room, int day) {
-        return rsMinAdvance[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MIN_ADVANCE);
     }
 
     public int maxAdvance(int plan, int room, int day) {
-        return rsMaxAdvance[rs(plan, room, day)];
+        return rs(restrictionSetAt(plan, room, day), RS_MAX_ADVANCE);
     }
 
     // ---------------------------------------------------------------- packages
@@ -556,17 +721,11 @@ public final class HotelSnapshot {
     // ---------------------------------------------------------------- introspection (never in the hot path)
 
     private Object[] arrays() {
-        return new Object[]{bandFromAge, bandToAge, minAdults, maxAdults, maxChildren, maxInfants, minOccupancy,
-                maxOccupancy, includedAdults, allowedOccupancy, allotment, freeSale, onRequest, roomStopSales,
-                hotelStopSales, planMode, planCommercial, planChannels, planMarkets, planSellFrom, planSellTo,
-                planCommissionBp, markupBp, markupFixed, childPct, infantPct, adultFactor, childFactor, infantFactor,
-                planSlots, tariffOffset, tariffCount, tariffValues, tariffIndex, planRefundable, restrictionIndex,
-                rsFlags, rsMinLosArrival, rsMaxLosArrival, rsLosMask, rsMinThrough, rsMaxThrough, rsMinAdvance,
-                rsMaxAdvance, rsClosedChannels, pkgPlans, pkgRooms, pkgBoards, pkgFrom, pkgTo, pkgRhythm, pkgWeekdays,
-                pkgPerRoom, pkgPerAdult, pkgPerChild, pkgFlat, offType, offEffect, offCombinable, offPlans, offRooms,
-                offBoards, offChannels, offBookFrom, offBookTo, offTravelFrom, offTravelTo, offMinNights, offMaxNights,
-                offMinAdvance, offMaxAdvance, offValue, offStay, offPay, cxPlanStart, cxFrom, cxDays, cxDate, cxBasis,
-                cxValue};
+        return new Object[]{bandFromAge, bandToAge, hdr, cal, masks, markupBp, markupFixed, allotment, bits,
+                pkgPlans, pkgRooms, pkgBoards, pkgFrom, pkgTo, pkgRhythm, pkgWeekdays, pkgPerRoom, pkgPerAdult,
+                pkgPerChild, pkgFlat, offType, offEffect, offCombinable, offPlans, offRooms, offBoards, offChannels,
+                offBookFrom, offBookTo, offTravelFrom, offTravelTo, offMinNights, offMaxNights, offMinAdvance,
+                offMaxAdvance, offValue, offStay, offPay, cxPlanStart, cxFrom, cxDays, cxDate, cxBasis, cxValue};
     }
 
     /**
@@ -575,7 +734,7 @@ public final class HotelSnapshot {
      */
     public long footprintBytes() {
         Object[] all = arrays();
-        long total = align(12 + 16 * 4 + (all.length + 1) * 4L);   // shell: ints + references
+        long total = align(12 + 27 * 4 + (all.length + 1) * 4L);   // shell: ints + references
         total += align(16 + 2L * currency.length()) + align(24);   // currency String
         for (Object o : all) {
             total += align(16 + (long) java.lang.reflect.Array.getLength(o) * elementBytes(o));

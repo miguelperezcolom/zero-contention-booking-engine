@@ -71,8 +71,9 @@
                 <activeByDefault>true</activeByDefault>
             </activation>
             <modules>
+                <module>engine-projection</module>
                 <module>search-node</module>
-                <!-- engine-projection and backoffice: back once the contract model is migrated to v2 -->
+                <module>backoffice</module>
             </modules>
         </profile>
         <!--

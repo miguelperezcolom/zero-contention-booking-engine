@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: zcbe
       POSTGRES_PASSWORD: zcbe
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - zcbe-pg:/var/lib/postgresql/data
 volumes:

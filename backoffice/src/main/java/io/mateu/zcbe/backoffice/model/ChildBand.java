@@ -1,0 +1,52 @@
+package io.mateu.zcbe.backoffice.model;
+
+import io.mateu.uidl.annotations.Hidden;
+import io.mateu.uidl.annotations.Label;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+/** Child age band (contiguous, from the infant age + 1). */
+@Entity
+@Getter
+@Setter
+@NoArgsConstructor
+public class ChildBand implements Child {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Hidden
+    Long id;
+
+    @Label("Hotel")
+    @io.mateu.uidl.annotations.ReadOnly
+    Long hotelId;
+
+    @Min(0)
+    @Label("Desde edad")
+    int fromAge;
+
+    @Min(0)
+    @Label("Hasta edad")
+    int toAge;
+
+
+    @Override
+    public String id() {
+        return id == null ? null : String.valueOf(id);
+    }
+
+    @Override
+    public String name() {
+        return fromAge + "-" + toAge;
+    }
+}

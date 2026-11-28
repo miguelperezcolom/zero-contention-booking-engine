@@ -525,6 +525,7 @@ public final class HotelSnapshotBuilder {
         a.childFactor = childFactor.clone();
         a.infantFactor = infantFactor.clone();
         encodeTariffs(a);
+        encodeBoundsAndOrders(a);
         encodeRestrictions(a);
         encodePackages(a);
         encodeOffers(a);
@@ -573,6 +574,76 @@ public final class HotelSnapshotBuilder {
         for (int[] v : values) {
             System.arraycopy(v, 0, a.tariffValues, pos, v.length);
             pos += v.length;
+        }
+    }
+
+    /** Days per block of the precomputed price lower bounds. */
+    static final int BOUND_BLOCK = 28;
+    /** Block minimum when no night of the block is for sale: any stay touching it is not sellable. */
+    static final int NOT_SELLABLE = Integer.MAX_VALUE;
+
+    /**
+     * Lower bounds for pruning: per plan, room, board and 28-day block, the cheapest main-slot price
+     * of a night for sale (occupancy tables: the cheapest of the 1..5-adult slots). And evaluation
+     * orders (plans, rooms and boards by typical price, cheapest first) so that a good winner shows
+     * up early and the bounds discard the rest.
+     */
+    private void encodeBoundsAndOrders(Arrays a) {
+        int blocks = (days + BOUND_BLOCK - 1) / BOUND_BLOCK;
+        a.boundBlocks = blocks;
+        a.blockMin = new int[plans * rooms * boards * blocks];
+        double[] planTypical = new double[plans];
+        a.roomOrder = new int[plans * rooms];
+        a.boardOrder = new int[plans * boards];
+        for (int p = 0; p < plans; p++) {
+            int s = a.planSlots[p];
+            int mains = planMode[p] == PricingMode.OCCUPANCY_TABLE.ordinal() ? 5 : 1;
+            int[] pr = prices[p];
+            double[] roomSum = new double[rooms];
+            double[] boardSum = new double[boards];
+            long planSum = 0;
+            long planCount = 0;
+            for (int r = 0; r < rooms; r++) {
+                for (int b = 0; b < boards; b++) {
+                    for (int k = 0; k < blocks; k++) {
+                        int min = NOT_SELLABLE;
+                        for (int d = k * BOUND_BLOCK, e = Math.min(days, d + BOUND_BLOCK); d < e; d++) {
+                            int base = ((r * days + d) * boards + b) * s;
+                            for (int m = 0; m < mains; m++) {
+                                int v = pr[base + m];
+                                if (v > 0 && v < min) {
+                                    min = v;
+                                }
+                            }
+                        }
+                        a.blockMin[((p * rooms + r) * boards + b) * blocks + k] = min;
+                        if (min != NOT_SELLABLE) {
+                            roomSum[r] += min;
+                            boardSum[b] += min;
+                            planSum += min;
+                            planCount++;
+                        }
+                    }
+                }
+            }
+            planTypical[p] = planCount == 0 ? Double.MAX_VALUE : (double) planSum / planCount;
+            a.roomOrder[p * rooms] = 0;
+            sortIndexes(roomSum, a.roomOrder, p * rooms);
+            sortIndexes(boardSum, a.boardOrder, p * boards);
+        }
+        a.planOrder = new int[plans];
+        sortIndexes(planTypical, a.planOrder, 0);
+    }
+
+    /** Writes into {@code out[from..]} the indexes of {@code keys} sorted by key (stable). */
+    private static void sortIndexes(double[] keys, int[] out, int from) {
+        Integer[] idx = new Integer[keys.length];
+        for (int i = 0; i < idx.length; i++) {
+            idx[i] = i;
+        }
+        java.util.Arrays.sort(idx, (x, y) -> Double.compare(keys[x], keys[y]));
+        for (int i = 0; i < idx.length; i++) {
+            out[from + i] = idx[i];
         }
     }
 
@@ -737,55 +808,68 @@ public final class HotelSnapshotBuilder {
         for (int i = 0; i < s.bandFromAge.length; i++) {
             b.bands.add(new int[]{s.bandFromAge[i], s.bandToAge[i]});
         }
-        System.arraycopy(s.minAdults, 0, b.minAdults, 0, s.rooms);
-        System.arraycopy(s.maxAdults, 0, b.maxAdults, 0, s.rooms);
-        System.arraycopy(s.maxChildren, 0, b.maxChildren, 0, s.rooms);
-        System.arraycopy(s.maxInfants, 0, b.maxInfants, 0, s.rooms);
-        System.arraycopy(s.minOccupancy, 0, b.minOccupancy, 0, s.rooms);
-        System.arraycopy(s.maxOccupancy, 0, b.maxOccupancy, 0, s.rooms);
-        System.arraycopy(s.includedAdults, 0, b.includedAdults, 0, s.rooms);
-        System.arraycopy(s.allowedOccupancy, 0, b.allowedOccupancy, 0, s.rooms);
-        System.arraycopy(s.allotment, 0, b.allotment, 0, s.allotment.length);
-        System.arraycopy(s.freeSale, 0, b.freeSale, 0, s.freeSale.length);
-        System.arraycopy(s.onRequest, 0, b.onRequest, 0, s.onRequest.length);
-        System.arraycopy(s.roomStopSales, 0, b.roomStopSales, 0, s.roomStopSales.length);
-        System.arraycopy(s.hotelStopSales, 0, b.hotelStopSales, 0, s.hotelStopSales.length);
+        for (int r = 0; r < s.rooms; r++) {
+            b.minAdults[r] = (byte) s.minAdults(r);
+            b.maxAdults[r] = (byte) s.maxAdults(r);
+            b.maxChildren[r] = (byte) s.maxChildren(r);
+            b.maxInfants[r] = (byte) s.maxInfants(r);
+            b.minOccupancy[r] = (byte) s.minOccupancy(r);
+            b.maxOccupancy[r] = (byte) s.maxOccupancy(r);
+            b.includedAdults[r] = (byte) s.includedAdults(r);
+            b.allowedOccupancy[r] = s.allowedOccupancy(r);
+            for (int d = 0; d < s.days; d++) {
+                b.allotment[r * s.days + d] = (short) s.allotment(r, d);
+                Bits.set(b.freeSale, r * s.words, d, s.inventoryMode(r, d) == InventoryMode.FREE_SALE);
+                Bits.set(b.onRequest, r * s.words, d, s.inventoryMode(r, d) == InventoryMode.ON_REQUEST);
+                Bits.set(b.roomStopSales, r * s.words, d, s.roomStopSales(r, d));
+            }
+        }
+        for (int d = 0; d < s.days; d++) {
+            Bits.set(b.hotelStopSales, 0, d, s.stopSales(d));
+        }
         for (int p = 0; p < s.plans; p++) {
-            b.plan(p, PricingMode.values()[s.planMode[p]], CommercialModel.values()[s.planCommercial[p]]);
-            int sl = s.planSlots[p];
-            int width = s.boards * sl;
+            b.plan(p, s.pricingMode(p), s.commercialModel(p));
+            b.planChannels[p] = s.planChannels(p);
+            b.planMarkets[p] = s.planMarkets(p);
+            b.planSellFrom[p] = s.planSellFrom(p);
+            b.planSellTo[p] = s.planSellTo(p);
+            b.planCommissionBp[p] = (short) s.commissionBp(p);
+            b.infantPct[p] = (short) s.infantPct(p);
+            b.infantFactor[p] = (short) s.infantFactor(p);
+            for (int band = 0; band < Limits.MAX_BANDS; band++) {
+                b.childPct[p * Limits.MAX_BANDS + band] = (short) s.childPct(p, band);
+                b.childFactor[(p * Limits.MAX_BANDS + band) * 2] = (short) s.childFactor(p, band, 0);
+                b.childFactor[(p * Limits.MAX_BANDS + band) * 2 + 1] = (short) s.childFactor(p, band, 1);
+            }
+            for (int pos = 0; pos < 5; pos++) {
+                b.adultFactor[p * 5 + pos] = (short) s.adultFactor(p, pos);
+            }
+            int sl = s.slots(p);
             int[] pr = b.prices[p];
             for (int r = 0; r < s.rooms; r++) {
                 for (int d = 0; d < s.days; d++) {
-                    int t = s.tariffIndex[(p * s.rooms + r) * s.days + d];
-                    System.arraycopy(s.tariffValues, s.tariffOffset[p] + t * width, pr, (r * s.days + d) * width, width);
+                    for (int board = 0; board < s.boards; board++) {
+                        for (int k = 0; k < sl; k++) {
+                            pr[((r * s.days + d) * s.boards + board) * sl + k] = s.price(p, r, board, d, k);
+                        }
+                    }
+                    int i = (p * s.rooms + r) * s.days + d;
+                    b.rFlags[i] = (byte) ((s.closed(p, r, d) ? HotelSnapshot.RS_CLOSED : 0)
+                            | (s.closedToArrival(p, r, d) ? HotelSnapshot.RS_CTA : 0)
+                            | (s.closedToDeparture(p, r, d) ? HotelSnapshot.RS_CTD : 0));
+                    b.rMinLosArrival[i] = (byte) s.minLosArrival(p, r, d);
+                    b.rMaxLosArrival[i] = (byte) s.maxLosArrival(p, r, d);
+                    b.rLosMask[i] = (byte) s.losNotAvailable(p, r, d);
+                    b.rMinThrough[i] = (byte) s.minStayThrough(p, r, d);
+                    b.rMaxThrough[i] = (byte) s.maxStayThrough(p, r, d);
+                    b.rMinAdvance[i] = (short) s.minAdvance(p, r, d);
+                    b.rMaxAdvance[i] = (short) s.maxAdvance(p, r, d);
+                    b.rClosedChannels[i] = s.closedChannels(p, r, d);
                 }
             }
         }
-        System.arraycopy(s.planChannels, 0, b.planChannels, 0, s.plans);
-        System.arraycopy(s.planMarkets, 0, b.planMarkets, 0, s.plans);
-        System.arraycopy(s.planSellFrom, 0, b.planSellFrom, 0, s.plans);
-        System.arraycopy(s.planSellTo, 0, b.planSellTo, 0, s.plans);
-        System.arraycopy(s.planCommissionBp, 0, b.planCommissionBp, 0, s.plans);
         System.arraycopy(s.markupBp, 0, b.markupBp, 0, s.markupBp.length);
         System.arraycopy(s.markupFixed, 0, b.markupFixed, 0, s.markupFixed.length);
-        System.arraycopy(s.childPct, 0, b.childPct, 0, s.childPct.length);
-        System.arraycopy(s.infantPct, 0, b.infantPct, 0, s.infantPct.length);
-        System.arraycopy(s.adultFactor, 0, b.adultFactor, 0, s.adultFactor.length);
-        System.arraycopy(s.childFactor, 0, b.childFactor, 0, s.childFactor.length);
-        System.arraycopy(s.infantFactor, 0, b.infantFactor, 0, s.infantFactor.length);
-        for (int i = 0; i < b.rFlags.length; i++) {
-            int set = s.restrictionIndex[i];
-            b.rFlags[i] = s.rsFlags[set];
-            b.rMinLosArrival[i] = s.rsMinLosArrival[set];
-            b.rMaxLosArrival[i] = s.rsMaxLosArrival[set];
-            b.rLosMask[i] = s.rsLosMask[set];
-            b.rMinThrough[i] = s.rsMinThrough[set];
-            b.rMaxThrough[i] = s.rsMaxThrough[set];
-            b.rMinAdvance[i] = s.rsMinAdvance[set];
-            b.rMaxAdvance[i] = s.rsMaxAdvance[set];
-            b.rClosedChannels[i] = s.rsClosedChannels[set];
-        }
         for (int i = 0; i < s.packages(); i++) {
             b.packages.add(s.packageDef(i));
         }
@@ -852,7 +936,7 @@ public final class HotelSnapshotBuilder {
         }));
     }
 
-    private HotelSnapshotBuilder flag(int plan, int room, int from, int to, byte bit, boolean value) {
+    private HotelSnapshotBuilder flag(int plan, int room, int from, int to, int bit, boolean value) {
         cells(plan, room, from, to, i -> rFlags[i] = (byte) (value ? rFlags[i] | bit : rFlags[i] & ~bit));
         return this;
     }
@@ -980,6 +1064,11 @@ public final class HotelSnapshotBuilder {
         int[] tariffCount;
         int[] tariffValues;
         short[] tariffIndex;
+        int boundBlocks;
+        int[] blockMin;
+        int[] planOrder;
+        int[] roomOrder;
+        int[] boardOrder;
         boolean[] planRefundable;
         short[] restrictionIndex;
         byte[] rsFlags;
@@ -1165,6 +1254,8 @@ public final class HotelSnapshotBuilder {
             this.maxAdvance = maxAdvance;
         }
 
+        /** Free-nights effect: stay {@code stay} nights, pay {@code pay}. */
+        public OfferDef stayPay(int stay, int pay) { this.stayNights = stay; this.payNights = pay; return this; }
         public OfferDef combinable(boolean c) { this.combinable = c; return this; }
         /** Lower = applied first in a cascade; ties keep declaration order. */
         public OfferDef priority(int p) { this.priority = p; return this; }

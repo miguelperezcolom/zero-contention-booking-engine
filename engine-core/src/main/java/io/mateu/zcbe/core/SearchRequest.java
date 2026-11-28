@@ -41,6 +41,11 @@ public final class SearchRequest {
 
     final int[] packageNights = new int[Limits.MAX_PACKAGES];
 
+    final int[] nightOffsets = new int[Limits.MAX_NIGHTS];
+    /** Nights of the stay in each 28-day bound block, from {@code firstBlock}. */
+    final int[] blockNights = new int[Limits.MAX_NIGHTS / 28 + 2];
+    int firstBlock;
+    int blockCount;
     final long[] nightUnits = new long[Limits.MAX_NIGHTS];
     final long[] work = new long[Limits.MAX_NIGHTS];
     final long[] bestNights = new long[Limits.MAX_NIGHTS];

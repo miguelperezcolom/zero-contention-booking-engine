@@ -66,54 +66,119 @@ public final class SearchEngine {
         if (roomsOk == 0) {
             return;
         }
-        Rules.prepareOffers(h, req, lead);
-        Rules.preparePackages(h, req);
+        if (h.offType.length > 0) {
+            Rules.prepareOffers(h, req, lead);
+        } else {
+            req.eligibleCount = 0;
+        }
+        if (h.pkgPlans.length > 0) {
+            Rules.preparePackages(h, req);
+        }
 
-        final int days = h.days;
+        // nights of the stay per 28-day block of the price lower bounds
+        final int firstBlock = d0 / HotelSnapshotBuilder.BOUND_BLOCK;
+        final int lastBlock = (d0 + nights - 1) / HotelSnapshotBuilder.BOUND_BLOCK;
+        final int[] blockNights = req.blockNights;
+        for (int k = firstBlock; k <= lastBlock; k++) {
+            int from = Math.max(d0, k * HotelSnapshotBuilder.BOUND_BLOCK);
+            int to = Math.min(d0 + nights, (k + 1) * HotelSnapshotBuilder.BOUND_BLOCK);
+            blockNights[k - firstBlock] = to - from;
+        }
+        final int blockCount = lastBlock - firstBlock + 1;
+
         final int boards = h.boards;
-        final int[] values = h.tariffValues;
-        final short[] tariffIndex = h.tariffIndex;
+        final int[] hdr = h.hdr;
         final long[] w = req.weights;
         final int[] nz = req.nonZeroSlots;
+        final int[] offsets = req.nightOffsets;
         final long[] nightUnits = req.nightUnits;
         final boolean offers = req.eligibleCount > 0;
+        final boolean packages = h.pkgPlans.length > 0;
+        final long keepBp = offers ? Money.BP - req.boundBp : Money.BP;
+        final long minusFixed = offers ? req.boundFixed : 0;
 
         long bestSelling = Long.MAX_VALUE;
         long bestNet = 0;
         long bestOffers = 0;
-        int bestPlan = -1;
-        int bestRoom = -1;
-        int bestBoard = -1;
+        int bestKey = Integer.MAX_VALUE;            // (plan, room, board): breaks ties as catalog order
 
-        for (int p = 0, plans = h.plans; p < plans; p++) {
+        // cheapest plans, rooms and boards first: a good winner early lets the bounds prune the rest
+        for (int po = 0, plans = h.plans; po < plans; po++) {
+            final int p = hdr[h.planOrderBase + po];
             if (!Rules.planSellable(h, p, req)) {
                 continue;
             }
-            final int slots = h.planSlots[p];
-            final int planValues = h.tariffOffset[p];
-            for (long pending = roomsOk; pending != 0; pending &= pending - 1) {
-                final int r = Long.numberOfTrailingZeros(pending);
-                if (!Rules.restrictionsOk(h, p, r, d0, nights, lead, req.channel)) {
+            final int planAt = h.planBase + p * HotelSnapshot.PLAN_STRIDE;
+            final int slots = hdr[planAt + HotelSnapshot.PL_SLOTS];
+            final int roomOrder = hdr[planAt + HotelSnapshot.PL_ROOM_ORDER];
+            final int boardOrder = hdr[planAt + HotelSnapshot.PL_BOARD_ORDER];
+            final int blockMin = hdr[planAt + HotelSnapshot.PL_BLOCK_MIN];
+            for (int ro = 0, rooms = h.rooms; ro < rooms; ro++) {
+                final int r = hdr[roomOrder + ro];
+                if ((roomsOk & (1L << r)) == 0) {
                     continue;
                 }
                 final int main = Rules.weights(h, p, r, req);
                 if (main < 0) {
                     continue;
                 }
+                // lower bound per board: no night can cost less than the cheapest main slot of its block
+                final long wMain = w[main];
+                int boardsToPrice = 0;
+                for (int bo = 0; bo < boards; bo++) {
+                    final int b = hdr[boardOrder + bo];
+                    final int at = blockMin + (r * boards + b) * h.boundBlocks + firstBlock;
+                    long bound = 0;
+                    boolean sellable = true;
+                    for (int k = 0; k < blockCount; k++) {
+                        final int min = hdr[at + k];
+                        if (min == HotelSnapshotBuilder.NOT_SELLABLE) {
+                            sellable = false;
+                            break;
+                        }
+                        bound += (long) min * blockNights[k];
+                    }
+                    if (!sellable) {
+                        continue;
+                    }
+                    long lower = Math.max(0, bound * wMain * keepBp / Money.BP - minusFixed);
+                    if (Rules.selling(h, p, req.channel, Rules.toCents(lower * units), units) > bestSelling) {
+                        continue;                       // cannot win, not even with the best offer
+                    }
+                    boardsToPrice |= 1 << bo;
+                }
+                if (boardsToPrice == 0 || !Rules.restrictionsOk(h, p, r, d0, nights, lead, req.channel)) {
+                    continue;
+                }
+                Rules.nightOffsets(h, p, r, d0, nights, req);  // tariff of each night, read once for every board
                 final int nzCount = req.nonZeroCount;
-                final int dayBase = (p * h.rooms + r) * days + d0;
-                for (int b = 0; b < boards; b++) {
+                final int s0 = nz[0];
+                final long w0 = w[s0];
+                final int s1 = nzCount > 1 ? nz[1] : 0;
+                final long w1 = nzCount > 1 ? w[s1] : 0;
+                for (int bo = 0; bo < boards; bo++) {
+                    if ((boardsToPrice & (1 << bo)) == 0) {
+                        continue;
+                    }
+                    final int b = hdr[boardOrder + bo];
+                    final int boardOffset = b * slots;
                     long accommodation = 0;
                     int i = 0;
                     for (; i < nights; i++) {
-                        final int v = planValues + (tariffIndex[dayBase + i] * boards + b) * slots;
-                        if (values[v + main] <= 0) {
+                        final int v = offsets[i] + boardOffset;
+                        if (hdr[v + main] <= 0) {
                             break;                      // not for sale on this night
                         }
-                        long night = 0;
-                        for (int z = 0; z < nzCount; z++) {
-                            final int s = nz[z];
-                            night += w[s] * values[v + s];
+                        long night;
+                        if (nzCount == 1) {
+                            night = w0 * hdr[v + s0];
+                        } else if (nzCount == 2) {
+                            night = w0 * hdr[v + s0] + w1 * hdr[v + s1];
+                        } else {
+                            night = 0;
+                            for (int z = 0; z < nzCount; z++) {
+                                night += w[nz[z]] * hdr[v + nz[z]];
+                            }
                         }
                         nightUnits[i] = night;
                         accommodation += night;
@@ -121,33 +186,35 @@ public final class SearchEngine {
                     if (i < nights) {
                         continue;
                     }
-                    final long packages = Rules.packageUnits(h, req, p, r, b);
+                    final long packageUnits = packages ? Rules.packageUnits(h, req, p, r, b) : 0;
                     long mask = 0;
                     if (offers) {
                         // offers only if the best they could do might beat the current winner
-                        long lower = Math.max(0, accommodation * (Money.BP - req.boundBp) / Money.BP - req.boundFixed);
-                        long lowerSelling = Rules.selling(h, p, req.channel, Rules.toCents((lower + packages) * units), units);
-                        if (lowerSelling < bestSelling) {
+                        long lower = Math.max(0, accommodation * keepBp / Money.BP - minusFixed);
+                        long lowerSelling = Rules.selling(h, p, req.channel, Rules.toCents((lower + packageUnits) * units), units);
+                        if (lowerSelling <= bestSelling) {
                             accommodation = Rules.applyOffers(h, req, p, r, b, accommodation, false);
                             mask = req.offerMask;
                         }
                     }
-                    final long net = Rules.toCents((accommodation + packages) * units);
+                    final long net = Rules.toCents((accommodation + packageUnits) * units);
                     final long selling = Rules.selling(h, p, req.channel, net, units);
-                    if (selling < bestSelling) {        // strictly cheaper wins; ties keep lower plan, room, board
-                        bestSelling = selling;
+                    final int key = (p * Limits.MAX_ROOM_TYPES + r) * 8 + b;
+                    if (selling < bestSelling || (selling == bestSelling && key < bestKey)) {
+                        bestSelling = selling;      // cheapest wins; ties keep the lower plan, room, board
                         bestNet = net;
                         bestOffers = mask;
-                        bestPlan = p;
-                        bestRoom = r;
-                        bestBoard = b;
+                        bestKey = key;
                     }
                 }
             }
         }
+        final int bestPlan = bestKey == Integer.MAX_VALUE ? -1 : bestKey / (Limits.MAX_ROOM_TYPES * 8);
+        final int bestRoom = bestPlan < 0 ? -1 : (bestKey / 8) % Limits.MAX_ROOM_TYPES;
+        final int bestBoard = bestPlan < 0 ? -1 : bestKey % 8;
         if (bestPlan >= 0) {
             int flags = ((roomsOnRequest >>> bestRoom) & 1L) != 0 ? SearchResult.ON_REQUEST : 0;
-            if (h.planRefundable[bestPlan]) {
+            if (hdr[h.planBase + bestPlan * HotelSnapshot.PLAN_STRIDE + HotelSnapshot.PL_REFUNDABLE] != 0) {
                 flags |= SearchResult.REFUNDABLE;
             }
             out.add(hi, h.hotelId, bestPlan, bestRoom, bestBoard, bestOffers, bestNet, bestSelling,

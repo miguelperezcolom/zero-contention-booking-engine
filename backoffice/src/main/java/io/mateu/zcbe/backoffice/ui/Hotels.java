@@ -1,0 +1,26 @@
+package io.mateu.zcbe.backoffice.ui;
+
+import io.mateu.core.infra.declarative.orchestrators.crud.AutoCrud;
+import io.mateu.uidl.annotations.Title;
+import io.mateu.uidl.annotations.UI;
+import io.mateu.uidl.interfaces.CrudStore;
+import io.mateu.zcbe.backoffice.model.Hotel;
+import io.mateu.zcbe.backoffice.persistence.HotelStores.HotelStore;
+import org.springframework.stereotype.Service;
+
+@Service
+@UI("/hotels")
+@Title("Hoteles y contratos")
+public class Hotels extends AutoCrud<Hotel> {
+
+    private final HotelStore store;
+
+    public Hotels(HotelStore store) {
+        this.store = store;
+    }
+
+    @Override
+    public CrudStore<Hotel> store() {
+        return store;
+    }
+}

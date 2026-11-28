@@ -17,7 +17,7 @@ public final class Diagnostics {
         if (req.checkIn < req.bookingDay || d0 < 0 || d0 + req.nights > h.days) {
             return DiscardReason.OUT_OF_HORIZON;
         }
-        if (Bits.anySet(h.hotelStopSales, 0, d0, d0 + req.nights)) {
+        if (Bits.anySet(h.bits, 0, d0, d0 + req.nights)) {
             return DiscardReason.STOP_SALES;
         }
         return DiscardReason.NONE;
@@ -37,7 +37,7 @@ public final class Diagnostics {
         if (!Rules.occupancyFits(h, room, req.effAdults, req.effChildren, req.effInfants)) {
             return DiscardReason.OCCUPANCY;
         }
-        if (Bits.anySet(h.roomStopSales, room * h.words, d0, d0 + n)) {
+        if (Bits.anySet(h.bits, h.bitsRoomStop + room * h.words, d0, d0 + n)) {
             return DiscardReason.STOP_SALES;
         }
         if (Rules.inventory(h, room, d0, n, req.roomsRequested) == Rules.UNAVAILABLE) {

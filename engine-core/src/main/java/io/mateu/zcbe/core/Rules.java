@@ -1,8 +1,11 @@
 package io.mateu.zcbe.core;
 
+import static io.mateu.zcbe.core.HotelSnapshot.*;
+
 /**
  * Rules shared by search, valuation and diagnostics, so they always agree
  * (docs/design/model-v2.md). Static, allocation-free; working state lives in the request.
+ * They read the packed layout of {@link HotelSnapshot}.
  */
 final class Rules {
 
@@ -21,7 +24,7 @@ final class Rules {
         if (d0 < 0 || d0 + nights > h.days) {
             return -1;
         }
-        if (Bits.anySet(h.hotelStopSales, 0, d0, d0 + nights)) {
+        if (Bits.anySet(h.bits, 0, d0, d0 + nights)) {
             return -1;
         }
         return d0;
@@ -48,8 +51,7 @@ final class Rules {
             } else if (c == -1) {
                 infants++;
             } else {
-                // insert keeping oldest (highest band, then age order) first
-                int j = children++;
+                int j = children++;                     // keep oldest (highest band) first
                 while (j > 0 && bands[j - 1] < c) {
                     bands[j] = bands[j - 1];
                     j--;
@@ -66,33 +68,47 @@ final class Rules {
     // ================================================================ room level (shared by plans)
 
     static boolean occupancyFits(HotelSnapshot h, int r, int adults, int children, int infants) {
-        if (adults < h.minAdults[r] || adults > h.maxAdults[r] || children > h.maxChildren[r]
-                || infants > h.maxInfants[r]) {
+        int[] hdr = h.hdr;
+        int o = r * ROOM_STRIDE;
+        if (adults < hdr[o + RM_MIN_ADULTS] || adults > hdr[o + RM_MAX_ADULTS] || children > hdr[o + RM_MAX_CHILDREN]
+                || infants > hdr[o + RM_MAX_INFANTS]) {
             return false;
         }
         int occupancy = adults + children;
-        if (occupancy < h.minOccupancy[r] || occupancy > h.maxOccupancy[r]) {
+        if (occupancy < hdr[o + RM_MIN_OCC] || occupancy > hdr[o + RM_MAX_OCC]) {
             return false;
         }
-        long allowed = h.allowedOccupancy[r];
+        long allowed = h.masks[r];
         return allowed == 0 || (adults < 8 && children < 8 && (allowed & (1L << (8 * adults + children))) != 0);
     }
 
-    /** Inventory of a room type over the stay for {@code units} rooms. */
+    /** Inventory of a room type over the stay for {@code units} rooms (range checks on the bitsets first). */
     static int inventory(HotelSnapshot h, int r, int d0, int nights, int units) {
+        long[] bits = h.bits;
         int w = r * h.words;
-        if (Bits.anySet(h.roomStopSales, w, d0, d0 + nights)) {
+        int end = d0 + nights;
+        if (Bits.anySet(bits, h.bitsRoomStop + w, d0, end)) {
             return UNAVAILABLE;
         }
-        int status = AVAILABLE;
         short[] allotment = h.allotment;
         int base = r * h.days + d0;
+        boolean freeSale = Bits.anySet(bits, h.bitsFreeSale + w, d0, end);
+        boolean onRequest = Bits.anySet(bits, h.bitsOnRequest + w, d0, end);
+        if (!freeSale && !onRequest) {
+            for (int i = 0; i < nights; i++) {          // the common case: plain allotment
+                if (allotment[base + i] < units) {
+                    return UNAVAILABLE;
+                }
+            }
+            return AVAILABLE;
+        }
+        int status = AVAILABLE;
         for (int i = 0; i < nights; i++) {
             int d = d0 + i;
-            if (Bits.get(h.freeSale, w, d)) {
+            if (freeSale && Bits.get(bits, h.bitsFreeSale + w, d)) {
                 continue;
             }
-            if (Bits.get(h.onRequest, w, d)) {
+            if (onRequest && Bits.get(bits, h.bitsOnRequest + w, d)) {
                 status = AVAILABLE_ON_REQUEST;
                 continue;
             }
@@ -106,55 +122,67 @@ final class Rules {
     // ================================================================ plan level
 
     static boolean planSellable(HotelSnapshot h, int p, SearchRequest req) {
-        return (h.planChannels[p] & (1L << req.channel)) != 0
-                && (h.planMarkets[p] & (1L << req.market)) != 0
-                && req.bookingDay >= h.planSellFrom[p] && req.bookingDay < h.planSellTo[p];
+        int o = h.planBase + p * PLAN_STRIDE;
+        return (h.masks[h.maskPlanChannels + p] & (1L << req.channel)) != 0
+                && (h.masks[h.maskPlanMarkets + p] & (1L << req.market)) != 0
+                && req.bookingDay >= h.hdr[o + PL_SELL_FROM] && req.bookingDay < h.hdr[o + PL_SELL_TO];
     }
 
-    /** All restrictions of a plan and room for the stay (docs/design/model-v2.md §6). */
+    /**
+     * All restrictions of a plan and room for the stay (docs/design/model-v2.md §6). Consecutive
+     * nights usually share a restriction set: a set is checked once per run (release grows with the
+     * night, so passing it on the first night of a run passes the rest).
+     */
     static boolean restrictionsOk(HotelSnapshot h, int p, int r, int d0, int nights, int lead, int channel) {
-        short[] idx = h.restrictionIndex;
-        int base = (p * h.rooms + r) * h.days;
-        byte[] flags = h.rsFlags;
-        int arrival = idx[base + d0];
+        short[] cal = h.cal;
+        int[] hdr = h.hdr;
+        int rsBase = h.rsBase;
+        int at = ((p * h.rooms + r) * h.days + d0) * 2 + 1;
+        int arrival = cal[at];
         if (arrival != 0) {
-            if ((flags[arrival] & HotelSnapshot.RS_CTA) != 0) {
+            int o = rsBase + arrival * RS_STRIDE;
+            if ((hdr[o + RS_FLAGS] & RS_CTA) != 0) {
                 return false;
             }
-            int min = h.rsMinLosArrival[arrival];
-            int max = h.rsMaxLosArrival[arrival];
-            if (nights < min || (max != 0 && nights > max)) {
+            int max = hdr[o + RS_MAX_LOS_ARRIVAL];
+            if (nights < hdr[o + RS_MIN_LOS_ARRIVAL] || (max != 0 && nights > max)) {
                 return false;
             }
-            if (nights <= 8 && (h.rsLosMask[arrival] & (1 << (nights - 1))) != 0) {
+            if (nights <= 8 && (hdr[o + RS_LOS_MASK] & (1 << (nights - 1))) != 0) {
                 return false;
             }
-            int maxAdv = h.rsMaxAdvance[arrival];
+            int maxAdv = hdr[o + RS_MAX_ADVANCE];
             if (maxAdv != 0 && lead > maxAdv) {
                 return false;
             }
         }
         long channelBit = 1L << channel;
-        for (int i = 0; i < nights; i++) {
-            int s = idx[base + d0 + i];
-            if (s == 0) {
-                continue;                               // fully open night: the common case
+        int previous = -1;
+        for (int i = 0; i < nights; i++, at += 2) {
+            int s = cal[at];
+            if (s == previous || s == 0) {
+                previous = s;
+                continue;                               // same set as the night before, or fully open
             }
-            if ((flags[s] & HotelSnapshot.RS_CLOSED) != 0 || (h.rsClosedChannels[s] & channelBit) != 0) {
+            previous = s;
+            int o = rsBase + s * RS_STRIDE;
+            int flags = hdr[o + RS_FLAGS];
+            if ((flags & RS_CLOSED) != 0
+                    || ((flags & RS_HAS_CHANNELS) != 0 && (h.masks[h.maskClosedChannels + s] & channelBit) != 0)) {
                 return false;
             }
-            int max = h.rsMaxThrough[s];
-            if (nights < h.rsMinThrough[s] || (max != 0 && nights > max)) {
+            int max = hdr[o + RS_MAX_THROUGH];
+            if (nights < hdr[o + RS_MIN_THROUGH] || (max != 0 && nights > max)) {
                 return false;
             }
-            if (lead + i < h.rsMinAdvance[s]) {
+            if (lead + i < hdr[o + RS_MIN_ADVANCE]) {
                 return false;
             }
         }
         int departure = d0 + nights;
         if (departure < h.days) {
-            int s = idx[base + departure];
-            if ((flags[s] & HotelSnapshot.RS_CTD) != 0) {
+            int s = cal[((p * h.rooms + r) * h.days + departure) * 2 + 1];
+            if ((hdr[rsBase + s * RS_STRIDE + RS_FLAGS] & RS_CTD) != 0) {
                 return false;
             }
         }
@@ -171,8 +199,10 @@ final class Rules {
      *         price the occupancy
      */
     static int weights(HotelSnapshot h, int p, int r, SearchRequest req) {
+        int[] hdr = h.hdr;
+        int o = h.planBase + p * PLAN_STRIDE;
         long[] w = req.weights;
-        int slots = h.planSlots[p];
+        int slots = hdr[o + PL_SLOTS];
         for (int k = 0; k < slots; k++) {
             w[k] = 0;
         }
@@ -181,15 +211,15 @@ final class Rules {
         int infants = req.effInfants;
         int[] bands = req.childBands;
         int main;
-        switch (h.planMode[p]) {
+        switch (hdr[o + PL_MODE]) {
             case 0: { // PER_ROOM
                 main = 0;
                 w[0] = Money.BP;
-                long extra = (long) Math.max(0, adults - h.includedAdults[r]) * Money.BP;
+                long extra = (long) Math.max(0, adults - hdr[r * ROOM_STRIDE + RM_INCLUDED]) * Money.BP;
                 for (int c = 0; c < children; c++) {
-                    extra += h.childPct[p * Limits.MAX_BANDS + bands[c]];
+                    extra += hdr[o + PL_CHILD_PCT + bands[c]];
                 }
-                extra += (long) infants * h.infantPct[p];
+                extra += (long) infants * hdr[o + PL_INFANT_PCT];
                 w[1] = extra;
                 break;
             }
@@ -197,16 +227,16 @@ final class Rules {
                 main = 0;
                 long f = 0;
                 if (adults == 1) {
-                    f += h.adultFactor[p * 5];
+                    f += hdr[o + PL_ADULT_FACTOR];
                 } else {
                     for (int a = 1; a <= adults; a++) {
-                        f += h.adultFactor[p * 5 + Math.min(a, 4)];
+                        f += hdr[o + PL_ADULT_FACTOR + Math.min(a, 4)];
                     }
                 }
                 for (int c = 0; c < children; c++) {
-                    f += h.childFactor[(p * Limits.MAX_BANDS + bands[c]) * 2 + (c == 0 ? 0 : 1)];
+                    f += hdr[o + PL_CHILD_FACTOR + bands[c] * 2 + (c == 0 ? 0 : 1)];
                 }
-                f += (long) infants * h.infantFactor[p];
+                f += (long) infants * hdr[o + PL_INFANT_FACTOR];
                 w[0] = f;
                 break;
             }
@@ -230,6 +260,22 @@ final class Rules {
         }
         req.nonZeroCount = n;
         return main;
+    }
+
+    /**
+     * hdr offset of the tariff of each night for a plan and room, board 0, into
+     * {@code req.nightOffsets}: read once, reused by every board.
+     */
+    static void nightOffsets(HotelSnapshot h, int p, int r, int d0, int nights, SearchRequest req) {
+        int o = h.planBase + p * PLAN_STRIDE;
+        int tariffs = h.hdr[o + PL_TARIFFS];
+        int width = h.boards * h.hdr[o + PL_SLOTS];
+        short[] cal = h.cal;
+        int at = ((p * h.rooms + r) * h.days + d0) * 2;
+        int[] out = req.nightOffsets;
+        for (int i = 0; i < nights; i++, at += 2) {
+            out[i] = tariffs + cal[at] * width;
+        }
     }
 
     /** Weekday of an epoch day, Monday = 0. */
@@ -472,7 +518,7 @@ final class Rules {
 
     /** Selling price before taxes, in cents, for a net total in cents. */
     static long selling(HotelSnapshot h, int p, int channel, long netCents, int rooms) {
-        if (h.planCommercial[p] != 0 || channel >= Limits.MAX_CHANNELS) {
+        if (h.hdr[h.planBase + p * PLAN_STRIDE + PL_COMMERCIAL] != 0 || channel >= Limits.MAX_CHANNELS) {
             return netCents;                                // commissionable: price is retail
         }
         int k = p * Limits.MAX_CHANNELS + channel;

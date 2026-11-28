@@ -46,7 +46,7 @@ public final class Valuator {
             return false;
         }
         final long[] w = req.weights;
-        final int slots = h.planSlots[plan];
+        final int slots = h.slots(plan);
         final int units = req.roomsRequested;
 
         // split the weights into base / extra adults / children, per pricing mode
@@ -54,28 +54,29 @@ public final class Valuator {
         long extraW1 = 0;
         int extraAdults = 0;
         long adultW0 = w[0];
-        int mode = h.planMode[plan];
+        int mode = h.plan(plan, HotelSnapshot.PL_MODE);
         if (mode == 0) {
-            extraAdults = Math.max(0, req.effAdults - h.includedAdults[room]);
+            extraAdults = Math.max(0, req.effAdults - h.includedAdults(room));
             extraW1 = (long) extraAdults * Money.BP;
         } else if (mode == 1) {
             adultW0 = 0;
             if (req.effAdults == 1) {
-                adultW0 = h.adultFactor[plan * 5];
+                adultW0 = h.adultFactor(plan, 0);
             } else {
                 for (int a = 1; a <= req.effAdults; a++) {
-                    adultW0 += h.adultFactor[plan * 5 + Math.min(a, 4)];
+                    adultW0 += h.adultFactor(plan, Math.min(a, 4));
                 }
             }
         } else {
             extraAdults = Math.max(0, req.effAdults - 5);
         }
 
+        final int[] values = h.hdr;
+        Rules.nightOffsets(h, plan, room, d0, nights, req);
         long accommodation = 0;
         for (int n = 0; n < nights; n++) {
-            final int t = h.tariffIndex[(plan * h.rooms + room) * h.days + d0 + n];
-            final int v = h.tariffOffset[plan] + (t * h.boards + board) * slots;
-            if (h.tariffValues[v + main] <= 0) {
+            final int v = req.nightOffsets[n] + board * slots;
+            if (values[v + main] <= 0) {
                 out.nights = 0;
                 return false;
             }
@@ -83,17 +84,17 @@ public final class Valuator {
             long e = 0;
             long c = 0;
             if (mode == 0) {
-                b = w[0] * h.tariffValues[v];
-                e = extraW1 * h.tariffValues[v + 1];
-                c = (w[1] - extraW1) * h.tariffValues[v + 1];
+                b = w[0] * values[v];
+                e = extraW1 * values[v + 1];
+                c = (w[1] - extraW1) * values[v + 1];
             } else if (mode == 1) {
-                b = adultW0 * h.tariffValues[v];
-                c = (w[0] - adultW0) * h.tariffValues[v];
+                b = adultW0 * values[v];
+                c = (w[0] - adultW0) * values[v];
             } else {
-                b = w[main] * h.tariffValues[v + main];
-                e = w[5] * h.tariffValues[v + 5];
+                b = w[main] * values[v + main];
+                e = w[5] * values[v + 5];
                 for (int k = 6; k < slots; k++) {
-                    c += w[k] * h.tariffValues[v + k];
+                    c += w[k] * values[v + k];
                 }
             }
             req.nightUnits[n] = b + e + c;
@@ -152,7 +153,7 @@ public final class Valuator {
         out.offers = mask;
         out.extraAdultCount = extraAdults;
         out.onRequest = inventory == Rules.AVAILABLE_ON_REQUEST;
-        out.refundable = h.planRefundable[plan];
+        out.refundable = h.refundable(plan);
         return true;
     }
 }
