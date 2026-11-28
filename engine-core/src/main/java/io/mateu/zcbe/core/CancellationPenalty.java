@@ -24,11 +24,14 @@ public final class CancellationPenalty {
 
     /** Epoch day from which the tier applies. */
     public static int deadline(HotelSnapshotBuilder.CancellationTier t, int checkIn, int bookingDay) {
-        return switch (t.from()) {
-            case ARRIVAL -> checkIn - t.days();
-            case BOOKING -> bookingDay + t.days();
-            case ABSOLUTE -> t.date();
-        };
+        switch (t.from()) {       // classic switch: the core also builds with --release 11 (Raspberry Pi)
+            case ARRIVAL:
+                return checkIn - t.days();
+            case BOOKING:
+                return bookingDay + t.days();
+            default:
+                return t.date();
+        }
     }
 
     /**
@@ -42,12 +45,20 @@ public final class CancellationPenalty {
             if (cancelDay < deadline(t, checkIn, bookingDay)) {
                 continue;
             }
-            long p = switch (t.basis()) {
-                case FULL -> sellingCents;
-                case FLAT -> t.value();
-                case PERCENT -> (sellingCents * t.value() + Money.BP / 2) / Money.BP;
-                case NIGHTS -> nights(sellingCents, nightUnits, t.value());
-            };
+            long p;
+            switch (t.basis()) {
+                case FULL:
+                    p = sellingCents;
+                    break;
+                case FLAT:
+                    p = t.value();
+                    break;
+                case PERCENT:
+                    p = (sellingCents * t.value() + Money.BP / 2) / Money.BP;
+                    break;
+                default:
+                    p = nights(sellingCents, nightUnits, t.value());
+            }
             penalty = Math.max(penalty, p);
         }
         return Math.max(0, Math.min(sellingCents, penalty));
