@@ -5,10 +5,9 @@
  *       [&rooms=1][&channel=0][&market=0][&bookingDate=..][&limit=50][&offset=0]
  *   GET /v2/destinations
  *
- * Threads: one event loop (poll) accepts connections and reads requests; a fixed pool of workers
- * searches and writes responses. Admission control as in Java: a BOUNDED queue between them; when
- * it is full the event loop answers 503 at once, without searching. Keep-alive connections go back
- * to the event loop after each response.
+ * Threads: one event loop (kqueue or epoll) accepts connections and reads requests; a fixed pool of
+ * workers searches, writes the response and re-arms the connection. Admission control as in Java:
+ * a BOUNDED queue between them; when it is full the event loop answers 503 at once, without searching.
  *
  * The catalog is read through the epoch-protected atomic pointer (zc_read_begin / zc_read_end).
  * Names (hotel, plan, stars) are not in the snapshots: responses carry ids and generic codes.
@@ -33,7 +32,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_FDS 65536
 #define REQ_BUF 8192
 #define JSON_BUF (4 << 20)
 
@@ -48,38 +46,70 @@ typedef struct conn {
 } conn;
 
 static zc_ref ref;
-static conn *conns[MAX_FDS];
 
-/* event loop's poll set */
-static struct pollfd pfds[MAX_FDS];
-static int pidx[MAX_FDS];
-static int npfds;
+/*
+ * Readiness: kqueue (macOS, BSD) or epoll (Linux), one-shot. A connection is armed for reading
+ * while the event loop owns it; the event disarms it, and whoever owns it next (the event loop, or
+ * the worker that answered) re-arms it. O(1) per event, no hand-back queue, no wake-up pipe.
+ */
+static int evq;
 
-static void poll_add(int fd) {
-    pidx[fd] = npfds;
-    pfds[npfds++] = (struct pollfd) {fd, POLLIN, 0};
+#if defined(__APPLE__) || defined(__FreeBSD__)
+#include <sys/event.h>
+static void arm(conn *c, int first) {
+    struct kevent ev;
+    EV_SET(&ev, c->fd, EVFILT_READ, first ? EV_ADD | EV_DISPATCH : EV_ENABLE | EV_DISPATCH, 0, 0, c);
+    kevent(evq, &ev, 1, NULL, 0, NULL);
 }
-
-static void poll_remove(int fd) {
-    int i = pidx[fd], last = --npfds;
-    pfds[i] = pfds[last];
-    pidx[pfds[i].fd] = i;
+static void arm_listener(int fd) {
+    struct kevent ev;
+    EV_SET(&ev, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+    kevent(evq, &ev, 1, NULL, 0, NULL);
 }
+static int wait_events(void **ready, int max) {
+    struct kevent evs[256];
+    int n = kevent(evq, NULL, 0, evs, max < 256 ? max : 256, NULL);
+    for (int i = 0; i < n; i++) {
+        ready[i] = evs[i].udata;
+    }
+    return n;
+}
+static int new_queue(void) {
+    return kqueue();
+}
+#else
+#include <sys/epoll.h>
+static void arm(conn *c, int first) {
+    struct epoll_event ev = {.events = EPOLLIN | EPOLLONESHOT, .data.ptr = c};
+    epoll_ctl(evq, first ? EPOLL_CTL_ADD : EPOLL_CTL_MOD, c->fd, &ev);
+}
+static void arm_listener(int fd) {
+    struct epoll_event ev = {.events = EPOLLIN, .data.ptr = NULL};
+    epoll_ctl(evq, EPOLL_CTL_ADD, fd, &ev);
+}
+static int wait_events(void **ready, int max) {
+    struct epoll_event evs[256];
+    int n = epoll_wait(evq, evs, max < 256 ? max : 256, -1);
+    for (int i = 0; i < n; i++) {
+        ready[i] = evs[i].data.ptr;
+    }
+    return n;
+}
+static int new_queue(void) {
+    return epoll_create1(0);
+}
+#endif
 
 static void conn_close(conn *c) {
-    conns[c->fd] = NULL;
-    close(c->fd);
+    close(c->fd);                               /* also removes it from the readiness queue */
     free(c);
 }
 
-/* bounded job queue (admission control) and the way back to the event loop */
+/* bounded job queue: the admission control */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t nonempty = PTHREAD_COND_INITIALIZER;
 static conn **jobs;
 static int job_cap, job_head, job_count;
-static conn **returned;
-static int returned_count;
-static int wake[2];
 
 static int write_all(int fd, const char *p, size_t n) {
     while (n > 0) {
@@ -142,10 +172,25 @@ static void end(json *j, char c) {
     j->comma = 1;
 }
 
+/* digits of v, right-aligned in t[0..31); returns the first index (no snprintf on the response path) */
+static int digits(char t[32], unsigned long long v) {
+    int i = 32;
+    do {
+        t[--i] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v);
+    return i;
+}
+
 static void num(json *j, long long v) {
     char t[32];
     sep(j);
-    put(j, t, (size_t) snprintf(t, sizeof t, "%lld", v));
+    unsigned long long a = v < 0 ? 0ULL - (unsigned long long) v : (unsigned long long) v;
+    int i = digits(t, a);
+    if (v < 0) {
+        t[--i] = '-';
+    }
+    put(j, t + i, (size_t) (32 - i));
     j->comma = 1;
 }
 
@@ -168,7 +213,7 @@ static void boolean(json *j, int v) {
 }
 
 static void money(json *j, const char *field, long long cents) {
-    char t[48];
+    char t[32];
     name(j, field);
     begin(j, '{');
     name(j, "cents");
@@ -176,7 +221,13 @@ static void money(json *j, const char *field, long long cents) {
     name(j, "amount");
     sep(j);
     unsigned long long a = cents < 0 ? 0ULL - (unsigned long long) cents : (unsigned long long) cents;
-    put(j, t, (size_t) snprintf(t, sizeof t, "%s%llu.%02llu", cents < 0 ? "-" : "", a / 100, a % 100));
+    int i = digits(t, a / 100);
+    if (cents < 0) {
+        t[--i] = '-';
+    }
+    put(j, t + i, (size_t) (32 - i));
+    char frac[3] = {'.', (char) ('0' + a % 100 / 10), (char) ('0' + a % 10)};
+    put(j, frac, 3);
     j->comma = 1;
     name(j, "currency");
     str(j, "EUR");
@@ -440,13 +491,30 @@ static int available(worker *w, const zc_catalog *cat, api_error *e) {
     for (int k = offset; k < to; k++) {
         int i = (int) (w->order[k] & 0xFFFFF);
         const zc_hotel *h = cat->hotels[r->hotel_index[i]];
-        char rate[256];
-        int n = snprintf(rate, sizeof rate, "h%d.p%d.r%d.b%d.%d.%d.%d.%d.%d.%d.%d", r->hotel_index[i], r->plan[i],
-                         r->room[i], r->board[i], req->check_in, req->nights, req->booking_day, req->rooms,
-                         req->channel, req->market, req->adults);
-        for (int c = 0; c < req->child_count && n < (int) sizeof rate - 8; c++) {
-            n += snprintf(rate + n, sizeof rate - (size_t) n, ".%d", req->child_ages[c]);
+        /* h<hotel>.p<plan>.r<room>.b<board>.<checkin>.<nights>.<booking>.<rooms>.<channel>.<market>.<adults>[.<age>]* */
+        const long long parts[11 + ZC_MAX_CHILDREN] = {r->hotel_index[i], r->plan[i], r->room[i], r->board[i],
+                req->check_in, req->nights, req->booking_day, req->rooms, req->channel, req->market, req->adults,
+                req->child_ages[0], req->child_ages[1], req->child_ages[2], req->child_ages[3], req->child_ages[4],
+                req->child_ages[5], req->child_ages[6], req->child_ages[7]};
+        static const char prefix[] = "hprb";
+        char rate[256], t[32];
+        size_t n = 0;
+        for (int k2 = 0; k2 < 11 + req->child_count; k2++) {
+            if (k2 > 0) {
+                rate[n++] = '.';
+            }
+            if (k2 < 4) {
+                rate[n++] = prefix[k2];
+            }
+            long long v = parts[k2];
+            int d = digits(t, v < 0 ? 0ULL - (unsigned long long) v : (unsigned long long) v);
+            if (v < 0) {
+                t[--d] = '-';
+            }
+            memcpy(rate + n, t + d, (size_t) (32 - d));
+            n += (size_t) (32 - d);
         }
+        rate[n] = 0;
         begin(j, '{');
         name(j, "hotelId");
         num(j, r->hotel_id[i]);
@@ -599,33 +667,8 @@ static void handle(worker *w, conn *c) {
     }
 }
 
-static void *worker_main(void *arg) {
-    worker *w = arg;
-    for (;;) {
-        pthread_mutex_lock(&lock);
-        while (job_count == 0) {
-            pthread_cond_wait(&nonempty, &lock);
-        }
-        conn *c = jobs[job_head];
-        job_head = (job_head + 1) % job_cap;
-        job_count--;
-        pthread_mutex_unlock(&lock);
 
-        handle(w, c);
-        /* keep the bytes after this request (pipelining), hand the connection back */
-        memmove(c->buf, c->buf + c->req_len, c->len - c->req_len);
-        c->len -= c->req_len;
-        c->req_len = 0;
-        pthread_mutex_lock(&lock);
-        returned[returned_count++] = c;
-        pthread_mutex_unlock(&lock);
-        char b = 1;
-        (void) !write(wake[1], &b, 1);
-    }
-    return NULL;
-}
-
-/* ------------------------------------------------------------------ event loop */
+/* ------------------------------------------------------------------ requests on a connection */
 
 static const char OVERLOADED[] = "{\"error\":\"overloaded, retry later\"}";
 
@@ -655,27 +698,69 @@ static int complete(conn *c) {
     return 1;
 }
 
-/* A connection with a complete request: queue it, or shed it with a 503. Returns 0 if handed off. */
-static int dispatch(conn *c) {
+static void consume(conn *c) {                  /* drop the request just answered, keep what follows */
+    memmove(c->buf, c->buf + c->req_len, c->len - c->req_len);
+    c->len -= c->req_len;
+    c->req_len = 0;
+    c->buf[c->len] = 0;
+}
+
+/* After an answer: close, or keep serving pipelined requests, or wait for the next one. */
+static void finish(worker *w, conn *c) {
+    for (;;) {
+        if (c->close_after) {
+            conn_close(c);
+            return;
+        }
+        consume(c);
+        if (!w || !complete(c)) {
+            break;
+        }
+        handle(w, c);                            /* pipelined: same worker, already admitted */
+    }
+    arm(c, 0);
+}
+
+static void *worker_main(void *arg) {
+    worker *w = arg;
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);   /* prefer performance cores */
+#endif
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        while (job_count == 0) {
+            pthread_cond_wait(&nonempty, &lock);
+        }
+        conn *c = jobs[job_head];
+        job_head = (job_head + 1) % job_cap;
+        job_count--;
+        pthread_mutex_unlock(&lock);
+        handle(w, c);
+        finish(w, c);
+    }
+    return NULL;
+}
+
+/* A complete request: to a worker through the bounded queue, or shed at once with a 503. */
+static void dispatch(conn *c) {
     pthread_mutex_lock(&lock);
     if (job_count < job_cap) {
         jobs[(job_head + job_count) % job_cap] = c;
         job_count++;
         pthread_cond_signal(&nonempty);
         pthread_mutex_unlock(&lock);
-        return 0;
+        return;
     }
     pthread_mutex_unlock(&lock);
     char head[512];
-    if (respond(c->fd, head, sizeof head, 503, "Retry-After: 1\r\n", OVERLOADED, sizeof OVERLOADED - 1, c->close_after)
-            || c->close_after) {
-        return -1;
+    if (respond(c->fd, head, sizeof head, 503, "Retry-After: 1\r\n", OVERLOADED, sizeof OVERLOADED - 1, c->close_after)) {
+        c->close_after = 1;
     }
-    memmove(c->buf, c->buf + c->req_len, c->len - c->req_len);
-    c->len -= c->req_len;
-    c->req_len = 0;
-    return 1;
+    c->len = c->req_len;                         /* a shed connection drops anything pipelined */
+    finish(NULL, c);
 }
+
+/* ------------------------------------------------------------------ event loop */
 
 int main(int argc, char **argv) {
     const char *dir = "../golden";
@@ -702,13 +787,15 @@ int main(int argc, char **argv) {
 
     job_cap = queue;
     jobs = calloc((size_t) queue, sizeof *jobs);
-    returned = calloc(MAX_FDS, sizeof *returned);
-    if (pipe(wake) || !jobs || !returned) {
+    evq = new_queue();
+    if (!jobs || evq < 0) {
         return 2;
     }
-    fcntl(wake[0], F_SETFL, O_NONBLOCK);
     for (int t = 0; t < threads; t++) {
         worker *w = calloc(1, sizeof *w);
+        if (!w) {
+            return 2;
+        }
         w->reader = zc_ref_register(&ref);
         w->j.buf = malloc(JSON_BUF);
         w->j.cap = JSON_BUF;
@@ -731,99 +818,54 @@ int main(int argc, char **argv) {
         return 2;
     }
     fcntl(ls, F_SETFL, O_NONBLOCK);
-    poll_add(ls);
-    poll_add(wake[0]);
+    arm_listener(ls);
     printf("search node listening on http://localhost:%d (%d worker threads, queue %d)\n", port, threads, queue);
     fflush(stdout);
 
+    void *ready[256];
     for (;;) {
-        if (poll(pfds, (nfds_t) npfds, -1) < 0) {
+        int n = wait_events(ready, 256);
+        if (n < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            perror("poll");
+            perror("wait");
             return 1;
         }
-        for (int i = npfds - 1; i >= 0; i--) {   /* backwards: removals swap in from the end */
-            if (i >= npfds || !pfds[i].revents) {
-                continue;
-            }
-            int fd = pfds[i].fd;
-            pfds[i].revents = 0;
-            if (fd == ls) {
+        for (int i = 0; i < n; i++) {
+            conn *c = ready[i];
+            if (!c) {                            /* the listener */
                 int cfd;
                 while ((cfd = accept(ls, NULL, NULL)) >= 0) {
-                    if (cfd >= MAX_FDS || npfds >= MAX_FDS) {
-                        close(cfd);
-                        continue;
-                    }
                     fcntl(cfd, F_SETFL, O_NONBLOCK);
                     setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-                    conn *c = calloc(1, sizeof *c);
-                    if (!c) {
+                    conn *nc = calloc(1, sizeof *nc);
+                    if (!nc) {
                         close(cfd);
                         continue;
                     }
-                    c->fd = cfd;
-                    conns[cfd] = c;
-                    poll_add(cfd);
+                    nc->fd = cfd;
+                    arm(nc, 1);
                 }
-            } else if (fd == wake[0]) {
-                char b[256];
-                while (read(wake[0], b, sizeof b) > 0) {
+                continue;
+            }
+            ssize_t r = read(c->fd, c->buf + c->len, sizeof c->buf - 1 - c->len);
+            if (r <= 0) {
+                if (r < 0 && (errno == EAGAIN || errno == EINTR)) {
+                    arm(c, 0);
+                } else {
+                    conn_close(c);               /* closed by the client, or an error */
                 }
-                pthread_mutex_lock(&lock);
-                int n = returned_count;
-                conn *back[1024];
-                n = n > 1024 ? 1024 : n;
-                memcpy(back, returned + returned_count - n, (size_t) n * sizeof *back);
-                returned_count -= n;
-                pthread_mutex_unlock(&lock);
-                if (returned_count) {
-                    char x = 1;
-                    (void) !write(wake[1], &x, 1);
-                }
-                for (int k = 0; k < n; k++) {
-                    conn *c = back[k];
-                    if (c->close_after) {
-                        conn_close(c);
-                    } else if (c->len && complete(c)) {
-                        if (dispatch(c) < 0) {
-                            conn_close(c);
-                        } else if (conns[c->fd] == c && c->req_len == 0) {
-                            poll_add(c->fd);
-                        }
-                    } else {
-                        poll_add(c->fd);
-                    }
-                }
+                continue;
+            }
+            c->len += (size_t) r;
+            c->buf[c->len] = 0;
+            if (complete(c)) {
+                dispatch(c);
+            } else if (c->len >= sizeof c->buf - 1) {
+                conn_close(c);                   /* request headers too large */
             } else {
-                conn *c = conns[fd];
-                ssize_t n = read(fd, c->buf + c->len, sizeof c->buf - 1 - c->len);
-                if (n <= 0) {
-                    if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
-                        continue;
-                    }
-                    poll_remove(fd);
-                    conn_close(c);
-                    continue;
-                }
-                c->len += (size_t) n;
-                c->buf[c->len] = 0;
-                if (!complete(c)) {
-                    if (c->len >= sizeof c->buf - 1) {   /* request too large */
-                        poll_remove(fd);
-                        conn_close(c);
-                    }
-                    continue;
-                }
-                poll_remove(fd);
-                int r = dispatch(c);
-                if (r < 0) {
-                    conn_close(c);
-                } else if (r > 0) {
-                    poll_add(fd);                /* shed with 503, still ours */
-                }
+                arm(c, 0);
             }
         }
     }

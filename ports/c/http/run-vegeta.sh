@@ -33,9 +33,9 @@ vegeta attack -targets=d1000.txt -rate=100 -duration=10s > /dev/null
 RATES=${RATES:-"d100:2000 d100:4000 d100:8000 d100:12000 d100:16000 d1000:500 d1000:1000 d1000:1500 d1000:3000 d100:2000"}
 for spec in $RATES; do
   t=${spec%%:*}; rate=${spec##*:}
-  vegeta attack -targets=$t.txt -rate=$rate -duration=20s -timeout=5s > c-$t-$rate.bin
   printf "%-6s %5s/s  " $t $rate
-  vegeta report -type=json c-$t-$rate.bin | python3 -c "
+  # streamed into the report: saved results hold every body (GBs at these rates)
+  vegeta attack -targets=$t.txt -rate=$rate -duration=20s -timeout=5s | vegeta report -type=json | python3 -c "
 import json,sys; r=json.load(sys.stdin); l=r['latencies']; c=r['status_codes']
 print('200: %5.1f%%  503: %5.1f%%  other: %4.1f%%  ok/s %6.0f  p50 %6.2f ms  p99 %7.2f ms  KB/resp %5.1f' % (100*c.get('200',0)/r['requests'], 100*c.get('503',0)/r['requests'], 100*(r['requests']-c.get('200',0)-c.get('503',0))/r['requests'], r['throughput'], l['50th']/1e6, l['99th']/1e6, r['bytes_in']['mean']/1024))"
 done

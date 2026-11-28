@@ -235,3 +235,99 @@ hotels) saturated the node, and at 6,000 req/s the unbounded executor queue exha
 Saturation ~10,700 req/s (100 hotels) and ~1,140 req/s (1000 hotels): HTTP and JSON add little over
 the in-process search. Past saturation the node sheds the excess with 503s, keeps serving at its
 capacity and recovers; no OutOfMemoryError.
+
+## 2026-11-28 · Ports · C (C11) · golden, latency, HTTP · local-m3max (shared, noisy)
+`ports/c` (README there). Apple clang 15, `-O3 -march=native`, no dependencies beyond libc and
+pthreads. **Caveat: other agents were building and benchmarking (Go, Rust, JMH) on the same Mac
+during every measurement**; load averages are given per run. The cross-language comparison must be
+re-run on a quiet machine with `cd ports/c && make bench`.
+
+**Correctness.** `make test`: golden **900/900 requests equal** (212,107 result lines, byte for byte)
+on the first run; the same binary built with `-fsanitize=address,undefined` is clean, and the
+reclamation stress test is clean under ASan and TSan. Sanity check that the diff has teeth: inverting
+the (plan, room, board) tie-break drops it to 699/900. A blind spot of the golden data: changing the
+free-nights tie rule ("ties → the latest night", `<=` → `<`) still gives 900/900; worth a case.
+Decoder fuzz (bit flips, edge-value ints, truncation, extra bytes; 25,000 mutated snapshots and
+inventory events per `make test`): every input is rejected with a status or decodes into a snapshot
+that searches cleanly under the sanitizers.
+
+**Latency, 1 thread, 7 nights, 2 adults** (same requests as engine-bench: `SplittableRandom` and
+`RequestMix` ported bit for bit, checked against requests.csv at start-up; 5×1 s warm-up, 5×2 s
+measurement, every search timed). Java = `SearchBenchmark.search` run minutes earlier on the same
+shared machine (JMH SampleTime, 1 fork, catalog spec 10,100,1000 = the golden hotels); journal Java
+= "A + B" of the optimisation entry (quiet machine).
+
+| destination | C mean / p50 / p99 µs | C searches/s | Java same session mean / p50 / p99 µs | Java journal mean |
+|---|---|---:|---|---:|
+| 10 hotels | **2.22** / 2.46 / 5.88 | 447 k | 3.57 / 3.92 / 6.70 | 3.36 |
+| 100 hotels | **24.4** / 24.5 / 45.7 | 41.0 k | 40.2 / 40.1 / 102 | 40.1 |
+| 1000 hotels | **780** / 621 / 1,657 | 1,281 | 871 / 812 / 1,993 | 601 |
+
+Loads: C run 3.85 → 11.0 (rose during the run), Java run 7.3 → 7.1. Two earlier C runs at load 8.7
+and 7.9 → 14.4 gave 2.28 / 27.8 / 797 and 4.47 / 54.8 / 864 µs: the noise is larger than the
+difference at 1000 hotels. Reading for now: C is ~1.6× faster while the destination fits in cache
+(10–100 hotels, compute-bound: no bounds checks, `int64` arithmetic straight on pointers into one
+block per hotel) and about the same at 1000 hotels (55 MB, memory-bound: same packed layout, same
+bytes touched). 2A+2C: 5.04 (noisy) / 32.4 / 748 µs. Allocations during the measurement: 0 heap
+blocks (macOS `malloc_zone_statistics`).
+
+**HTTP** (`ports/c/http/run-vegeta.sh`, the Java run's target files remapped to the golden
+destinations; 1 worker thread + event loop, queue 128; load 9.0 → 3.9, partly overlapping my own
+`make test` for ~1 min during the 100-hotel steps). Responses carry no hotel/plan names (not in the
+snapshots): 16 KB vs Java's 22 KB at 100 hotels.
+
+| destination | offered req/s | 200 | 503 | served/s | p50 ms | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 hotels | 8,000 | 100 % | 0 % | 8,000 | 0.15 | 0.45 |
+| 100 hotels | 12,000 | 99.9 % | 0.1 % | 11,993 | 0.21 | 1.87 |
+| 100 hotels | 16,000 | 96.5 % | 3.5 % | 15,436 | 6.55 | 13.2 |
+| 1000 hotels | 1,000 | 100 % | 0 % | 1,000 | 1.27 | 5.12 |
+| 1000 hotels | 1,500 | 78.6 % | 21.4 % | 1,172 | 107 | 127 |
+| 1000 hotels | 3,000 | 39.3 % | 60.7 % | 1,173 | 0.08 | 122 |
+| 100 hotels (after the overload) | 2,000 | 100 % | 0 % | 2,000 | 0.19 | 1.57 |
+
+Saturation ~15,400 req/s at 100 hotels (Java ~10,700) and ~1,170 req/s at 1000 hotels (Java ~1,140,
+both search-bound); sheds with 503 past saturation and recovers.
+
+**Failed attempts and bugs, for the record.**
+- HTTP v1 used `poll()` over every idle connection plus a wake-up pipe to hand connections back:
+  O(connections) per wake-up; it saturated at ~9,000 req/s (100 hotels) with p99 of 165–300 ms at
+  1000 hotels. Rewritten on kqueue/epoll with one-shot arming (the worker re-arms the connection):
+  15,400 req/s. Also: responses formatted with `snprintf` per number (~600 calls per page) replaced
+  by a digit writer, and worker threads given the macOS user-interactive QoS (performance cores).
+- Probing the sanitized server found `offset + limit` overflowing `int` (`offset=2147483647`): UB in
+  C; Java wraps and happens to return an empty page. Fixed with a 64-bit comparison.
+- vegeta results saved to files hold every body: 2.9 GB in 2 minutes filled the disk mid-run (run
+  discarded). The script now streams `attack | report`.
+- First JMH invocations failed (the jar's main class is `BenchMain`, not JMH; another agent held the
+  JMH lock: `-Djmh.ignoreLock=true`). Benchmark jar built with `mvn clean install` first.
+- No search bug: the Java hot path is already C-shaped (packed `int[]`, offsets, no objects), so the
+  translation was nearly line for line.
+
+**Java bugs and format ambiguities found** (Java not modified):
+- `SnapshotCodec` javadoc says `"ZCBS" u16 version`, the code writes a 4-byte int.
+- The Java decoder validates only array lengths: a snapshot with out-of-range dictionary indexes,
+  offsets or `offStay = 0` decodes and then throws (AIOOBE / ArithmeticException) inside a search;
+  trailing bytes are ignored. The C decoder rejects all of these (`validate()`, ~100 lines).
+- `HotelSnapshotBuilder.price` has no lower bound: negative supplements are accepted, and
+  `Rules.toCents` is half-up only for non-negative amounts.
+- `Query.parseOccupancy` accumulates digits in an `int` that wraps: `occupancy=2-4294967298` is
+  accepted as a 2-year-old child. `SearchNode`'s sort key `(total << 20) | i` assumes
+  0 ≤ total < 2⁴³ and `offset + limit` can wrap (harmless today).
+
+**Lines of code** (non-blank, non-comment): hot path `search.c` (engine + rules + bits) **648** vs
+Java `SearchEngine` + `Rules` + `Bits` **686**; decoder + validation 465 vs `SnapshotCodec` +
+snapshot read 187 + ~50; catalog + epoch reclamation 180 vs `Catalog` + `CatalogRef` 118; HTTP node
+768 vs 746 (`SearchNode`, `Query`, `JsonWriter`, `StaticInfo`). Tests 320, bench 204.
+
+**Maintainability.** The hot path reads about as well as the Java (pointers to a plan block instead
+of `hdr[planAt + PL_X]` even help a little). What C costs is everywhere around it: (1) memory safety
+is a decode-time proof instead of a runtime check — every new field the search reads needs a
+matching line in `validate()`, and forgetting one is silent memory corruption, not an exception;
+(2) signed overflow is UB, so the "Limits keep every amount inside a long" argument had to be
+redone with explicit bounds (and enforced on input), where Java would just wrap; (3) the GC's job —
+knowing when an old catalog is unreachable — becomes an epoch scheme plus reference counts, the
+code that most needs stress tests under ASan/TSan; (4) an HTTP server and JSON writer from scratch.
+What C made easy: exact control of layout (one 64-byte aligned block per contract, the inventory
+apart for copy-on-write), decode by `memcpy` (1,110 hotels, 75 MB, decoded and validated in 17 ms),
+zero allocation that is trivially visible in the code, no warm-up and no GC in the tail.
