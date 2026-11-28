@@ -1,5 +1,6 @@
 package io.mateu.zcbe.node;
 
+import io.mateu.zcbe.core.EventPartitions;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -17,9 +18,16 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * Kafka transport of the {@link CatalogFeed}. Every node needs every hotel, so there is no consumer
- * group: the node assigns itself all partitions of both topics and reads them from the beginning
- * (both are compacted, key = hotel id, so the beginning is the latest state of each hotel).
+ * Kafka transport of the {@link CatalogFeed}. No consumer group: the node assigns itself the
+ * partitions it needs of both topics and reads them from the beginning (both are compacted, key =
+ * hotel id, so the beginning is the latest state of each hotel).
+ *
+ * <p>Partitions: the write side puts a hotel's events in partition {@code destinationId mod P}
+ * ({@link EventPartitions}; {@code P} read from each topic's metadata). A node serving every
+ * destination assigns every partition; a shard ({@code -Dzcbe.destinations}) only the partitions of
+ * its destinations, so its bootstrap reads its share of the topics, not all of them. Several
+ * destinations share a partition, so {@link CatalogFeed} still filters by destination. Tombstones
+ * (null value: the hotel left that partition) go to {@link CatalogFeed#tombstone}.
  *
  * <ol>
  *   <li>{@link #bootstrap}: reads up to the end offsets taken at start, then the node is ready;</li>
@@ -32,6 +40,7 @@ final class KafkaFeed implements Runnable {
 
     static final String SNAPSHOTS = "zcbe.snapshots";
     static final String INVENTORY = "zcbe.inventory";
+    static final String H_VERSION = "zcbe-version";
     static final String H_BASE = "zcbe-base-version";
     static final String H_CREATED = "zcbe-created-us";
     static final String H_NAME = "zcbe-hotel-name";
@@ -39,13 +48,24 @@ final class KafkaFeed implements Runnable {
     static final String H_PLANS = "zcbe-plan-names";
 
     private static final boolean TRACE = Boolean.getBoolean("zcbe.feed.trace");
+    /** Read every partition even when sharded (topics written by a producer that does not partition by destination). */
+    private static final boolean ALL_PARTITIONS = Boolean.getBoolean("zcbe.kafka.all-partitions");
     private final CatalogFeed feed;
+    private final DestinationFilter destinations;
     private final KafkaConsumer<byte[], byte[]> consumer;
+    /** Bootstrap figures (records, key + value bytes as delivered, i.e. uncompressed). */
+    long bootstrapRecords;
+    long bootstrapBytes;
     private volatile boolean running = true;
     private Thread thread;
 
     KafkaFeed(String bootstrapServers, CatalogFeed feed) {
+        this(bootstrapServers, feed, DestinationFilter.ALL);
+    }
+
+    KafkaFeed(String bootstrapServers, CatalogFeed feed, DestinationFilter destinations) {
         this.feed = feed;
+        this.destinations = destinations;
         Properties p = new Properties();
         p.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
@@ -64,18 +84,56 @@ final class KafkaFeed implements Runnable {
     void bootstrap(Duration topicWait) {
         long t0 = System.nanoTime();
         List<TopicPartition> parts = new ArrayList<>();
-        parts.addAll(partitions(SNAPSHOTS, topicWait));
-        parts.addAll(partitions(INVENTORY, topicWait));
+        int total = 0;
+        for (String topic : List.of(SNAPSHOTS, INVENTORY)) {
+            int p = partitionCount(topic, topicWait);
+            total += p;
+            parts.addAll(assignment(topic, p, ALL_PARTITIONS ? DestinationFilter.ALL : destinations));
+        }
         consumer.assign(parts);
         consumer.seekToBeginning(parts);
         Map<TopicPartition, Long> end = consumer.endOffsets(parts);
-        long records = 0;
+        long[] counted = new long[2];
         while (!caughtUp(end)) {
-            records += apply(consumer.poll(Duration.ofMillis(200)));
+            ConsumerRecords<byte[], byte[]> batch = consumer.poll(Duration.ofMillis(200));
+            for (ConsumerRecord<byte[], byte[]> r : batch) {
+                counted[1] += Math.max(0, r.serializedKeySize()) + Math.max(0, r.serializedValueSize());
+            }
+            counted[0] += apply(batch);
             feed.flush(false);
         }
-        System.out.printf("feed: bootstrapped %d hotels from %d records in %d ms (%d inventories parked, %d stale, %d rejected)%n",
-                feed.ref.get().size(), records, (System.nanoTime() - t0) / 1_000_000, feed.parkedCount(), feed.stale, feed.rejected);
+        bootstrapRecords = counted[0];
+        bootstrapBytes = counted[1];
+        System.out.printf("feed: bootstrapped %d hotels from %d records (%.1f MB, %.1f MB fetched) of %d/%d partitions"
+                        + " in %d ms (%d filtered, %d tombstones, %d inventories parked, %d stale, %d rejected)%n",
+                feed.ref.get().size(), bootstrapRecords, bootstrapBytes / 1e6, fetchedBytes() / 1e6, parts.size(), total,
+                (System.nanoTime() - t0) / 1_000_000, feed.filtered, feed.tombstones, feed.parkedCount(), feed.stale, feed.rejected);
+    }
+
+    /**
+     * The partitions of {@code topic} (of {@code partitions}) a node serving {@code destinations}
+     * reads: all of them for {@link DestinationFilter#ALL}, else {@code {d mod partitions}}.
+     */
+    static List<TopicPartition> assignment(String topic, int partitions, DestinationFilter destinations) {
+        List<TopicPartition> out = new ArrayList<>();
+        java.util.BitSet ps = destinations.partitions(partitions);
+        for (int p = ps.nextSetBit(0); p >= 0; p = ps.nextSetBit(p + 1)) {
+            out.add(new TopicPartition(topic, p));
+        }
+        return out;
+    }
+
+    /** Bytes the consumer fetched from the brokers so far (compressed, as on the wire), or -1. */
+    private double fetchedBytes() {
+        for (Map.Entry<org.apache.kafka.common.MetricName, ? extends org.apache.kafka.common.Metric> e : consumer.metrics().entrySet()) {
+            org.apache.kafka.common.MetricName n = e.getKey();
+            if (n.name().equals("bytes-consumed-total") && n.group().equals("consumer-fetch-manager-metrics")
+                    && !n.tags().containsKey("topic")) {
+                Object v = e.getValue().metricValue();
+                return v instanceof Number num ? num.doubleValue() : -1;
+            }
+        }
+        return -1;
     }
 
     void start() {
@@ -110,8 +168,14 @@ final class KafkaFeed implements Runnable {
         int n = 0;
         for (ConsumerRecord<byte[], byte[]> r : batch) {
             n++;
-            if (r.value() == null) {
-                continue;                               // tombstone: hotels are never removed (yet)
+            if (r.value() == null) {                    // tombstone: the hotel left this partition
+                try {
+                    feed.tombstone(Integer.parseInt(new String(r.key(), StandardCharsets.US_ASCII)),
+                            longHeader(r, H_VERSION, Long.MAX_VALUE));
+                } catch (RuntimeException e) {
+                    feed.rejected++;
+                }
+                continue;
             }
             long created = longHeader(r, H_CREATED, 0);
             if (TRACE && created > 0) {
@@ -139,16 +203,12 @@ final class KafkaFeed implements Runnable {
         return true;
     }
 
-    private List<TopicPartition> partitions(String topic, Duration wait) {
+    private int partitionCount(String topic, Duration wait) {
         long deadline = System.nanoTime() + wait.toNanos();
         while (true) {
             List<PartitionInfo> info = consumer.partitionsFor(topic, Duration.ofSeconds(5));
             if (info != null && !info.isEmpty()) {
-                List<TopicPartition> parts = new ArrayList<>();
-                for (PartitionInfo pi : info) {
-                    parts.add(new TopicPartition(topic, pi.partition()));
-                }
-                return parts;
+                return info.size();
             }
             if (System.nanoTime() > deadline) {
                 throw new IllegalStateException("topic " + topic + " not found (is the backoffice relay running?)");

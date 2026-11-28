@@ -131,7 +131,7 @@ public final class SearchNode {
                     node.catalog.get().size(), destinations, spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
         } else {
             node = fed(spec, destinations);
-            KafkaFeed kf = new KafkaFeed(kafka, node.feed);
+            KafkaFeed kf = new KafkaFeed(kafka, node.feed, destinations);
             kf.bootstrap(java.time.Duration.ofSeconds(Integer.getInteger("zcbe.kafka.wait", 60)));
             kf.start();
             node.ready = true;
@@ -489,6 +489,8 @@ public final class SearchNode {
                     .name(F_STALE).value(f.stale)
                     .name(F_REJECTED).value(f.rejected)
                     .name(F_FILTERED).value(f.filtered)
+                    .name(F_TOMBSTONES).value(f.tombstones)
+                    .name(F_REMOVED).value(f.removedCount)
                     .endObject()
                     .name(F_VISIBILITY).beginObject()
                     .name(F_COUNT).value(v[0])
@@ -685,6 +687,8 @@ public final class SearchNode {
     private static final byte[] F_STALE = JsonWriter.field("stale");
     private static final byte[] F_REJECTED = JsonWriter.field("rejected");
     private static final byte[] F_FILTERED = JsonWriter.field("filtered");
+    private static final byte[] F_TOMBSTONES = JsonWriter.field("tombstones");
+    private static final byte[] F_REMOVED = JsonWriter.field("removed");
     private static final byte[] F_VISIBILITY = JsonWriter.field("visibilityMicros");
     private static final byte[] F_COUNT = JsonWriter.field("count");
     private static final byte[] F_LAST_US = JsonWriter.field("last");

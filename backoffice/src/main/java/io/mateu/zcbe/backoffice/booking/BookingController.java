@@ -1,7 +1,6 @@
 package io.mateu.zcbe.backoffice.booking;
 
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,7 +14,7 @@ import java.util.Map;
 
 /**
  * Booking API of the write side (easytravelapi v2 draft, docs/api/easytravelapi-v2.md). TEST bookings:
- * every response carries {@code "test": true} and the {@code notice}.
+ * every response carries {@code "test": true} and the {@code notice}. CORS: {@link BookingCors}.
  * <pre>
  *   POST /v2/hotel/prebook  {"rateId": "...", "expectedTotalCents": 81900}   hold for 15 minutes
  *   POST /v2/hotel/release  {"holdId": "..."}                                give the hold back
@@ -26,7 +25,6 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/v2/hotel")
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]"})
 public class BookingController {
 
     public record PrebookRQ(String rateId, Long expectedTotalCents) {

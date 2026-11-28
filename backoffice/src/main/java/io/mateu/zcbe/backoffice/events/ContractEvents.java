@@ -9,11 +9,13 @@ import io.mateu.zcbe.projection.HotelContract;
 import io.mateu.zcbe.projection.HotelProjector;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
@@ -29,6 +31,15 @@ import java.util.stream.Collectors;
  * sequence ({@code hotel.event_seq}), bumped under the hotel's row lock, so per hotel the sequence
  * follows commit order whatever mix of snapshots and inventories is published. The {@code version}
  * argument (the caller's contract version) travels as metadata only ({@code zcbe-contract-version}).
+ *
+ * <p>Partitions: every outbox row carries the hotel's destination, from which the relay picks the
+ * partition ({@link io.mateu.zcbe.core.EventPartitions}). When a hotel's destination changed since
+ * its last snapshot ({@code hotel.event_destination_id}), its next event is a full snapshot, preceded
+ * by a TOMBSTONE on both topics for the old destination (version = an event sequence of its own,
+ * between the hotel's last event in the old destination and its first one in the new): compaction
+ * then deletes the hotel from the old partition, and a node that reads only that partition removes
+ * it. Inventory and booking events of a moved hotel become that snapshot (the node of the new
+ * partition has nothing to apply an inventory to).
  *
  * <p>Cost: both events project the whole hotel (an inventory event then keeps only the allotment
  * and inventory bits, a few KB on the wire).
@@ -78,14 +89,21 @@ public class ContractEvents {
     /** As {@link #contractPublished}; returns the event version assigned. */
     @Transactional
     public long publishSnapshot(long hotelId, long contractVersion) {
-        long seq = nextSeq(hotelId);
+        long seq = nextSeq(hotelId);   // locks the hotel row until commit
         bumpWriteRev(hotelId);
         HotelContract c = contracts.load(hotelId);
+        Long previous = jdbc.queryForObject("select event_destination_id from hotel where id = ?", Long.class, hotelId);
+        if (previous != null && previous != c.destinationId()) {
+            // moved: tombstones for the old destination's partition at seq, the snapshot at the next one
+            insert(SNAPSHOTS, hotelId, seq, 0, contractVersion, null, null, null, null, previous);
+            insert(INVENTORY, hotelId, seq, 0, contractVersion, null, null, null, null, previous);
+            seq = nextSeq(hotelId);
+        }
         HotelSnapshot s = minusUsage(c, HotelProjector.project(c, firstDay, days));
         byte[] bytes = SnapshotCodec.encode(s, seq);
-        jdbc.update("update hotel set snapshot_seq = ? where id = ?", seq, hotelId);
+        jdbc.update("update hotel set snapshot_seq = ?, event_destination_id = ? where id = ?", seq, c.destinationId(), hotelId);
         String plans = c.plans().stream().map(HotelContract.RatePlan::name).collect(Collectors.joining("\n"));
-        insert(SNAPSHOTS, hotelId, seq, seq, contractVersion, c.name(), c.stars(), plans, bytes);
+        insert(SNAPSHOTS, hotelId, seq, seq, contractVersion, c.name(), c.stars(), plans, bytes, c.destinationId());
         return seq;
     }
 
@@ -97,10 +115,14 @@ public class ContractEvents {
             return publishSnapshot(hotelId, contractVersion);
         }
         long seq = nextSeq(hotelId);
+        if (moved(hotelId)) {
+            return publishSnapshot(hotelId, contractVersion);
+        }
         bumpWriteRev(hotelId);
         HotelContract c = contracts.load(hotelId);
         HotelSnapshot s = minusUsage(c, HotelProjector.project(c, firstDay, days));
-        insert(INVENTORY, hotelId, seq, base, contractVersion, null, null, null, SnapshotCodec.encodeInventory(s, seq));
+        insert(INVENTORY, hotelId, seq, base, contractVersion, null, null, null, SnapshotCodec.encodeInventory(s, seq),
+                c.destinationId());
         return seq;
     }
 
@@ -115,18 +137,26 @@ public class ContractEvents {
     @Transactional
     public SnapshotCache.Base usageChanged(long hotelId) {
         long seq = nextSeq(hotelId);   // locks the hotel row until commit
-        Map<String, Object> h = jdbc.queryForMap("select snapshot_seq, contract_version from hotel where id = ?", hotelId);
+        Map<String, Object> h = jdbc.queryForMap("select snapshot_seq, contract_version, destination_id from hotel where id = ?",
+                hotelId);
         long base = ((Number) h.get("snapshot_seq")).longValue();
+        long destination = ((Number) h.get("destination_id")).longValue();
+        if (base != 0 && moved(hotelId)) {   // moved: the snapshot (with the usage), the old partition's tombstones
+            publishSnapshot(hotelId, ((Number) h.get("contract_version")).longValue());
+            return cache.get(hotelId);
+        }
         SnapshotCache.Base b = cache.get(hotelId);
         HotelSnapshot s = b.snapshot().minusUsage(usage.used(hotelId, b.roomCodes(), firstDay, days));
         long contractVersion = ((Number) h.get("contract_version")).longValue();
         if (base == 0) {   // never published: the nodes need the whole hotel
-            jdbc.update("update hotel set snapshot_seq = ? where id = ?", seq, hotelId);
+            jdbc.update("update hotel set snapshot_seq = ?, event_destination_id = ? where id = ?", seq, destination, hotelId);
             String plans = String.join("\n", b.planNames());
             Integer stars = jdbc.queryForObject("select stars from hotel where id = ?", Integer.class, hotelId);
-            insert(SNAPSHOTS, hotelId, seq, seq, contractVersion, b.hotelName(), stars, plans, SnapshotCodec.encode(s, seq));
+            insert(SNAPSHOTS, hotelId, seq, seq, contractVersion, b.hotelName(), stars, plans, SnapshotCodec.encode(s, seq),
+                    destination);
         } else {
-            insert(INVENTORY, hotelId, seq, base, contractVersion, null, null, null, SnapshotCodec.encodeInventory(s, seq));
+            insert(INVENTORY, hotelId, seq, base, contractVersion, null, null, null, SnapshotCodec.encodeInventory(s, seq),
+                    destination);
         }
         return b;
     }
@@ -147,6 +177,13 @@ public class ContractEvents {
         jdbc.update("update hotel set write_rev = write_rev + 1 where id = ?", hotelId);
     }
 
+    /** The hotel's destination differs from the one of its last published snapshot. */
+    private boolean moved(long hotelId) {
+        Map<String, Object> h = jdbc.queryForMap("select destination_id, event_destination_id from hotel where id = ?", hotelId);
+        Object previous = h.get("event_destination_id");
+        return previous != null && ((Number) previous).longValue() != ((Number) h.get("destination_id")).longValue();
+    }
+
     private long nextSeq(long hotelId) {
         if (jdbc.update("update hotel set event_seq = event_seq + 1 where id = ?", hotelId) != 1) {
             throw new IllegalArgumentException("unknown hotel " + hotelId);
@@ -155,10 +192,12 @@ public class ContractEvents {
     }
 
     private void insert(String topic, long hotelId, long seq, long base, long contractVersion, String name,
-                        Integer stars, String plans, byte[] payload) {
+                        Integer stars, String plans, byte[] payload, long destinationId) {
         jdbc.update("insert into event_outbox (topic, hotel_id, event_version, base_version, contract_version,"
-                        + " label_name, label_stars, label_plans, payload, created_us) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                topic, hotelId, seq, base, contractVersion, name, stars, plans, payload, nowMicros());
+                        + " label_name, label_stars, label_plans, payload, created_us, destination_id)"
+                        + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                topic, hotelId, seq, base, contractVersion, name, stars, plans,
+                new SqlParameterValue(Types.VARBINARY, payload), nowMicros(), destinationId);   // typed: null = tombstone
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

@@ -249,6 +249,41 @@ public final class Catalog {
         return new Catalog(Arrays.copyOf(hs, size), Arrays.copyOf(vs, size));
     }
 
+    /**
+     * Catalog without the given hotels (ids it does not hold are ignored); {@code this} if it holds
+     * none of them. Rebuilds the catalog (O(hotels)): used when a hotel leaves the destinations a
+     * node holds, a rare event. The remaining hotels keep their relative order, so catalog indexes
+     * after a removed hotel shift down by one: arrays indexed by the old catalog must be rebuilt.
+     */
+    public Catalog without(int... hotelIds) {
+        boolean[] drop = null;
+        for (int id : hotelIds) {
+            int i = indexOf(id);
+            if (i >= 0) {
+                if (drop == null) {
+                    drop = new boolean[size()];
+                }
+                drop[i] = true;
+            }
+        }
+        if (drop == null) {
+            return this;
+        }
+        int n = size();
+        HotelSnapshot[] hs = new HotelSnapshot[n];
+        long[] vs = new long[n];
+        flatten(hs, vs);
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            if (!drop[i]) {
+                hs[k] = hs[i];
+                vs[k] = vs[i];
+                k++;
+            }
+        }
+        return new Catalog(Arrays.copyOf(hs, k), Arrays.copyOf(vs, k));
+    }
+
     /** Catalog index of a hotel id, or -1. Binary search, no allocation. */
     public int indexOf(int hotelId) {
         int i = Arrays.binarySearch(sortedIds, hotelId);

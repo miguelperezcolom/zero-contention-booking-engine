@@ -29,8 +29,19 @@ import java.util.Map;
  * destinations. A snapshot of another destination is dropped and its hotel id remembered, so its
  * inventories are dropped too instead of being parked forever (an inventory that arrives before
  * the hotel's first snapshot is parked as usual and discarded when that snapshot is filtered).
- * A hotel this shard holds that moves to a foreign destination is dropped from the feed; the
- * catalog keeps its last state (it is never searched: its destination is not served here).
+ * A hotel this shard holds whose newer snapshot names a foreign destination is removed from the
+ * catalog ({@link Catalog#without}).
+ *
+ * <p>Tombstones: the topics are partitioned by destination ({@link io.mateu.zcbe.core.EventPartitions}),
+ * so when a hotel moves to another destination the write side writes a tombstone (null value, the
+ * hotel id as key, version = an event sequence between the hotel's last event and its first event in
+ * the new destination) to the old partition, and compaction eventually deletes the hotel's old records
+ * there. A shard that reads only the old partition would otherwise keep the hotel, in a destination
+ * it serves. {@link #tombstone} removes the hotel if what the node holds is OLDER than the tombstone;
+ * if the hotel's snapshot from its new partition already arrived (newer), the tombstone is ignored.
+ * Partitions are not ordered among themselves, so both orders happen; with the tombstone first the
+ * hotel disappears until its new snapshot arrives (same poll, usually). Events older than a tombstone
+ * that arrive after it (e.g. an inventory on the other topic) are stale.
  */
 final class CatalogFeed {
 
@@ -48,6 +59,10 @@ final class CatalogFeed {
     private final Map<Integer, Long> snapshotVersions = new HashMap<>();
     private final Map<Integer, Parked> parked = new HashMap<>();
     private final Map<Integer, StaticInfo.Labels> labels = new HashMap<>();
+    /** Version of the latest tombstone per hotel: older events of the hotel are stale. */
+    private final Map<Integer, Long> tombstoned = new HashMap<>();
+    /** Hotels to remove from the catalog at the next flush. */
+    private final java.util.Set<Integer> removed = new java.util.LinkedHashSet<>();
     private final LinkedHashMap<Integer, Staged> staged = new LinkedHashMap<>();
 
     long snapshotsApplied;
@@ -56,6 +71,10 @@ final class CatalogFeed {
     long rejected;
     /** Events dropped because their hotel belongs to a destination this shard does not serve. */
     long filtered;
+    /** Tombstones read (whether they removed a hotel or not). */
+    long tombstones;
+    /** Hotels removed from the catalog (moved out by a tombstone or to a foreign destination). */
+    long removedCount;
 
     CatalogFeed(CatalogRef ref, Listener listener) {
         this(ref, listener, DestinationFilter.ALL);
@@ -79,20 +98,28 @@ final class CatalogFeed {
             return;
         }
         int id = d.snapshot.hotelId();
-        if (!destinations.contains(d.snapshot.destinationId())) {
-            filtered++;
-            foreign.add(id);
-            parked.remove(id);
-            staged.remove(id);
-            labels.remove(id);
+        Long gone = tombstoned.get(id);
+        if (gone != null && gone >= d.hotelVersion) {
+            stale++;
             return;
         }
-        foreign.remove(id);
         Staged cur = current(id);
         if (cur != null && cur.version >= d.hotelVersion) {
             stale++;
             return;
         }
+        if (!destinations.contains(d.snapshot.destinationId())) {
+            filtered++;
+            foreign.add(id);
+            parked.remove(id);
+            if (cur != null) {
+                remove(id);                             // moved out of the destinations served here
+            }
+            return;
+        }
+        foreign.remove(id);
+        tombstoned.remove(id);
+        removed.remove(id);
         staged.put(id, new Staged(d.snapshot, d.hotelVersion, d.hotelVersion, createdUs));
         snapshotsApplied++;
         if (hotelLabels != null) {
@@ -128,6 +155,11 @@ final class CatalogFeed {
             filtered++;
             return;
         }
+        Long gone = tombstoned.get(id);
+        if (gone != null && gone >= inv.hotelVersion) {
+            stale++;
+            return;
+        }
         Staged cur = current(id);
         if (cur == null || cur.snapshotVersion < base) {
             Parked p = parked.get(id);
@@ -152,13 +184,40 @@ final class CatalogFeed {
     }
 
     /**
+     * A tombstone of {@code hotelId} at {@code version} (the hotel left this partition): removes the
+     * hotel if the node holds an older state of it; ignored if it holds a newer one (the hotel's
+     * events from its new partition got here first) or does not hold it.
+     */
+    void tombstone(int hotelId, long version) {
+        tombstones++;
+        tombstoned.merge(hotelId, version, Math::max);
+        Staged cur = current(hotelId);
+        if (cur == null) {
+            return;
+        }
+        if (cur.version >= version) {
+            stale++;
+            return;
+        }
+        remove(hotelId);
+    }
+
+    private void remove(int hotelId) {
+        staged.remove(hotelId);
+        labels.remove(hotelId);
+        if (ref.get().indexOf(hotelId) >= 0) {
+            removed.add(hotelId);
+        }
+    }
+
+    /**
      * Makes the staged events visible: one catalog copy, one swap.
      *
      * @param live record visibility latencies (false while bootstrapping: old events)
      * @return hotels changed
      */
     int flush(boolean live) {
-        if (staged.isEmpty()) {
+        if (staged.isEmpty() && removed.isEmpty()) {
             return 0;
         }
         HotelSnapshot[] hs = new HotelSnapshot[staged.size()];
@@ -169,7 +228,15 @@ final class CatalogFeed {
             vs[k] = s.version;
             k++;
         }
-        Catalog next = ref.get().withHotels(hs, vs);
+        Catalog next = hs.length == 0 ? ref.get() : ref.get().withHotels(hs, vs);
+        if (!removed.isEmpty()) {
+            int[] ids = removed.stream().mapToInt(Integer::intValue).toArray();
+            next = next.without(ids);
+            for (int id : ids) {
+                snapshotVersions.remove(id);
+            }
+            removedCount += ids.length;
+        }
         if (listener != null) {
             listener.beforeSwap(next, labels);
         }
@@ -181,8 +248,9 @@ final class CatalogFeed {
                 visibility.record(e.getKey(), e.getValue().version, nowUs - e.getValue().createdUs);
             }
         }
-        int n = staged.size();
+        int n = staged.size() + removed.size();
         staged.clear();
+        removed.clear();
         return n;
     }
 
@@ -192,6 +260,9 @@ final class CatalogFeed {
 
     /** Latest state of a hotel: staged in this batch, or in the catalog; null if unknown. */
     private Staged current(int hotelId) {
+        if (removed.contains(hotelId)) {
+            return null;
+        }
         Staged s = staged.get(hotelId);
         if (s != null) {
             return s;

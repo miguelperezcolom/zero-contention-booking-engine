@@ -103,4 +103,43 @@ class ContractEventsTest {
         assertEquals(1, outbox.pending());
         assertEquals(1, outbox.drain(sent::addAll, 100));
     }
+
+    @Test
+    void rowsCarryTheDestinationAndAMoveWritesTombstonesForTheOldOne() {
+        long id = 7;
+        tx.executeWithoutResult(s -> events.contractPublished(id, 1));
+        outbox.drain(sent::addAll, 100);
+        assertEquals(0, sent.get(0).destinationId());
+        long before = sent.get(0).eventVersion();
+        sent.clear();
+
+        jdbc.update("insert into destination (id, name, profile) values (17, 'Elsewhere', 'CITY')");
+        jdbc.update("update hotel set destination_id = 17 where id = ?", id);
+        // an inventory change of a moved hotel becomes the move: tombstones (old destination) + snapshot (new)
+        tx.executeWithoutResult(s -> events.inventoryChanged(id, 1));
+        outbox.drain(sent::addAll, 100);
+        assertEquals(3, sent.size(), sent.toString());
+        Outbox.Row t1 = sent.get(0);
+        Outbox.Row t2 = sent.get(1);
+        Outbox.Row snap = sent.get(2);
+        assertTrue(t1.tombstone() && t2.tombstone());
+        assertEquals(List.of(ContractEvents.SNAPSHOTS, ContractEvents.INVENTORY), List.of(t1.topic(), t2.topic()));
+        assertEquals(0, t1.destinationId(), "tombstones go to the old destination's partition");
+        assertEquals(0, t2.destinationId());
+        assertEquals(t1.eventVersion(), t2.eventVersion());
+        assertTrue(t1.eventVersion() > before, "newer than the hotel's last event in the old destination");
+        assertEquals(ContractEvents.SNAPSHOTS, snap.topic());
+        assertFalse(snap.tombstone());
+        assertEquals(17, snap.destinationId());
+        assertTrue(snap.eventVersion() > t1.eventVersion(), "older than its first event in the new one");
+        assertEquals(17, SnapshotCodec.decode(snap.payload()).snapshot.destinationId());
+        sent.clear();
+
+        // settled: the next events are ordinary, in the new destination
+        tx.executeWithoutResult(s -> events.inventoryChanged(id, 1));
+        outbox.drain(sent::addAll, 100);
+        assertEquals(1, sent.size());
+        assertEquals(ContractEvents.INVENTORY, sent.get(0).topic());
+        assertEquals(17, sent.get(0).destinationId());
+    }
 }

@@ -1,5 +1,6 @@
 package io.mateu.zcbe.node;
 
+import io.mateu.zcbe.core.EventPartitions;
 import io.mateu.zcbe.core.HotelSnapshot;
 import io.mateu.zcbe.core.SnapshotCodec;
 import io.mateu.zcbe.datagen.DatasetSpec;
@@ -23,11 +24,11 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * Bench tool: publishes the synthetic catalog of {@code zcbe.hotels} to the compacted topics the
- * search nodes follow, in the backoffice's format (key = hotel id, ZCBS value, label headers,
- * version 1), so a {@code -Dzcbe.kafka} node can bootstrap a large catalog without a backoffice
+ * search nodes follow, in the backoffice's format (key = hotel id, partition = destination mod the
+ * topic's partition count ({@link EventPartitions}), ZCBS value, label headers, version 1), so a {@code -Dzcbe.kafka} node can bootstrap a large catalog without a backoffice
  * and a Postgres. Not part of the serving path.
  * <pre>
- *   java -Dzcbe.kafka=kafka:9092 -Dzcbe.hotels=25,100,400*24 -Dzcbe.kafka.partitions=1 \
+ *   java -Dzcbe.kafka=kafka:9092 -Dzcbe.hotels=25,100,400*24 -Dzcbe.kafka.partitions=16 \
  *        -cp search-node.jar io.mateu.zcbe.node.SyntheticPublisher
  * </pre>
  */
@@ -40,7 +41,7 @@ public final class SyntheticPublisher {
         String bootstrap = System.getProperty("zcbe.kafka", "localhost:9092");
         String sizes = System.getProperty("zcbe.hotels");
         DatasetSpec spec = sizes == null ? DatasetSpec.benchmark() : DatasetSpec.benchmark(SearchNode.parseSizes(sizes));
-        int partitions = Integer.getInteger("zcbe.kafka.partitions", 1);
+        int partitions = Integer.getInteger("zcbe.kafka.partitions", EventPartitions.DEFAULT_PARTITIONS);
         ensureTopics(bootstrap, partitions);
 
         Properties p = new Properties();
@@ -54,6 +55,7 @@ public final class SyntheticPublisher {
         long t0 = System.nanoTime();
         long bytes = 0;
         try (KafkaProducer<byte[], byte[]> producer = new KafkaProducer<>(p)) {
+            int parts = producer.partitionsFor(KafkaFeed.SNAPSHOTS).size();   // the topic's, if it existed already
             for (int d = 0, id = 0; d < spec.destinations(); d++) {
                 for (int k = 0; k < spec.hotelsIn(d); k++, id++) {
                     HotelSnapshot h = SyntheticCatalog.hotel(spec, id, d);
@@ -68,7 +70,8 @@ public final class SyntheticPublisher {
                         plans.append(i == 0 ? "" : "\n").append(SyntheticNames.planName(kinds[i]));
                     }
                     hs.add(KafkaFeed.H_PLANS, plans.toString().getBytes(StandardCharsets.UTF_8));
-                    producer.send(new ProducerRecord<>(KafkaFeed.SNAPSHOTS, null, ascii(id), value, hs));
+                    hs.add(KafkaFeed.H_VERSION, ascii(1));
+                    producer.send(new ProducerRecord<>(KafkaFeed.SNAPSHOTS, EventPartitions.of(d, parts), ascii(id), value, hs));
                 }
             }
             producer.flush();

@@ -1,5 +1,6 @@
 package io.mateu.zcbe.backoffice.events;
 
+import io.mateu.zcbe.core.EventPartitions;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -32,9 +33,15 @@ import java.util.concurrent.Future;
  *
  * <p>One thread: woken right after a commit that wrote events ({@link OutboxSignal}) or every
  * {@code zcbe.outbox.poll-ms}; drains the outbox in id order, waits for the broker's acks (acks=all,
- * idempotent producer), then marks the rows sent. Key = hotel id, so a hotel's events keep their
- * order inside its partition. Topics are created on start if missing: both compacted (the value is
- * the hotel's full state, a snapshot or a whole inventory), so a node bootstraps from them.
+ * idempotent producer), then marks the rows sent. Key = hotel id (compaction keeps the latest
+ * state per hotel); partition = the hotel's destination mod the topic's partition count
+ * ({@link EventPartitions}), so a hotel's events keep their order inside its partition and a node
+ * serving some destinations reads only their partitions. The count is read from the topic's
+ * metadata (an existing topic keeps its own); {@code zcbe.kafka.partitions} (default
+ * {@value EventPartitions#DEFAULT_PARTITIONS}) is used only to create missing topics. Both topics
+ * are compacted (the value is the hotel's full state, a snapshot or a whole inventory), so a node
+ * bootstraps from them; a row without payload is sent as a tombstone (the hotel left that
+ * destination, see {@link ContractEvents}).
  */
 @Component
 @ConditionalOnProperty("zcbe.kafka")
@@ -54,10 +61,12 @@ public class OutboxRelay implements SmartLifecycle, Outbox.Sender {
     private volatile boolean running;
     private Thread thread;
     private KafkaProducer<byte[], byte[]> producer;
+    /** Partition count of each topic, from its metadata. */
+    private final Map<String, Integer> topicPartitions = new java.util.concurrent.ConcurrentHashMap<>();
 
     public OutboxRelay(Outbox outbox, OutboxSignal signal, @Value("${zcbe.kafka}") String bootstrap,
                        @Value("${zcbe.outbox.poll-ms:1000}") long pollMs,
-                       @Value("${zcbe.kafka.partitions:1}") int partitions,
+                       @Value("${zcbe.kafka.partitions:" + EventPartitions.DEFAULT_PARTITIONS + "}") int partitions,
                        @Value("${zcbe.outbox.retention:PT1H}") Duration retention,
                        @Value("${zcbe.kafka.compression:lz4}") String compression) {
         this.compression = compression;
@@ -83,11 +92,18 @@ public class OutboxRelay implements SmartLifecycle, Outbox.Sender {
         p.put(ProducerConfig.MAX_REQUEST_SIZE_CONFIG, String.valueOf(MAX_MESSAGE));
         p.put(ProducerConfig.CLIENT_ID_CONFIG, "zcbe-backoffice-relay");
         producer = new KafkaProducer<>(p);
+        for (String topic : List.of(ContractEvents.SNAPSHOTS, ContractEvents.INVENTORY)) {
+            int n = producer.partitionsFor(topic).size();
+            topicPartitions.put(topic, n);
+            if (n != partitions) {
+                LOG.warn("topic {} has {} partitions, zcbe.kafka.partitions is {}: using the topic's", topic, n, partitions);
+            }
+        }
         running = true;
         thread = new Thread(this::loop, "outbox-relay");
         thread.setDaemon(true);
         thread.start();
-        LOG.info("outbox relay to {} started ({} pending)", bootstrap, outbox.pending());
+        LOG.info("outbox relay to {} started ({} pending, partitions {})", bootstrap, outbox.pending(), topicPartitions);
     }
 
     private void loop() {
@@ -132,12 +148,22 @@ public class OutboxRelay implements SmartLifecycle, Outbox.Sender {
                 h.add("zcbe-stars", ascii(r.labelStars() == null ? 0 : r.labelStars()));
                 h.add("zcbe-plan-names", (r.labelPlans() == null ? "" : r.labelPlans()).getBytes(StandardCharsets.UTF_8));
             }
-            acks.add(producer.send(new ProducerRecord<>(r.topic(), null, ascii(r.hotelId()), r.payload(), h)));
+            acks.add(producer.send(new ProducerRecord<>(r.topic(), partition(r), ascii(r.hotelId()), r.payload(), h)));
         }
         producer.flush();
         for (Future<RecordMetadata> f : acks) {
             f.get();
         }
+    }
+
+    /** The row's partition: its destination mod the topic's partition count. */
+    int partition(Outbox.Row r) {
+        Integer n = topicPartitions.get(r.topic());
+        if (n == null) {
+            n = producer.partitionsFor(r.topic()).size();
+            topicPartitions.put(r.topic(), n);
+        }
+        return EventPartitions.of(r.destinationId(), n);
     }
 
     private void ensureTopics() {

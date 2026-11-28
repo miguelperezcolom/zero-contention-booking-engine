@@ -53,7 +53,8 @@ services:
       retries: 20
 
   # Creates the topics once the broker is up (the backoffice relay also creates them if missing).
-  # zcbe.snapshots / zcbe.inventory: compacted, key = hotel id: the value is the hotel's whole state
+  # zcbe.snapshots / zcbe.inventory: compacted, key = hotel id, partition = destination id mod 16 (EventPartitions:
+  # a node serving some destinations reads only their partitions); the value is the hotel's whole state
   # (a ZCBS snapshot, a ZCBI inventory), so the latest record per hotel is all a starting search node needs.
   # The broker does not auto-create topics, so EventConductor's topics are created here too
   # (upstream/downstream/outbox/... and zcbe.booking-tasks, where the backoffice's workers listen).
@@ -67,7 +68,7 @@ services:
       - |
         for t in zcbe.snapshots zcbe.inventory; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t \
-            --partitions 1 --replication-factor 1 --config cleanup.policy=compact --config max.message.bytes=16777216 --config segment.ms=3600000 --config segment.bytes=67108864 --config min.cleanable.dirty.ratio=0.1 --config max.compaction.lag.ms=3600000
+            --partitions 16 --replication-factor 1 --config cleanup.policy=compact --config max.message.bytes=16777216 --config segment.ms=3600000 --config segment.bytes=67108864 --config min.cleanable.dirty.ratio=0.1 --config max.compaction.lag.ms=3600000
         done
         for t in outbox upstream downstream dead-letter process-index http-calls llm-calls event-publications agent-calls zcbe.booking-tasks; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t \

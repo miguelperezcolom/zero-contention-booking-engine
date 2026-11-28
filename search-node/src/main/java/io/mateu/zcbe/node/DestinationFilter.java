@@ -1,6 +1,7 @@
 package io.mateu.zcbe.node;
 
 import io.mateu.zcbe.core.Catalog;
+import io.mateu.zcbe.core.EventPartitions;
 import io.mateu.zcbe.core.HotelSnapshot;
 import io.mateu.zcbe.datagen.DatasetSpec;
 import io.mateu.zcbe.datagen.SyntheticCatalog;
@@ -56,6 +57,19 @@ final class DestinationFilter {
     /** Highest destination id listed (-1 for {@link #ALL}). */
     int maxId() {
         return ids == null ? -1 : ids.length() - 1;
+    }
+
+    /**
+     * Partitions of the event topics (of {@code partitions}) that hold these destinations' events:
+     * {@code {d mod partitions}} ({@link EventPartitions}); every partition for {@link #ALL}.
+     */
+    BitSet partitions(int partitions) {
+        if (ids == null) {
+            BitSet all = new BitSet(partitions);
+            all.set(0, partitions);
+            return all;
+        }
+        return EventPartitions.of(ids, partitions);
     }
 
     boolean contains(int destination) {

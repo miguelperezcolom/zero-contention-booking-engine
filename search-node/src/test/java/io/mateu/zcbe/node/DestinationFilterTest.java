@@ -8,6 +8,7 @@ import io.mateu.zcbe.datagen.SyntheticCatalog;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -29,6 +30,21 @@ class DestinationFilterTest {
         assertThrows(IllegalArgumentException.class, () -> DestinationFilter.parse("5-2"));
         assertThrows(IllegalArgumentException.class, () -> DestinationFilter.parse(","));
         assertThrows(NumberFormatException.class, () -> DestinationFilter.parse("a-b"));
+    }
+
+    @Test
+    void assignedPartitionsAreThoseOfTheDestinations() {
+        assertEquals(List.of(0, 1, 2), partitions(KafkaFeed.assignment("t", 3, DestinationFilter.ALL)));
+        assertEquals(List.of(3), partitions(KafkaFeed.assignment("t", 16, DestinationFilter.parse("3"))));
+        assertEquals(List.of(0, 1, 2), partitions(KafkaFeed.assignment("t", 16, DestinationFilter.parse("0-2,16-17"))));
+        assertEquals(List.of(1, 3, 7), partitions(KafkaFeed.assignment("t", 16, DestinationFilter.parse("3,7,17"))));
+        assertEquals(16, KafkaFeed.assignment("t", 16, DestinationFilter.parse("0-71")).size());
+        assertEquals(List.of(0), partitions(KafkaFeed.assignment("t", 1, DestinationFilter.parse("5"))), "one partition");
+        assertEquals("t", KafkaFeed.assignment("t", 4, DestinationFilter.parse("2")).get(0).topic());
+    }
+
+    private static List<Integer> partitions(List<org.apache.kafka.common.TopicPartition> tps) {
+        return tps.stream().map(org.apache.kafka.common.TopicPartition::partition).toList();
     }
 
     @Test

@@ -1176,3 +1176,100 @@ Fix: `segment.ms=3600000`, `segment.bytes=67108864`, `min.cleanable.dirty.ratio=
 `max.compaction.lag.ms=3600000` on both topics (live cluster altered with kafka-configs; manifests,
 local compose, OutboxRelay and SyntheticPublisher topic creation). Bootstrap now reads about one
 record per hotel per topic plus at most about an hour of changes.
+
+## 2026-11-28 · Event topics partitioned by destination · bootstrap of a shard · local-m3max, then the public demo
+Design: `docs/design/sharding.md` ("Event topics partitioned by destination"). Key = hotel id (as
+before), partition = destination id mod P chosen by the producer (`EventPartitions`, engine-core),
+P = 16 read from topic metadata; the outbox row carries the destination (Flyway V5); a hotel that
+moves gets tombstones in its old partition (version between its last old and first new event) and
+the node removes it only if what it holds is older (`CatalogFeed.tombstone`, `Catalog.without`).
+`KafkaFeed` assigns only `{d mod P}` for `-Dzcbe.destinations`; `-Dzcbe.kafka.all-partitions=true`
+reads everything as before (used below as the "before" figure). Tests: `EventPartitionsTest`,
+`ChunkedCatalogTest.without…`, `DestinationFilterTest.assignedPartitions…`, three tombstone /
+move-out tests in `CatalogFeedTest`, `ContractEventsTest.rowsCarryTheDestination…` (tombstones +
+snapshot in the outbox after a move).
+
+**Setup.** Local single Kafka 4.1.1 (`deploy/local/docker-compose.yml`, project `zcbe-part`, port
+9097, only `kafka` + `kafka-topics`; removed with its volume afterwards), topics 16 partitions with
+the compaction settings. Catalogue published with `SyntheticPublisher` (both sizes; no backoffice
+or Postgres). Node: shaded `search-node.jar` built with `mvn clean install -pl
+engine-core,engine-datagen,search-node` (checked: holds `EventPartitions` and the new `KafkaFeed`),
+Corretto 26.0.2, `-Xms3g -Xmx3g` G1, 2 worker threads; figures = the node's own bootstrap line
+(records, key + value bytes delivered, bytes fetched from the consumer's metric, time from assign to
+caught up; "ready" adds the catalog swap). Two runs each, both shown.
+
+**Demo-sized catalogue** (`10,50,100,500,1000`, 1,660 hotels, 98.6 MB of snapshots; one destination
+per partition):
+
+| node | partitions read | records | MB | bootstrap ms | ready ms |
+|---|---:|---:|---:|---|---|
+| all destinations | 32/32 | 1,660 | 98.6 | 722 / 654 | 879 / 809 |
+| destination 0 (10 hotels) | 2/32 | 10 | 0.5 | 393 / 395 | 546 / 548 |
+| destination 0, all partitions (before) | 32/32 | 1,660 | 98.6 | 659 / 651 | 804 / 802 |
+| destination 4 (1,000 hotels) | 2/32 | 1,000 | 60.9 | 566 / 579 | 726 / 737 |
+| destination 4, all partitions (before) | 32/32 | 1,660 | 98.6 | 701 / 646 | 857 / 803 |
+
+**Large synthetic catalogue** (`25,100,400*24`: 72 destinations, 12,600 hotels, 774 MB; publish
+44 s; partitions hold 550–1,025 hotels):
+
+| node | partitions read | records | MB | bootstrap ms | ready ms |
+|---|---:|---:|---:|---|---|
+| all destinations | 32/32 | 12,600 | 774.4 | 1,925 / 1,800 | 2,085 / 1,957 |
+| destination 0 (25 hotels; partition 0 = destinations 0,16,32,48,64) | 2/32 | 650 | 39.4 | 517 / 530 | 671 / 687 |
+| destination 0, all partitions (before) | 32/32 | 12,600 | 774.4 | 1,704 / 1,785 | 1,854 / 1,939 |
+| destination 2 (400 hotels) | 2/32 | 950 | 57.6 | 583 / 548 | 743 / 703 |
+| 1/4 contiguous `0-17` (3,150 hotels) | 32/32 | 12,600 | 774.4 | 1,728 / 1,770 | 1,882 / 1,924 |
+| 1/4 partition-aligned `0-3,16-19,32-35,48-51,64-67` (3,275 hotels) | 8/32 | 3,275 | 199.9 | 834 / 951 | 987 / 1,111 |
+| same, all partitions (before) | 32/32 | 12,600 | 774.4 | 1,838 / 2,544 | 1,990 / 2,865 |
+
+Reading:
+- Records and bytes read now follow the share of partitions: one destination of the large catalogue
+  reads 650 records / 39 MB instead of 12,600 / 774 MB (×19 less), a partition-aligned quarter
+  exactly a quarter. Fetched bytes ≈ delivered bytes (the binary snapshots barely compress with lz4).
+- Time on a laptop with the broker local is dominated by a ~0.4 s fixed cost (consumer start,
+  metadata, first fetch): one destination 0.4–0.6 s vs 1.7–1.9 s for everything (×3–3.5), a quarter
+  0.8–0.95 s (×2). Over a network the byte count matters more (on the demo cluster the full 168 MB
+  bootstrap takes 8 s, below).
+- **Contiguous shard ranges defeat mod partitioning**: `0-17` with P=16 reads every partition.
+  Shards must be partition-aligned (sets of `d mod P`); the shard maps of phase 7 used ranges.
+- Bytes are still the whole hotel per record: the floor is the shard's own snapshots plus the
+  other destinations sharing its partitions (destination 0: 25 hotels, 650 records read).
+
+**Deployment to the public demo** (Hetzner, `zcbe-write` / `zcbe-demo`): backoffice 0.1.0 → 0.1.1 →
+**0.1.2** (0.1.2 also carries a CORS fix, below), search node 0.1.4 → **0.1.5**, multi-arch buildx.
+Steps: backoffice scaled to 0; `zcbe.snapshots` / `zcbe.inventory` (1 partition) deleted;
+`kafka-topics` job deleted and `write-side.yaml` applied (job + backoffice 0.1.1, which created
+`zcbe.inventory` itself before the job got there: same 16 partitions and configs); Flyway V5 applied;
+relay log `partitions {zcbe.inventory=16, zcbe.snapshots=16}`. Rolled to 0.1.2 during the first
+republish; **republished 1660 hotels in 156 s**. Partition end offsets: 20 / 100 / 200 / 1,000 /
+1,514 on partitions 0–4, 0 on 5–15 (one destination per partition; duplicates from the interrupted
+first republish, compacted later). Search node 0.1.5: **bootstrapped 1660 hotels from 2,834 records
+(167.8 MB, 168.4 MB fetched) of 32/32 partitions in 8.1 s**, ready in 9.4 s, then 5 s warm-up.
+
+Verification through https://zcbe-demo.netlify.app (with `Origin: https://zcbe-demo.netlify.app`):
+`/api/v2/destinations` lists the 5 destinations; search destination 1 → prebook (200,
+`access-control-allow-origin` = the site, HELD) → book `TEST-TK3D99` → **CONFIRMED** within the
+first poll → cancel → CANCELLED; same on destination 4 (`TEST-GWXBUM`). The holds' inventory events
+went to partitions 1 and 4 of `zcbe.inventory` and the node applied them (`/v2/admin/status`:
+4 inventories, visibility p50 39 ms). Prebook with `Origin: https://evil.example.com`: 403.
+
+**CORS bug found on the demo (fixed in 0.1.2).** Test bookings failed from every browser with
+`403 Invalid CORS request`: the booking controller allowed only localhost origins
+(`@CrossOrigin`), and Netlify's proxy forwards the browser's `Origin`. Now `BookingCors`
+(`zcbe.booking.allowed-origins`, default localhost, 127.0.0.1, `https://zcbe-demo.netlify.app` and
+`https://*--zcbe-demo.netlify.app`); `BookingCorsTest` (MockMvc: the site, a preview and localhost
+accepted, preflight OK, four foreign origins 403). Verified with curl and the Origin header, not in a
+real browser.
+
+**Failed attempts / incidents.**
+- `kubectl diff -f write-side.yaml` fails on the existing `kafka-topics` Job (template immutable);
+  the job has to be deleted before re-applying (now in the README).
+- Brief demo degradation (~6 min, 23:01–23:07 UTC): while the topics were recreated and republished
+  the old node kept serving its catalog but no booking changes reached it, and bookings were down
+  while the backoffice was scaled to 0 (~1 min).
+
+**Maintainability cost: low-moderate.** `EventPartitions` (~40 lines), `Catalog.without` (~30),
+`KafkaFeed` assignment and counters (~60 changed), `CatalogFeed` tombstones and move-out (~60),
+`ContractEvents` move detection and tombstones (~40), V5 migration (3 statements), `BookingCors` (~40).
+One operational rule: shard sets must be partition-aligned, and P cannot change without recreating
+the topics.
