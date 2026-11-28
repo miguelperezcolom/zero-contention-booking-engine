@@ -49,6 +49,16 @@ public class SyntheticSeed implements ApplicationRunner {
         if (sizes.isBlank() || jdbc.queryForObject("select count(*) from hotel", Integer.class) > 0) {
             return;
         }
+        seed();
+    }
+
+    /** The configured sizes ({@code zcbe.seed.hotels}); blank = no seed. */
+    public String sizes() {
+        return sizes;
+    }
+
+    /** Inserts the synthetic destinations and hotels (into an empty write model); returns the hotel count. */
+    public int seed() {
         long t0 = System.nanoTime();
         DatasetSpec spec = spec(sizes);
         for (int d = 0; d < spec.destinations(); d++) {
@@ -62,5 +72,6 @@ public class SyntheticSeed implements ApplicationRunner {
         }
         LOG.info("seeded {} synthetic hotels in {} destinations in {} ms", id, spec.destinations(),
                 (System.nanoTime() - t0) / 1_000_000);
+        return id;
     }
 }

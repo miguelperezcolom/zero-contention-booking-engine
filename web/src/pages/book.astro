@@ -69,7 +69,7 @@ import TestBanner from '../components/TestBanner.astro';
           + 'The hold is at the new price; release it if you do not want it.'));
       }
       if (h.onRequest) {
-        box.append(el('div', 'notice-changed', 'On request: after you confirm, the (fictional) hotel has to accept the request in the backoffice.'));
+        box.append(el('div', 'notice-changed', 'On request: after you confirm, the (fictional) hotel has to accept the request in the backoffice. On the public demo nobody does: it stays pending until the nightly reset.'));
       }
       const price = el('div', 'price-line');
       price.append(el('span', undefined, 'Total (simulated, nothing is charged)'), el('strong', undefined, money(h.total)));

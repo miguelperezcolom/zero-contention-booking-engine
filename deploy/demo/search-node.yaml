@@ -8,6 +8,10 @@
 # New image: see deploy/demo/README.md. Stop the demo (the autoscaler reclaims the node):
 #   kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/search-node --replicas=0
 #
+# Catalog: fed by the write side (deploy/demo/write-side.yaml): the node bootstraps from the compacted
+# topics zcbe.snapshots / zcbe.inventory on kafka.zcbe-write and then follows them, so a room held or
+# sold by a TEST booking disappears from this node's search (and comes back on release/cancel/reset).
+#
 # Protection: CPU limit 1 core, memory limit 1 GiB (heap 512 MB; the catalog takes ~220 MB),
 # 2 worker threads behind a bounded queue (64) that answers 503 past saturation, pages capped at
 # 100 hotels, 20 requests/s per client (429).
@@ -52,7 +56,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: search-node
-          image: miguelperezcolom/zcbe-search-node:0.1.3
+          image: miguelperezcolom/zcbe-search-node:0.1.4
           ports:
             - name: http
               containerPort: 8080
@@ -63,6 +67,7 @@ spec:
                 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
                 -Dzcbe.threads=2 -Dzcbe.queue=64 -Dzcbe.maxLimit=100 -Dzcbe.rateLimit=20
                 -Dzcbe.maxRepeat=5 -Dzcbe.warmup=5
+                -Dzcbe.kafka=kafka.zcbe-write.svc.cluster.local:9092 -Dzcbe.kafka.wait=300
           resources:
             requests:
               cpu: "500m"
@@ -73,7 +78,7 @@ spec:
           startupProbe:
             httpGet: { path: /v2/destinations, port: http }
             periodSeconds: 3
-            failureThreshold: 40
+            failureThreshold: 120   # Kafka bootstrap (~180 MB of snapshots) + 5 s warm-up
           readinessProbe:
             httpGet: { path: /v2/destinations, port: http }
             periodSeconds: 10

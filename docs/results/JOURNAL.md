@@ -981,3 +981,25 @@ prebooks the room and polls the node's search until the hotel's best deal is no 
 Not measured / limitations: the orchestrator's own throughput natively (amd64 image only);
 prebooks on more hotels (the PG used 10); Testcontainers not used (Docker Desktop shared and the
 disk nearly full): the concurrency IT runs against a Postgres given with `-Dzcbe.pg.url`.
+
+## 2026-11-28 · Public demo write side · prepared, not yet deployed · local-m3max
+Goal: TEST bookings on the public demo (`deploy/demo/write-side.yaml`, namespace `zcbe-write`:
+Postgres, single-node KRaft Kafka, EventConductor 2.42.1 native on amd64, backoffice image
+`miguelperezcolom/zcbe-backoffice:0.1.0`; search node `0.1.4` switched to the Kafka feed). Images are
+pushed, the Secret and the workflow ConfigMap exist, the web (banner + `/api/booking/*` proxy) is in
+production. **Not applied**: the cluster was at its NodePool CPU limit (20) with the phase 7 sharding
+benchmark (`zcbe-shard`) on 5 extra nodes; waited 45 min (22:35–23:20 CET) without it finishing.
+No end-to-end figures yet.
+
+Nightly reset (`POST /api/admin/reset`), checked against a scratch Postgres 17 on the laptop with the
+full seed (1660 hotels, 10/50/100/500/1000):
+
+| run | seed (delete + re-insert, one transaction) | republish 1660 snapshots | total |
+|---|---:|---:|---:|
+| default JDBC batches | 142.7 s | 55.4 s | 198 s |
+| `reWriteBatchedInserts=true` (kept in the manifest) | **95.2 s** | 56.2 s | 151 s |
+
+- First start's seed (same code path): 131.7 s. The time is the seed's many small batches per hotel,
+  not the delete; a cx23 will be slower — the CronJob allows 15 min.
+- Rate limit, same run: 7 back-to-back `POST /v2/hotel/release` from one client with writes = 1/s,
+  burst 5 → `404 ×5, 429 ×2`, as designed.

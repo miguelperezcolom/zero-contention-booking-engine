@@ -63,17 +63,20 @@ public class BookingService {
     private final InventoryUsage usage;
     private final ContractEvents events;
     private final Duration holdTtl;
+    private final int maxLiveHolds;
     private Clock clock = Clock.systemUTC();
     private SagaStarter sagas;
 
     public BookingService(JdbcTemplate jdbc, TransactionTemplate tx, SnapshotCache snapshots, InventoryUsage usage,
-                          ContractEvents events, @Value("${zcbe.booking.hold-ttl:PT15M}") Duration holdTtl) {
+                          ContractEvents events, @Value("${zcbe.booking.hold-ttl:PT15M}") Duration holdTtl,
+                          @Value("${zcbe.booking.max-live-holds:0}") int maxLiveHolds) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.snapshots = snapshots;
         this.usage = usage;
         this.events = events;
         this.holdTtl = holdTtl;
+        this.maxLiveHolds = maxLiveHolds;
     }
 
     /** Wired by {@link SagaStarter} itself (it depends on this service). */
@@ -124,6 +127,7 @@ public class BookingService {
             throw new BookingException(404, "unknown hotel");
         }
         Checked first = check(base, r);
+        checkLiveHolds();
         String holdId = UUID.randomUUID().toString();
         String reference = TestBookings.reference();
         Instant now = clock.instant();
@@ -166,6 +170,23 @@ public class BookingService {
         rs.put("tax", money(g.taxCents()));
         rs.put("total", money(g.totalCents()));
         return rs;
+    }
+
+    /**
+     * Global cap on unexpired holds ({@code zcbe.booking.max-live-holds}, 0 = off): on a public demo it bounds
+     * how much inventory anyone can take at once. Counted without a lock, so concurrent prebooks may pass
+     * it by a few; it is a guard, not an invariant.
+     */
+    private void checkLiveHolds() {
+        if (maxLiveHolds <= 0) {
+            return;
+        }
+        Integer live = jdbc.queryForObject("select count(*) from booking where status = 'HELD' and expires_at > ?",
+                Integer.class, Timestamp.from(clock.instant()));
+        if (live != null && live >= maxLiveHolds) {
+            throw new BookingException(503, "too many test holds in progress right now (" + maxLiveHolds
+                    + "): try again in a few minutes");
+        }
     }
 
     private void insertHold(String holdId, String reference, String rateId, RateId r, Checked c, Instant now, Instant expires) {
@@ -303,6 +324,9 @@ public class BookingService {
 
     StepResult expireHold(String holdId) {
         return tx.execute(s -> {
+            if (jdbc.queryForObject("select count(*) from booking where hold_id = ?", Integer.class, holdId) == 0) {
+                return StepResult.ok("hold not found (demo reset?): nothing to release");
+            }
             Map<String, Object> row = lockByHold(holdId);
             if (!"HELD".equals(row.get("status"))) {
                 return StepResult.ok("hold already " + row.get("status") + ": nothing to release");

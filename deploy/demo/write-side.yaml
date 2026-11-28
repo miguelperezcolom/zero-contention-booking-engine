@@ -1,0 +1,477 @@
+# Public demo, write side: TEST bookings on the Hetzner cluster, namespace zcbe-write, next to the
+# search node (namespace zcbe-demo, deploy/demo/search-node.yaml). See deploy/demo/README.md.
+#
+#   postgres      write model (database zcbe) + EventConductor's own database (workflow), 10 Gi volume
+#   kafka         single node, KRaft; compacted zcbe.snapshots / zcbe.inventory feed the search node
+#   orchestrator  EventConductor (booking saga, hold-expiry timers, 15 s hold sweep); ClusterIP only
+#   backoffice    booking API + saga workers + outbox relay; only five paths are public (Ingress below)
+#   demo-reset    CronJob, 04:00 UTC: back to the seed, every snapshot republished
+#
+# Before the first apply (values are placeholders, never commit them):
+#   kubectl --context cloudfleet-hetzner create namespace zcbe-write
+#   kubectl --context cloudfleet-hetzner -n zcbe-write create secret generic zcbe-write \
+#       --from-literal=pg-password=<random> --from-literal=workflow-db-password=<random> \
+#       --from-literal=ec-password=<random> --from-literal=ec-api-key=<random> --from-literal=reset-token=<random>
+#   kubectl --context cloudfleet-hetzner -n zcbe-write create configmap zcbe-workflows \
+#       --from-file=backoffice/src/main/resources/eventconductor/workflows
+#   kubectl --context cloudfleet-hetzner apply -f deploy/demo/write-side.yaml
+#
+# Every pod sets enableServiceLinks: false: a Service called "kafka" would otherwise inject KAFKA_PORT
+# & co., which the Kafka image reads as broker configuration.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zcbe-write
+---
+# ------------------------------------------------------------------------------------------- postgres
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: zcbe-write
+data:
+  10-workflow-db.sh: |
+    #!/bin/bash
+    # EventConductor's own database and user, next to the write model's (first start only).
+    set -e
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<EOSQL
+    CREATE USER workflow WITH PASSWORD '${WORKFLOW_DB_PASSWORD}';
+    CREATE DATABASE workflow OWNER workflow;
+    EOSQL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: zcbe-write
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: zcbe-postgres }
+  template:
+    metadata:
+      labels: { app: zcbe-postgres }
+    spec:
+      enableServiceLinks: false
+      nodeSelector: { node.kubernetes.io/instance-type: cx23 }
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: postgres
+          image: postgres:17
+          args: ["-c", "max_connections=60", "-c", "shared_buffers=64MB"]
+          env:
+            - { name: POSTGRES_DB, value: zcbe }
+            - { name: POSTGRES_USER, value: zcbe }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: pg-password } }
+            - name: WORKFLOW_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: workflow-db-password } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }   # below the volume root (lost+found)
+          ports:
+            - { name: pg, containerPort: 5432 }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "zcbe", "-d", "zcbe"] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - name: init
+          configMap: { name: postgres-init }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 10Gi }   # the smallest Hetzner volume
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: zcbe-write
+spec:
+  selector: { app: zcbe-postgres }
+  ports:
+    - { name: pg, port: 5432, targetPort: pg }
+---
+# ---------------------------------------------------------------------------------------------- kafka
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: zcbe-write
+spec:
+  serviceName: kafka
+  replicas: 1
+  selector:
+    matchLabels: { app: zcbe-kafka }
+  template:
+    metadata:
+      labels: { app: zcbe-kafka }
+    spec:
+      enableServiceLinks: false
+      nodeSelector: { node.kubernetes.io/instance-type: cx23 }
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: kafka
+          image: apache/kafka:4.1.1
+          env:
+            - { name: CLUSTER_ID, value: cNIJsGjsRmKysh0thfSwsw }
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka.zcbe-write.svc.cluster.local:9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT" }
+            - { name: KAFKA_INTER_BROKER_LISTENER_NAME, value: PLAINTEXT }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+            - { name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data/kraft }   # below the volume root (lost+found)
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0" }
+            - { name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false" }
+            - { name: KAFKA_MESSAGE_MAX_BYTES, value: "16777216" }
+            # the saga topics are not compacted: a day is plenty
+            - { name: KAFKA_LOG_RETENTION_HOURS, value: "24" }
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms384m -Xmx384m" }
+          ports:
+            - { name: kafka, containerPort: 9092 }
+          resources:
+            requests: { cpu: 150m, memory: 640Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          readinessProbe:
+            tcpSocket: { port: kafka }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/kafka/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 10Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: zcbe-write
+spec:
+  selector: { app: zcbe-kafka }
+  ports:
+    - { name: kafka, port: 9092, targetPort: kafka }
+---
+# Topics, once the broker is up (idempotent; re-run with: kubectl -n zcbe-write delete job kafka-topics && apply).
+# zcbe.snapshots / zcbe.inventory: compacted, key = hotel id (the latest record per hotel is all a starting
+# search node needs). EventConductor's topics too: the broker does not auto-create.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  namespace: zcbe-write
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      enableServiceLinks: false
+      restartPolicy: OnFailure
+      containers:
+        - name: topics
+          image: apache/kafka:4.1.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              B=kafka.zcbe-write.svc.cluster.local:9092
+              for t in zcbe.snapshots zcbe.inventory; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server $B --create --if-not-exists --topic $t \
+                  --partitions 1 --replication-factor 1 --config cleanup.policy=compact --config max.message.bytes=16777216
+              done
+              for t in outbox upstream downstream dead-letter process-index http-calls llm-calls event-publications agent-calls zcbe.booking-tasks; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server $B --create --if-not-exists --topic $t \
+                  --partitions 3 --replication-factor 1
+              done
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx128m" }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+---
+# ------------------------------------------------------------------------------------- orchestrator
+# EventConductor (kafka + jpa mode), configured as deploy/local/docker-compose.yml; amd64 image, native here.
+# Definitions: ConfigMap zcbe-workflows (backoffice/src/main/resources/eventconductor/workflows).
+# Not exposed: no Ingress. Its UI, for an operator:
+#   kubectl --context cloudfleet-hetzner -n zcbe-write port-forward svc/orchestrator 8105:8080   (admin / ec-password)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+  namespace: zcbe-write
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: zcbe-orchestrator }
+  template:
+    metadata:
+      labels: { app: zcbe-orchestrator }
+    spec:
+      enableServiceLinks: false
+      nodeSelector: { node.kubernetes.io/instance-type: cx23, kubernetes.io/arch: amd64 }
+      containers:
+        - name: orchestrator
+          image: miguelperezcolom/orchestrator-standalone-app:2.42.1
+          env:
+            - { name: SERVER_PORT, value: "8080" }
+            - { name: WORKFLOW_MODE, value: kafka }
+            - { name: WORKFLOW_PERSISTENCE, value: jpa }
+            - { name: DB_URL, value: "jdbc:postgresql://postgres:5432/workflow" }
+            - { name: DB_USERNAME, value: workflow }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: workflow-db-password } }
+            - { name: KAFKA_BROKERS, value: "kafka.zcbe-write.svc.cluster.local:9092" }
+            - { name: DDL_AUTO, value: none }
+            - { name: FLYWAY_ENABLED, value: "true" }
+            - name: SECURITY_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: ec-password } }
+            - name: WORKFLOW_MESSAGEAPI_APIKEY
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: ec-api-key } }
+            - { name: WORKFLOW_DEFINITIONS_DIRS, value: /definitions/workflows }
+            - { name: WORKFLOW_OUTBOX_POLL_INTERVAL_MS, value: "50" }
+            - { name: WORKFLOW_TIMEOUT_SCAN_INTERVAL_MS, value: "1000" }
+            - { name: WORKFLOW_OUTBOX_RETENTION, value: "1h" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-Xmx512m -XX:+ExitOnOutOfMemoryError" }
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 200m, memory: 896Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          startupProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: workflows, mountPath: /definitions/workflows, readOnly: true }
+      volumes:
+        - name: workflows
+          configMap: { name: zcbe-workflows }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+  namespace: zcbe-write
+spec:
+  selector: { app: zcbe-orchestrator }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# ------------------------------------------------------------------------------------------ backoffice
+# Seeded with the demo node's destinations (10, 50, 100, 500, 1000 hotels: same names and ids), outbox
+# relay to Kafka, saga workers, every snapshot republished on start (harmless: versions only grow).
+# Public guards: 1 write/s burst 5 and 4 reads/s burst 10 per client, at most 200 live holds.
+# Its Mateu UI, the events API (/api/events/*) and the reset endpoint are NOT routed by the Ingress:
+#   kubectl --context cloudfleet-hetzner -n zcbe-write port-forward svc/backoffice 8090:8090
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backoffice
+  namespace: zcbe-write
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: zcbe-backoffice }
+  template:
+    metadata:
+      labels: { app: zcbe-backoffice }
+    spec:
+      enableServiceLinks: false
+      nodeSelector: { node.kubernetes.io/instance-type: cx23 }
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: backoffice
+          image: miguelperezcolom/zcbe-backoffice:0.1.0
+          env:
+            - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/zcbe?reWriteBatchedInserts=true" }
+            - { name: SPRING_DATASOURCE_USERNAME, value: zcbe }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: pg-password } }
+            - name: ZCBE_EVENTCONDUCTOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: ec-password } }
+            - name: ZCBE_EVENTCONDUCTOR_API_KEY
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: ec-api-key } }
+            - name: ZCBE_RESET_TOKEN
+              valueFrom: { secretKeyRef: { name: zcbe-write, key: reset-token } }
+            - name: JAVA_OPTS
+              value: >-
+                -Xms640m -Xmx640m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
+                -Dzcbe.seed.hotels=10,50,100,500,1000
+                -Dzcbe.kafka=kafka.zcbe-write.svc.cluster.local:9092
+                -Dzcbe.eventconductor.url=http://orchestrator:8080
+                -Dzcbe.eventconductor.user=admin
+                -Dzcbe.events.republish-on-startup=true
+                -Dzcbe.booking.rate.writes=1 -Dzcbe.booking.rate.write-burst=5
+                -Dzcbe.booking.rate.reads=4 -Dzcbe.booking.rate.read-burst=10
+                -Dzcbe.booking.max-live-holds=200
+          ports:
+            - { name: http, containerPort: 8090 }
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { cpu: "1500m", memory: 1280Mi }
+          startupProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backoffice
+  namespace: zcbe-write
+spec:
+  selector: { app: zcbe-backoffice }
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+---
+# --------------------------------------------------------------------------------- public booking API
+# Exactly five paths (Exact match; GET /v2/hotel/booking keeps its query string). Anything else on this
+# host, the backoffice UI and /api/* included, gets ingress-nginx's 404. The web proxies /api/booking/*
+# here (web/netlify.toml). The per-client limit lives in the backoffice (BookingRateLimit): behind the
+# cluster's load balancer every request reaches nginx from a handful of internal addresses, so nginx's
+# own limit below is per address = in practice a global ceiling, a backstop against floods.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: booking-api
+  namespace: zcbe-write
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 4k
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "15"
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+    nginx.ingress.kubernetes.io/limit-connections: "20"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zcbe-booking.ec1.mateu.io
+      http:
+        paths:
+          - { path: /v2/hotel/prebook, pathType: Exact, backend: { service: { name: backoffice, port: { name: http } } } }
+          - { path: /v2/hotel/release, pathType: Exact, backend: { service: { name: backoffice, port: { name: http } } } }
+          - { path: /v2/hotel/book, pathType: Exact, backend: { service: { name: backoffice, port: { name: http } } } }
+          - { path: /v2/hotel/booking, pathType: Exact, backend: { service: { name: backoffice, port: { name: http } } } }
+          - { path: /v2/hotel/cancel, pathType: Exact, backend: { service: { name: backoffice, port: { name: http } } } }
+  tls:
+    - hosts: [zcbe-booking.ec1.mateu.io]
+      secretName: zcbe-booking-tls
+---
+# --------------------------------------------------------------------------------------- nightly reset
+# 04:00 UTC: bookings, holds and inventory usage deleted, contracts re-seeded, every snapshot republished
+# (newer versions: the search node follows without a restart). By hand:
+#   kubectl --context cloudfleet-hetzner -n zcbe-write create job --from=cronjob/demo-reset demo-reset-now
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: demo-reset
+  namespace: zcbe-write
+spec:
+  schedule: "0 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 172800
+      template:
+        spec:
+          enableServiceLinks: false
+          restartPolicy: Never
+          containers:
+            - name: reset
+              image: curlimages/curl:8.11.1
+              env:
+                - name: RESET_TOKEN
+                  valueFrom: { secretKeyRef: { name: zcbe-write, key: reset-token } }
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  curl -fsS -m 900 -X POST -H "X-Reset-Token: $RESET_TOKEN" http://backoffice:8090/api/admin/reset
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits: { cpu: 100m, memory: 64Mi }
+---
+# ------------------------------------------------------------------------------------ network policies
+# Inside the cluster too, only what needs it: postgres and the orchestrator from this namespace; Kafka
+# also from the search node's namespace; the backoffice from this namespace and from ingress-nginx.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: internal-only
+  namespace: zcbe-write
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [zcbe-postgres, zcbe-orchestrator] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka
+  namespace: zcbe-write
+spec:
+  podSelector:
+    matchLabels: { app: zcbe-kafka }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: zcbe-demo }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backoffice
+  namespace: zcbe-write
+spec:
+  podSelector:
+    matchLabels: { app: zcbe-backoffice }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }

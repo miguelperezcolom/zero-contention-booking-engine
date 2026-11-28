@@ -1,17 +1,113 @@
-# Public demo: search node on Kubernetes
+# Public demo on Kubernetes: search node + TEST bookings
 
 What runs where:
 
 | Piece | Where | URL |
 |---|---|---|
 | Website (`web/`, static Astro) | Netlify, project `zcbe-demo` | https://zcbe-demo.netlify.app |
-| API through the site's proxy | Netlify rewrite `/api/*` (see `web/netlify.toml`) | https://zcbe-demo.netlify.app/api/v2/destinations |
+| Search API through the site's proxy | Netlify rewrite `/api/*` (see `web/netlify.toml`) | https://zcbe-demo.netlify.app/api/v2/destinations |
+| Booking API through the site's proxy | Netlify rewrite `/api/booking/*` | https://zcbe-demo.netlify.app/api/booking/v2/hotel/prebook |
 | Search node (`search-node`) | Hetzner Kubernetes cluster (context `cloudfleet-hetzner`), namespace `zcbe-demo`, existing ingress-nginx + cert-manager | https://zcbe.ec1.mateu.io/v2/destinations |
+| Write side (`deploy/demo/write-side.yaml`) | same cluster, namespace `zcbe-write` | https://zcbe-booking.ec1.mateu.io (five paths only) |
 
-The node holds the full synthetic benchmark catalog (1660 hotels; destinations of 10, 50, 100, 500
-and 1000 hotels) and builds it at start-up (~30 s on a cx23).
+The write side holds the synthetic benchmark catalog (1660 hotels; destinations of 10, 50, 100, 500
+and 1000 hotels, the names and ids the search node always had) in Postgres. The search node starts
+empty, bootstraps from the compacted Kafka topics and follows them: a room held or sold by a TEST
+booking disappears from the public search, and comes back when the hold is released or expires, the
+booking is cancelled, or the nightly reset runs.
 
-## Limits and protection
+## Write side (namespace `zcbe-write`)
+
+| Pod | Image | Requests / limits | Storage |
+|---|---|---|---|
+| `postgres` | `postgres:17` (databases `zcbe` = write model, `workflow` = EventConductor) | 100m / 256 Mi · 500m / 512 Mi | 10 Gi Hetzner volume |
+| `kafka` | `apache/kafka:4.1.1`, single node, KRaft, heap 384 MB | 150m / 640 Mi · 1 / 768 Mi | 10 Gi Hetzner volume |
+| `orchestrator` | `miguelperezcolom/orchestrator-standalone-app:2.42.1` (amd64, native here), heap 512 MB | 200m / 896 Mi · 1 / 1 Gi | — |
+| `backoffice` | `miguelperezcolom/zcbe-backoffice` (multi-arch, `deploy/demo/backoffice.Dockerfile`), heap 640 MB | 250m / 1 Gi · 1.5 / 1.25 Gi | — |
+| `demo-reset` | CronJob, `curlimages/curl` | 10m / 16 Mi | — |
+
+All pods are pinned to `cx23` machines (`nodeSelector`), one replica each. Volumes instead of
+`emptyDir` although the data is reset nightly: the search node drops any event older than one it
+already applied, so the per-hotel event sequence must survive a restart of Postgres, and the
+compacted topics are what a restarting search node bootstraps from. Cost: two extra cx23 nodes plus
+2 × 10 Gi volumes (about 9 €/month while it runs).
+
+### What is public, what is not
+
+- **Public**: exactly `POST /v2/hotel/prebook`, `/v2/hotel/release`, `/v2/hotel/book`,
+  `/v2/hotel/cancel` and `GET /v2/hotel/booking` (Ingress `booking-api`, `pathType: Exact`, host
+  `zcbe-booking.ec1.mateu.io`), reached by the browser only through the Netlify proxy.
+- **Not public** (404 from ingress-nginx): the Mateu backoffice UI (`/`), `/api/events/*`,
+  `/api/bookings/*` (hotel decisions), `/api/admin/reset`, the orchestrator (no Ingress at all), Postgres
+  and Kafka (ClusterIP; NetworkPolicies allow Postgres and the orchestrator only from `zcbe-write`,
+  Kafka also from `zcbe-demo`, the backoffice from `zcbe-write` and `ingress-nginx`).
+- For an operator: `kubectl -n zcbe-write port-forward svc/backoffice 8090:8090` (backoffice UI) and
+  `kubectl -n zcbe-write port-forward svc/orchestrator 8105:8080` (EventConductor UI, user `admin`,
+  password = secret key `ec-password`).
+
+### Guards
+
+- Per client (Netlify's `X-Nf-Client-Connection-Ip`, else `X-Forwarded-For`): **1 write/s, burst 5**
+  (prebook, release, book, cancel) and 4 reads/s, burst 10 (`GET /v2/hotel/booking`, polled every
+  0.5 s by the booking page while the saga runs); 429 past them. In the backoffice
+  (`BookingRateLimit`): behind the cluster's load balancer nginx sees every request coming from a
+  handful of internal addresses, so its own `limit-rps` (20/s, burst ×3, 20 connections) is in
+  practice a global ceiling, kept as a flood backstop. Forgeable by direct callers, like the search
+  node's limit.
+- At most **200 live holds** in total (503 past it); a hold lasts 15 minutes.
+- Test bookings only: `TEST-` references, `"test": true` and the notice in every response, no
+  payment fields, example e-mail domains only, nothing is ever sent. On-request rooms stay pending
+  (nobody accepts them on the public demo) until the nightly reset.
+
+### Nightly reset
+
+CronJob `demo-reset`, 04:00 UTC: `POST /api/admin/reset` (header `X-Reset-Token`, secret key
+`reset-token`; the endpoint exists only when `zcbe.reset.token` is set). In one transaction it deletes
+every booking, hold and inventory usage row, deletes and re-seeds the contracts (`zcbe.seed.hotels`),
+keeping each hotel's event sequence; then it republishes every hotel's snapshot with newer versions,
+so the search node follows without a restart. EventConductor processes still waiting for a deleted
+hold finish as no-ops. Run it by hand:
+
+```bash
+kubectl --context cloudfleet-hetzner -n zcbe-write create job --from=cronjob/demo-reset demo-reset-now
+kubectl --context cloudfleet-hetzner -n zcbe-write logs -f job/demo-reset-now
+```
+
+### Deploy from scratch
+
+```bash
+K="kubectl --context cloudfleet-hetzner"
+$K create namespace zcbe-write
+# secrets: generate them, never commit them
+$K -n zcbe-write create secret generic zcbe-write \
+    --from-literal=pg-password=<random> --from-literal=workflow-db-password=<random> \
+    --from-literal=ec-password=<random> --from-literal=ec-api-key=<random> --from-literal=reset-token=<random>
+$K -n zcbe-write create configmap zcbe-workflows --from-file=backoffice/src/main/resources/eventconductor/workflows
+$K apply -f deploy/demo/write-side.yaml
+$K -n zcbe-write logs -f deploy/backoffice | grep -m1 "republished"   # seed + first snapshots (~2 min)
+$K apply -f deploy/demo/search-node.yaml                                 # now bootstraps from Kafka
+```
+
+Order matters only the first time: the search node waits up to 5 min for the topics, but bootstraps
+from whatever they hold when it finds them.
+
+### Redeploy the backoffice
+
+```bash
+mvn -B clean install -DskipTests -pl backoffice -am
+docker buildx build --platform linux/amd64,linux/arm64 -f deploy/demo/backoffice.Dockerfile \
+    -t miguelperezcolom/zcbe-backoffice:<tag> --push .
+# bump the tag in deploy/demo/write-side.yaml, then
+kubectl --context cloudfleet-hetzner apply -f deploy/demo/write-side.yaml
+```
+
+A changed workflow definition: recreate the ConfigMap (`create configmap ... --dry-run=client -o yaml |
+kubectl apply -f -`) and `rollout restart deploy/orchestrator`. Stop the write side:
+`kubectl -n zcbe-write scale deploy/backoffice deploy/orchestrator sts/kafka sts/postgres --replicas=0`
+(the search node keeps serving what it has; it needs Kafka only to start). Remove it:
+`kubectl delete namespace zcbe-write` (deletes the volumes too).
+
+## Search node: limits and protection
 
 - Pod: requests 500m CPU / 1 GiB, limits 1 CPU / 1 GiB; heap 512 MB, pre-touched on transparent huge
   pages (catalog ~220 MB).
