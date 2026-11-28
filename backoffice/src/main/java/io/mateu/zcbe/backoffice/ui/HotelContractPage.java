@@ -45,6 +45,12 @@ public class HotelContractPage {
         });
     }
 
+    @io.mateu.uidl.annotations.Toolbar
+    @Label("Calendario de inventario")
+    java.net.URI inventoryCalendar() {
+        return java.net.URI.create("/inventory/" + id);
+    }
+
     @Tab("Habitaciones")
     Callable<?> rooms = () -> MateuBeanProvider.getBean(RoomTypes.class).withHotelId(id);
 
