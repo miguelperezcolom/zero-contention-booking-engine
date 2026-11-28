@@ -394,3 +394,103 @@ process); the remaining rates were re-run.
 
 Events (phase 4) not ported: the catalog is an immutable value behind `atomic.Pointer`, so a Kafka
 consumer only has to decode, `WithHotel`/`WithInventory` and `Store`.
+
+## 2026-11-28 · Ports · Rust · golden, latency, HTTP, WebAssembly · local-m3max
+`ports/rust` (README there). rustc 1.100.1 (Homebrew), release profile with fat LTO, 1 codegen
+unit. Safe Rust: no `unsafe` in the engine, node or wasm build (the only `unsafe` is the counting
+allocator of the zero-allocation test).
+
+**Golden: 900/900 requests equal** (212,107 result lines) on the first run that compiled, plus
+`mix.rs` (a bit-exact port of `java.util.SplittableRandom` + RequestMix) regenerates all 900
+requests of `requests.csv`, so the benchmark uses the same 4096 requests per scenario as
+engine-bench. To check the golden test is not vacuous: flipping the tie-break (`key < best_key`)
+gives 699/900. Coverage gap found: removing the half-up rounding of PERCENT offers per night
+(`(x*bp + BP/2)/BP` -> `x*bp/BP`) still gives 900/900 (sub-cent, absorbed by the final rounding to
+cents); a dedicated test would be needed to pin it. 0 allocations in 900 searches (counting
+global allocator).
+
+Format note (not a bug in the code): the SnapshotCodec javadoc says `u16 version`, the code writes
+a 4-byte int (`writeInt(FORMAT_VERSION)`); the port reads 4 bytes. Worth fixing the comment.
+
+**Latency per search, 1 thread, 7 nights, 2 adults** — golden catalog (destinations 10/100/1000),
+same request mix, Rust harness and Java JMH (`SearchBenchmark.search`, SampleTime, 1 fork) run
+back to back on the **same busy machine** (other agents benchmarking; `uptime` load 8.3–8.7 during
+both). Mean / p50 / p99 µs (searches/s):
+
+| destination | Java (JMH, same load) | Rust, target-cpu=native | Rust, target-cpu=generic | Java, quiet machine (journal above) |
+|---|---|---|---|---|
+| 10 hotels | 3.90 / 3.92 / 7.62 (256 k/s) | **2.53** / 2.75 / 5.58 (395 k/s) | 2.59 / 2.83 / 4.58 (386 k/s) | 3.36 |
+| 100 hotels | 41.5 / 40.6 / 112.5 (24.1 k/s) | **28.2** / 28.3 / 61.1 (35.5 k/s) | 29.8 / 30.4 / 66.5 (33.5 k/s) | 40.1 |
+| 1000 hotels | 748 / 714 / 1,684 (1,336/s) | **694** / 624 / 1,720 (1,442/s) | 670 / 612 / 1,612 (1,492/s) | 601 |
+
+A first Rust run a minute earlier (load 7.8–8.6) gave 2.46 / 28.95 / 790 µs. Reading: Rust is
+~1.5× faster while the destination fits in cache (compute-bound: 250–290 ns per hotel vs
+~400 ns), and about the same at 1000 hotels (55 MB, memory-bound: ~700 ns per hotel in both;
+the 1000-hotel rows are the noisiest under load). `target-cpu=native` changes nothing measurable
+on the M3 (aarch64-apple already targets apple-m1). The safe-Rust bounds checks were left in; no
+`get_unchecked` experiment yet. **To re-run on a quiet machine: `ports/rust/bench.sh`** and the
+JMH command in `ports/rust/README.md`.
+
+**HTTP (quick vegeta run, 1 search thread, queue 128)** — `ports/rust/http-bench.sh`. hyper +
+tokio current-thread IO thread, fixed pool of search threads behind a bounded `sync_channel`, 503
+when full. Load 6.6 → 14 during the run (not comparable with the Java preliminary run).
+
+| destination | offered req/s | 200 | 503 | served/s | p50 ms | p99 ms | KB/resp |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100 hotels | 2,000 | 100 % | 0 % | 2,000 | 0.22 | 1.08 | 19.9 |
+| 100 hotels | 8,000 | 100 % | 0 % | 7,996 | 0.27 | 6.58 | 19.9 |
+| 1000 hotels | 500 | 100 % | 0 % | 500 | 1.22 | 2.46 | 24.9 |
+| 1000 hotels | 1,000 | 88.7 % | 11.3 % | 874 | 100 | 332 | 22.1 |
+| 1000 hotels | 1,500 | 65.9 % | 34.1 % | 976 | 122 | 162 | 16.5 |
+| 1000 hotels | 3,000 | 28.6 % | 71.3 % | 846 | 0.20 | 214 | 7.2 |
+| 100 hotels (after the overload) | 2,000 | 100 % | 0 % | 2,000 | 0.20 | 0.48 | 19.9 |
+
+Failed attempts, for the record: (1) the first ladder ran the rates back to back; from 12,000
+req/s on, most errors were the **client's** ephemeral ports (`bind: can't assign requested
+address`, TIME_WAIT pile-up), which also wrecked the 1000-hotel rows that followed; the script now
+pauses 20 s between rates. (2) Probing 10,000 req/s alone, vegeta only managed to send 3,450 req/s
+while the node's threads were mostly idle: on this loaded laptop the load generator, not the node,
+is the limit above ~8,000 req/s, so the 100-hotel saturation point is not measured here. (3) vegeta
+result files with response bodies took 4.8 GB and **filled the disk** (shared by every agent);
+the script now uses `-max-body=0` and deletes them. Saturation at 1000 hotels ~900–1,000 req/s
+with 503 shedding and full recovery, in line with the in-process figure (~700 µs per search).
+
+**WebAssembly** (`ports/rust/wasm`, wasm32-unknown-unknown via rustup; Homebrew's rust has no
+wasm std). No wasm-bindgen: a few C-ABI exports over numbers, bytes through two module-owned
+buffers, so no `unsafe` and no glue version to pin; a 90-line ES module (`zcbe.js`) gives
+`createEngine / loadCatalog / search / bench`. `zcbe.wasm` 156 KB; destination 1 as one `ZCBB`
+bundle: 5.6 MB raw, **657 KB gzipped** (×8.6). Golden through the wasm build (Node 23, query-string
+API, ISO dates): **300/300 requests of destination 1 equal**. Node/V8: **42.5 µs per search**
+(425 ns per hotel) for 100 hotels, vs 28 µs native and 41.5 µs Java at the same load. Demo page
+`ports/rust/wasm/demo/index.html` checked in headless Chrome (renders 94/100 available).
+
+**Lines of code** (non-blank, non-comment, tests excluded):
+
+| part | Java | Rust |
+|---|---:|---:|
+| hot path: SearchEngine + Rules + Bits / engine.rs + rules.rs | 686 | 628 |
+| model: HotelSnapshot, SnapshotCodec, request, result, catalog, limits | 1,342 | 623 |
+| HTTP node: SearchNode, Query, JsonWriter, StaticInfo / api.rs + bin/node.rs | 746 | 376 |
+
+(Java's HotelSnapshot also has the builder-side accessors, footprint and content hash, and its node
+has the valuation endpoint: the model and node rows are not like for like. The hot path is.)
+
+**Maintainability observations.**
+- The hot path ported almost line by line; it is not shorter because the logic is the same.
+  Iterators replaced a few index loops (block bounds, plain allotment check, restriction runs over
+  `chunks_exact(2)` of the calendar) without cost.
+- Borrow checker friction, once, and instructive: Java keeps the per-hotel scratch inside the
+  request, so `planSellable(h, p, req)` reads the request while the loop mutates its buffers. In
+  Rust that is a shared borrow of `req` while `&mut req.scratch` is alive: rejected. Fix: split the
+  scratch into its own struct and pass the three scalars the rule needs. The result is clearer
+  (the rule's inputs are explicit) but it is the kind of refactor Java never asks for.
+- Casts are the main noise: the packed `int[]` stores offsets that become indices (`as usize`
+  everywhere), and Java's implicit widening (`(long) a * b`) becomes explicit `as i64`. Shifts that
+  Java masks silently (`1L << i` with i ≥ 64) had to be audited one by one (`1u64 << (i & 63)`);
+  in debug builds Rust panics on them instead of computing garbage.
+- Safety for free: a corrupt snapshot panics on a bounds check instead of reading another hotel's
+  data; the decoder checks array lengths against the bytes left (Java checks element counts only).
+- One macro generates both the snapshot struct and its decoder from the field list, so the wire
+  order cannot drift (the Java side generates write/read from the field list for the same reason).
+- `Arc<[T]>` per array keeps one indirection (like a Java array reference) and makes inventory
+  copy-on-write share the whole contract, as in Java.

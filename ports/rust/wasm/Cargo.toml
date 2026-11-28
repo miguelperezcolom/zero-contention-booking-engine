@@ -1,0 +1,13 @@
+[package]
+name = "zcbe-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "The Rust search engine compiled to WebAssembly, for the browser demo"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# the engine only: no HTTP stack, no wasm-bindgen (plain exports + a small ES module, zcbe.js)
+zcbe = { path = "..", default-features = false }
