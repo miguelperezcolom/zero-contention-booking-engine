@@ -304,7 +304,7 @@ spec:
       terminationGracePeriodSeconds: 15
       containers:
         - name: backoffice
-          image: miguelperezcolom/zcbe-backoffice:0.1.1
+          image: miguelperezcolom/zcbe-backoffice:0.1.2
           env:
             - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/zcbe?reWriteBatchedInserts=true" }
             - { name: SPRING_DATASOURCE_USERNAME, value: zcbe }

@@ -9,7 +9,8 @@
 #   kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/search-node --replicas=0
 #
 # Catalog: fed by the write side (deploy/demo/write-side.yaml): the node bootstraps from the compacted
-# topics zcbe.snapshots / zcbe.inventory on kafka.zcbe-write and then follows them, so a room held or
+# topics zcbe.snapshots / zcbe.inventory on kafka.zcbe-write (16 partitions, partition = destination mod 16;
+# this node serves every destination, so it reads them all) and then follows them, so a room held or
 # sold by a TEST booking disappears from this node's search (and comes back on release/cancel/reset).
 #
 # Protection: CPU limit 1 core, memory limit 1 GiB (heap 512 MB; the catalog takes ~220 MB),

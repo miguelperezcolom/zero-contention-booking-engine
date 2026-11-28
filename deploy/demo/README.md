@@ -101,6 +101,36 @@ docker buildx build --platform linux/amd64,linux/arm64 -f deploy/demo/backoffice
 kubectl --context cloudfleet-hetzner apply -f deploy/demo/write-side.yaml
 ```
 
+### Event topics: partitions
+
+`zcbe.snapshots` and `zcbe.inventory` have **16 partitions**; key = hotel id (compaction per hotel),
+partition = destination id mod 16 (`EventPartitions`), so a sharded node (`-Dzcbe.destinations`)
+reads only its partitions. The demo node serves every destination and reads all 32. Producer and
+node take the count from the topic's metadata; it cannot be changed in place (Kafka would only add
+partitions, and hotels would no longer be where `d mod P` says). To change it, or to move topics
+created with one partition (before backoffice 0.1.1):
+
+```bash
+K="kubectl --context cloudfleet-hetzner"
+$K -n zcbe-write scale deploy/backoffice --replicas=0
+for t in zcbe.snapshots zcbe.inventory; do
+  $K -n zcbe-write exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic $t
+done
+$K -n zcbe-write delete job kafka-topics && $K apply -f deploy/demo/write-side.yaml   # topics again, backoffice back
+$K -n zcbe-write logs -f deploy/backoffice | grep -m1 "republished"                  # every snapshot (~2.5 min)
+$K -n zcbe-demo rollout restart deploy/search-node                                    # bootstraps again
+```
+
+The search node keeps serving its catalog until it is restarted (it no longer receives events while
+the topics are gone).
+
+### CORS
+
+The browser calls the booking API through the Netlify proxy, which forwards the browser's `Origin`
+(`https://zcbe-demo.netlify.app`). The backoffice allows, by default, that origin, its deploy previews
+(`https://*--zcbe-demo.netlify.app`), localhost and 127.0.0.1; any other origin gets `403 Invalid CORS
+request`. Change it with `-Dzcbe.booking.allowed-origins=<comma-separated Spring origin patterns>`.
+
 A changed workflow definition: recreate the ConfigMap (`create configmap ... --dry-run=client -o yaml |
 kubectl apply -f -`) and `rollout restart deploy/orchestrator`. Stop the write side:
 `kubectl -n zcbe-write scale deploy/backoffice deploy/orchestrator sts/kafka sts/postgres --replicas=0`

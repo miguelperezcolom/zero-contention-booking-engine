@@ -19,13 +19,54 @@ no cross-shard query: every search, valuation and catalog event concerns exactly
   `DestinationFilter` (a `BitSet`; `contains` is one bit test).
 - Synthetic catalog: the node generates only the hotels of its destinations, with the ids and data
   they have in the full catalog (same seed per hotel), in parallel.
-- Kafka feed: `CatalogFeed` drops snapshots of other destinations and remembers the hotel id, so
-  that hotel's inventories are dropped too (not parked forever). The node still **reads** every
-  record of the topics: the topics are keyed by hotel and not partitioned by destination, so the
-  bootstrap time does not shrink with the share (see the journal, phase 7, experiment c).
-  A hotel that moves to a foreign destination is dropped from the feed and its last state stays in
-  the catalog, unreachable (its destination is not served here). Moving it out properly needs a
-  `Catalog.without` in engine-core; not needed for the benchmark, left out.
+- Kafka feed, **topics partitioned by destination** (see below): the node assigns itself only the
+  partitions of its destinations, so its bootstrap reads its share of the topics. `CatalogFeed`
+  still drops snapshots of other destinations (several destinations share a partition) and
+  remembers the hotel id, so that hotel's inventories are dropped too (not parked forever). A hotel
+  it holds whose newer snapshot names a foreign destination is removed (`Catalog.without`).
+
+## Event topics partitioned by destination
+
+- **Key = hotel id** (compaction keeps the latest record per hotel, as before); **partition =
+  destination id mod P**, chosen explicitly by the producer (`io.mateu.zcbe.core.EventPartitions`,
+  shared by the backoffice's `OutboxRelay`, the `SyntheticPublisher` and the node; no hashing, no
+  dependency on the Kafka client's partitioner). `P` is read from each topic's metadata by producer
+  and consumer; `zcbe.kafka.partitions` (default 16) is only the count of topics created when missing.
+- The outbox row carries the hotel's destination at the time of the event (Flyway `V5`), so the
+  relay needs no lookup (rows written before V5: the hotel's current destination).
+- Node: `-Dzcbe.destinations` → partitions `{d mod P}` of both topics (`KafkaFeed.assignment`);
+  without it, every partition. Bootstrap reads each assigned partition up to its end offset at
+  start. `-Dzcbe.kafka.all-partitions=true` reads everything as before (topics written by a producer
+  that does not partition by destination).
+- **Shard sets should follow the partitions.** With mod partitioning a contiguous range of ≥ P
+  destinations touches every partition (`0-17` with P=16 reads all 16): it filters, but reads as much
+  as a full node. A partition-aligned share (e.g. 1/4 = the destinations with `d mod 16` in 0–3:
+  `0-3,16-19,32-35,48-51,64-67`) reads exactly 1/4. Shard counts that divide P (2, 4, 8, 16) split
+  evenly; more shards than P need more partitions (a new P = recreate the topics, see
+  `deploy/demo/README.md`).
+- **A hotel that moves to another destination.** Its next event is a full snapshot in the new
+  destination's partition, preceded by a **tombstone** (null value, key = hotel id) on both topics in
+  the old one, with an event version of its own between the hotel's last event in the old
+  destination and its first in the new. Without it a shard that reads only the old partition would
+  keep the hotel in a destination it serves, and the old partition would keep its record forever
+  (compaction is per partition). The write side detects the move with `hotel.event_destination_id`
+  (destination of its last snapshot); inventory and booking events of a moved hotel become that
+  snapshot (the new partition's readers have nothing to apply an inventory to).
+- **Node side** (`CatalogFeed.tombstone`): remove the hotel **only if what the node holds is older
+  than the tombstone**. Partitions are not ordered among themselves, so a node reading both
+  partitions may see the new snapshot first (newer: tombstone ignored) or the tombstone first (hotel
+  removed until the snapshot arrives, normally the same poll). Events older than a tombstone that
+  arrive later (e.g. an inventory on the other topic) are stale. A tombstone without a version header
+  removes the hotel. After compaction (`delete.retention.ms`, 24 h by default) the tombstone itself
+  disappears; a node bootstrapping later never sees the old record.
+- Removal rebuilds the catalog (`Catalog.without`, O(hotels)), and catalog indexes after the removed
+  hotel shift: the node's names (`StaticInfo`) are rebuilt in the same flush, but a search that read
+  the catalog just before the swap and the names just after could show other names in that one
+  response. Moves are rare (a back-office edit); accepted.
+- Measured (journal, "Event topics partitioned by destination", local M3 Max, 16 partitions,
+  12,600-hotel catalog): full node 12,600 records / 774 MB / 1.8–1.9 s; one 25-hotel destination
+  650 records / 39 MB / 0.5 s (all partitions, as before: 12,600 / 774 MB / 1.7–1.8 s); 1/4
+  partition-aligned 3,275 records / 200 MB / 0.8–0.95 s; 1/4 contiguous `0-17` 12,600 / 774 MB.
 - A search for a destination the node does not serve: `421 Misdirected Request`.
   `/v2/destinations` lists only the served destinations. `/v2/admin/status` reports the filter
   and, when fed, the `filtered` event count.
