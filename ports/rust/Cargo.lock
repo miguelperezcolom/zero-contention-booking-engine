@@ -202,3 +202,10 @@ dependencies = [
  "hyper-util",
  "tokio",
 ]
+
+[[package]]
+name = "zcbe-wasm"
+version = "0.1.0"
+dependencies = [
+ "zcbe",
+]

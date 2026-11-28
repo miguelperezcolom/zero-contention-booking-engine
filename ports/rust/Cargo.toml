@@ -23,7 +23,17 @@ tokio = { version = "1", features = ["rt", "net", "sync"], optional = true }
 name = "node"
 required-features = ["node"]
 
+[workspace]
+members = [".", "wasm"]
+
 [profile.release]
 codegen-units = 1
 lto = "fat"
 debug = 1
+
+# the browser build: no debug info, symbols stripped (wasm/build.sh)
+[profile.wasm]
+inherits = "release"
+debug = 0
+strip = true
+panic = "abort"

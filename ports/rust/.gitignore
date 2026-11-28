@@ -1,1 +1,3 @@
 target/
+# raw bundle (5.6 MB): the gzipped one is committed for the demo/website, the raw one is rebuilt by wasm/build.sh
+wasm/pkg/destination-1.zcbb

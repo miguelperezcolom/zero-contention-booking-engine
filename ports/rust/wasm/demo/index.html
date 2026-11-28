@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search engine in your browser</title>
+<style>
+  :root {
+    --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --line: #e7e5e4; --card: #ffffff; --accent: #2563eb;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1c1917; --fg: #f5f5f4; --muted: #a8a29e; --line: #44403c; --card: #292524; --accent: #60a5fa; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; align-items: end;
+         background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; color: var(--muted); }
+  input, select, button { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--bg); color: var(--fg); }
+  button { background: var(--accent); color: #fff; border: 0; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: .8rem; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .table-wrap { overflow-x: auto; }
+  #status { color: var(--muted); font-size: .85rem; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The search engine, running in your browser</h1>
+  <p class="lead">The Rust port compiled to WebAssembly. One destination of 100 hotels with complete contracts
+    (rate plans, restrictions, offers, packages). Every search evaluates all 100 hotels, on this device, with no server.</p>
+
+  <form id="form">
+    <label>Check-in <input type="date" name="checkin" value="2027-03-01" min="2027-01-01" max="2027-12-30" required></label>
+    <label>Nights <input type="number" name="nights" value="7" min="1" max="60" required></label>
+    <label>Occupancy <input name="occupancy" value="2" title="adults, then child ages: 2-5-9" pattern="\d+(-\d+)*" required></label>
+    <label>Rooms <input type="number" name="rooms" value="1" min="1" max="9"></label>
+    <label>Channel
+      <select name="channel"><option value="0">Web</option><option value="1">Mobile</option>
+        <option value="2">OTA</option><option value="3">B2B</option></select></label>
+    <button type="submit">Search</button>
+    <button type="button" class="secondary" id="bench">Benchmark 2,000 searches</button>
+  </form>
+
+  <div class="stats">
+    <div class="stat"><b id="us">–</b><span>µs per search in your browser</span></div>
+    <div class="stat"><b id="ns">–</b><span>ns per hotel evaluated</span></div>
+    <div class="stat"><b id="rate">–</b><span>searches per second (one thread)</span></div>
+    <div class="stat"><b id="found">–</b><span>hotels available</span></div>
+  </div>
+  <div id="status">Loading engine and catalog…</div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Hotel</th><th>Room</th><th>Board</th><th>Plan</th><th>Offers</th><th class="num">Total</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script type="module">
+  import { createEngine } from '../pkg/zcbe.js';
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 1) => x.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+  const form = $('form');
+  let engine;
+
+  function addDays(iso, n) {
+    const t = new Date(iso + 'T00:00:00Z');
+    t.setUTCDate(t.getUTCDate() + n);
+    return t.toISOString().slice(0, 10);
+  }
+
+  function params() {
+    const f = new FormData(form);
+    return {
+      destination: engine.destination, checkin: f.get('checkin'), checkout: addDays(f.get('checkin'), +f.get('nights')),
+      occupancy: f.get('occupancy'), rooms: f.get('rooms'), channel: f.get('channel'), limit: 10,
+    };
+  }
+
+  function showBench(b) {
+    $('us').textContent = fmt(b.usPerSearch);
+    $('ns').textContent = fmt(b.nsPerHotel, 0);
+    $('rate').textContent = fmt(b.searchesPerSecond, 0);
+  }
+
+  function search() {
+    const p = params();
+    // one search is too fast for the browser's coarse clock: time a short batch of the same query
+    const t0 = performance.now();
+    let page, n = 0;
+    do { page = engine.search(p); n++; } while (performance.now() - t0 < 30 && n < 1000);
+    const us = (performance.now() - t0) * 1000 / n;
+    if (page.error) { $('status').textContent = page.error; return; }
+    showBench({ usPerSearch: us, nsPerHotel: us * 1000 / page.meta.hotelsEvaluated, searchesPerSecond: 1e6 / us });
+    $('found').textContent = `${page.meta.hotelsAvailable} / ${page.meta.hotelsEvaluated}`;
+    $('status').textContent = `Same query repeated ${n} times; timing includes building the JSON page.`;
+    $('rows').replaceChildren(...page.hotels.map((h) => {
+      const d = h.bestDeal;
+      const tr = document.createElement('tr');
+      const offers = d.offers.map((o) => o.type.toLowerCase().replace('_', ' ')).join(', ') || '–';
+      for (const [text, cls] of [[h.hotelName], [d.roomName], [d.boardName], [d.planName], [offers],
+                                 [`${fmt(d.total.amount, 2)} €`, 'num']]) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (cls) td.className = cls;
+        tr.append(td);
+      }
+      return tr;
+    }));
+  }
+
+  form.addEventListener('submit', (e) => { e.preventDefault(); search(); });
+  $('bench').addEventListener('click', () => {
+    $('status').textContent = 'Running 2,000 searches over the benchmark request mix (7 nights, 2 adults)…';
+    setTimeout(() => {
+      const b = engine.bench(2000);
+      showBench(b);
+      $('status').textContent = `2,000 varied searches (dates, channels, lead times) in ${fmt(b.totalMs, 0)} ms.`;
+    }, 20);
+  });
+
+  try {
+    engine = await createEngine(new URL('../pkg/zcbe.wasm', import.meta.url));
+    const c = await engine.loadCatalog(new URL('../pkg/destination-1.zcbb.gz', import.meta.url));
+    $('status').textContent = `${c.hotels} hotels decoded in ${fmt(c.ms, 0)} ms.`;
+    search();
+  } catch (err) {
+    $('status').textContent = `Could not start: ${err.message}. Serve this folder over HTTP (see ports/rust/README.md).`;
+  }
+</script>
+</body>
+</html>

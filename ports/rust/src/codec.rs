@@ -154,6 +154,43 @@ pub fn decode_inventory(bytes: &[u8]) -> Result<Inventory> {
     Ok(Inventory { hotel_id, hotel_version, allotment, bits })
 }
 
+// ------------------------------------------------------------------ bundle (Rust port only)
+
+const BUNDLE_MAGIC: i32 = 0x4242_435A; // "ZCBB"
+
+/// Several snapshots in one file, for the browser demo (one download, compresses well):
+/// `"ZCBB" i32 version i32 count, count × (i32 length, ZCBS bytes)`, in catalog order.
+pub fn encode_bundle(snapshots: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + snapshots.iter().map(|s| s.len() + 4).sum::<usize>());
+    out.extend_from_slice(&BUNDLE_MAGIC.to_le_bytes());
+    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out.extend_from_slice(&(snapshots.len() as i32).to_le_bytes());
+    for s in snapshots {
+        out.extend_from_slice(&(s.len() as i32).to_le_bytes());
+        out.extend_from_slice(s);
+    }
+    out
+}
+
+/// Decodes a bundle into its snapshots, in order.
+pub fn decode_bundle(bytes: &[u8]) -> Result<Vec<HotelSnapshot>> {
+    let mut r = Reader::new(bytes);
+    if r.int()? != BUNDLE_MAGIC {
+        return Err(DecodeError::BadMagic);
+    }
+    let version = r.int()?;
+    if version != FORMAT_VERSION {
+        return Err(DecodeError::UnsupportedVersion(version));
+    }
+    let count = r.length(4)?;
+    let mut hotels = Vec::with_capacity(count);
+    for _ in 0..count {
+        let n = r.length(1)?;
+        hotels.push(decode(r.take(n)?)?.snapshot);
+    }
+    Ok(hotels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
