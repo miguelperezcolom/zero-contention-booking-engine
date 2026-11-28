@@ -1,6 +1,7 @@
 package golden
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -116,6 +117,31 @@ func TestSearchAllocatesNothing(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("Search allocates %.2f objects per call", allocs)
+	}
+}
+
+// BenchmarkSearch: go test -run - -bench Search -cpu 1 ./golden (7 nights, 2 adults, RequestMix requests).
+// The reference harness with percentiles is cmd/zcbe-bench.
+func BenchmarkSearch(b *testing.B) {
+	_, cat, _ := load(b)
+	eng := engine.NewEngine(engine.NewCatalogRef(cat))
+	res := engine.NewResult(cat.MaxHotelsPerDestination())
+	for d := 0; d < cat.Destinations(); d++ {
+		gen := mix.Generate(mix.Benchmark, d, 7, mix.A2, 4096)
+		qs := make([]engine.Request, len(gen))
+		for i, g := range gen {
+			r := Request{Destination: g.Destination, CheckIn: g.CheckIn, Nights: g.Nights, BookingDay: g.BookingDay,
+				Adults: g.Adults, ChildAges: g.ChildAges, Rooms: g.Rooms, Channel: g.Channel, Market: g.Market}
+			if err := r.Fill(&qs[i]); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.Run(fmt.Sprintf("hotels=%d", cat.HotelsIn(d)), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				eng.Search(&qs[i&4095], res)
+			}
+		})
 	}
 }
 
