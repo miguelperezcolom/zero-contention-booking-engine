@@ -313,7 +313,7 @@ public class TariffEditor implements PostHydrationHandler {
                         Integer cents = prices.get(Tariff.key(room, board, slot, s.getId()));
                         cells.add(new MatrixCell(cents == null ? "" : euros(cents), cents == null ? "neutral" : null, false));
                     }
-                    rows.add(new MatrixRow(room + "|" + board + "|" + slot, board + " · " + shape.slotLabel(slot), cells,
+                    rows.add(new MatrixRow(room + "|" + board + "|" + slot, boardName(board) + " · " + shape.slotLabel(slot), cells,
                             true, slot == 0));
                 }
             }
@@ -420,5 +420,21 @@ public class TariffEditor implements PostHydrationHandler {
         String text = done + " " + r.priceRows() + " price rows; hotel snapshot " + (r.snapshotBytes() / 1024) + " KB."
                 + (r.warnings().isEmpty() ? "" : " Warnings: " + String.join(" ", r.warnings()));
         return r.warnings().isEmpty() ? Message.success(text) : Message.warning(text);
+    }
+
+    /** Display name of a board code (the codes themselves are data and stay as they are). */
+    static String boardName(String code) {
+        switch (code) {
+            case "SA":
+                return "Room only";
+            case "AD":
+                return "B&B";
+            case "MP":
+                return "Half board";
+            case "PC":
+                return "Full board";
+            default:
+                return code;
+        }
     }
 }
