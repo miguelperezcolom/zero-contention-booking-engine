@@ -1,0 +1,126 @@
+# Public demo search node: one pod on the Hetzner cluster, behind the cluster's existing
+# ingress-nginx (no extra load balancer) with a Let's Encrypt certificate from cert-manager.
+# The demo website (Netlify) proxies /api/* here, so browsers only ever talk HTTPS to Netlify.
+#
+#   kubectl --context cloudfleet-hetzner apply -f deploy/demo/search-node.yaml
+#   curl https://zcbe.ec1.mateu.io/v2/destinations
+#
+# New image: see deploy/demo/README.md. Stop the demo (the autoscaler reclaims the node):
+#   kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/search-node --replicas=0
+#
+# Protection: CPU limit 1 core, memory limit 1 GiB (heap 512 MB; the catalog takes ~220 MB),
+# 2 worker threads behind a bounded queue (64) that answers 503 past saturation, pages capped at
+# 100 hotels, 20 requests/s per client (429).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zcbe-demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-node
+  namespace: zcbe-demo
+  labels:
+    app: zcbe-search-node
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # one node is the demo; no surge pod that would need a second machine
+  selector:
+    matchLabels:
+      app: zcbe-search-node
+  template:
+    metadata:
+      labels:
+        app: zcbe-search-node
+    spec:
+      affinity:
+        podAntiAffinity:
+          # never share a machine with a benchmark pod: it would distort the measurement
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              namespaceSelector: {}
+              labelSelector:
+                matchLabels:
+                  app: zcbe-bench
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: search-node
+          image: miguelperezcolom/zcbe-search-node:0.1.1
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: JAVA_OPTS
+              value: >-
+                -Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
+                -Dzcbe.threads=2 -Dzcbe.queue=64 -Dzcbe.maxLimit=100 -Dzcbe.rateLimit=20
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          startupProbe:
+            httpGet: { path: /v2/destinations, port: http }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /v2/destinations, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /v2/destinations, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search-node
+  namespace: zcbe-demo
+spec:
+  selector:
+    app: zcbe-search-node
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: search-node
+  namespace: zcbe-demo
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 16k
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zcbe.ec1.mateu.io
+      http:
+        paths:
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service:
+                name: search-node
+                port:
+                  name: http
+  tls:
+    - hosts: [zcbe.ec1.mateu.io]
+      secretName: zcbe-search-node-tls

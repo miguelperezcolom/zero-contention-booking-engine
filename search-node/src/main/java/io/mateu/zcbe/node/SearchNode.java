@@ -39,7 +39,8 @@ import java.util.concurrent.TimeUnit;
  * Money: integer cents plus a decimal for display; never floating point.
  *
  * <p>System properties: {@code zcbe.port} (8080), {@code zcbe.threads} (available processors),
- * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000).
+ * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000), {@code zcbe.queue} (128),
+ * {@code zcbe.maxLimit} (1000), {@code zcbe.rateLimit} (per-client requests/s, 0 = off).
  */
 public final class SearchNode {
 
@@ -48,6 +49,10 @@ public final class SearchNode {
     final SearchEngine engine;
     final StaticInfo info;
     private final ThreadLocal<Worker> workers;
+    /** Largest page a client may ask for ({@code zcbe.maxLimit}, default 1000). */
+    private final int maxLimit = Integer.getInteger("zcbe.maxLimit", 1000);
+    /** Per-client requests per second, 0 = off ({@code zcbe.rateLimit}); see {@link RateLimiter}. */
+    private final RateLimiter rateLimiter = new RateLimiter(Integer.getInteger("zcbe.rateLimit", 0));
 
     SearchNode(DatasetSpec spec) {
         this.spec = spec;
@@ -94,6 +99,7 @@ public final class SearchNode {
 
     enum Route { AVAILABLE, VALUATION, DESTINATIONS }
 
+    private static final byte[] RATE_LIMITED = "{\"error\":\"too many requests, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
     private void handle(HttpExchange ex, Route route) throws IOException {
@@ -105,6 +111,16 @@ public final class SearchNode {
             ex.sendResponseHeaders(503, OVERLOADED.length);
             try (OutputStream out = ex.getResponseBody()) {
                 out.write(OVERLOADED);
+            }
+            return;
+        }
+        if (!rateLimiter.allow(ex)) {
+            cors(ex);
+            ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+            ex.getResponseHeaders().set("Retry-After", "1");
+            ex.sendResponseHeaders(429, RATE_LIMITED.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(RATE_LIMITED);
             }
             return;
         }
@@ -170,7 +186,7 @@ public final class SearchNode {
         SearchResult r = w.result;
         Catalog cat = catalog.get();
         // a page of the cheapest hotels: every hotel is evaluated, only `limit` are written
-        int limit = q.has("limit") ? Math.max(1, Math.min(1000, q.intParam("limit"))) : 50;
+        int limit = q.has("limit") ? Math.max(1, Math.min(maxLimit, q.intParam("limit"))) : Math.min(50, maxLimit);
         int offset = q.has("offset") ? Math.max(0, q.intParam("offset")) : 0;
         long[] order = w.order;
         long min = Long.MAX_VALUE;

@@ -1,0 +1,119 @@
+---
+import Base from '../layouts/Base.astro';
+// The engine compiled to WebAssembly runs here, in the visitor's browser, with no server at all.
+// Contract (see web/README.md): drop the wasm package into web/public/wasm/ together with a
+// manifest.json; this page finds it at runtime, so no code change is needed when it arrives.
+---
+<Base title="Pruébalo en tu navegador">
+  <div class="wrap page">
+    <h1>El motor, en tu navegador</h1>
+    <p class="lead">
+      La misma búsqueda, compilada a WebAssembly y ejecutándose en tu máquina: el catálogo sintético se carga
+      en la memoria de esta pestaña y cada búsqueda evalúa todos los hoteles del destino sin salir de ella.
+      Sin servidor y sin red: lo que mides es tu CPU.
+    </p>
+
+    <div class="soon" id="w-soon">
+      <h3 style="margin-top:0">Próximamente</h3>
+      <p class="note" style="font-size:14px">
+        La versión WebAssembly del motor está en preparación. Mientras tanto puedes medir el nodo de búsqueda
+        en el servidor desde <a href="/rendimiento">Rendimiento</a>, o clonar el repositorio y ejecutar los
+        benchmarks en tu máquina.
+      </p>
+    </div>
+
+    <div id="w-app" hidden>
+      <div class="panel">
+        <div class="controls">
+          <label>Destino <select id="w-dest"></select></label>
+          <label>Noches
+            <select id="w-nights"><option>3</option><option selected>7</option><option>14</option></select>
+          </label>
+          <label>Ocupación
+            <select id="w-occ">
+              <option value="2" selected>2 adultos</option>
+              <option value="2-6">2 adultos + niño de 6</option>
+              <option value="1">1 adulto</option>
+            </select>
+          </label>
+          <label>Iteraciones
+            <select id="w-iter"><option>100</option><option selected>1000</option><option>10000</option></select>
+          </label>
+          <button class="btn" id="w-search" type="button">Buscar</button>
+          <button class="btn ghost" id="w-bench" type="button">Benchmark</button>
+        </div>
+        <div class="status" id="w-status">Cargando el motor…</div>
+      </div>
+      <div class="panel scroll-x"><pre id="w-out" class="note" style="margin:0">—</pre></div>
+    </div>
+  </div>
+
+  <script>
+    const BASE = '/wasm/';
+    const soon = document.getElementById('w-soon')!;
+    const app = document.getElementById('w-app')!;
+    const status = document.getElementById('w-status')!;
+    const out = document.getElementById('w-out')!;
+    const dest = document.getElementById('w-dest') as HTMLSelectElement;
+    const nights = document.getElementById('w-nights') as HTMLSelectElement;
+    const occ = document.getElementById('w-occ') as HTMLSelectElement;
+    const iter = document.getElementById('w-iter') as HTMLSelectElement;
+
+    interface Manifest { module: string; catalog?: string; destinations?: { id: number; name: string; hotels: number }[]; firstDate?: string; }
+    interface Engine {
+      default?: (input?: unknown) => Promise<unknown>;
+      loadCatalog: (input?: unknown) => unknown | Promise<unknown>;
+      search: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+      bench: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+    }
+
+    const show = (v: unknown) => { out.textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); };
+    function addDays(iso: string, n: number): string {
+      const d = new Date(iso + 'T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    }
+
+    async function boot() {
+      const rs = await fetch(BASE + 'manifest.json').catch(() => null);
+      if (!rs || !rs.ok || !(rs.headers.get('content-type') ?? '').includes('json')) return; // not deployed yet
+      const manifest = (await rs.json()) as Manifest;
+      soon.hidden = true;
+      app.hidden = false;
+      const t0 = performance.now();
+      const engine = (await import(/* @vite-ignore */ BASE + manifest.module)) as Engine;
+      if (typeof engine.default === 'function') await engine.default(); // wasm-bindgen style init
+      const catalog = manifest.catalog ? new Uint8Array(await (await fetch(BASE + manifest.catalog)).arrayBuffer()) : undefined;
+      const loaded = await engine.loadCatalog(catalog);
+      status.textContent = `Motor cargado en ${Math.round(performance.now() - t0)} ms.`;
+      const list = manifest.destinations
+        ?? (loaded as { destinations?: Manifest['destinations'] } | undefined)?.destinations ?? [];
+      dest.replaceChildren(...list.map((d) => new Option(`${d.name} · ${d.hotels} hoteles`, String(d.id))));
+      const first = manifest.firstDate ?? (loaded as { firstDate?: string } | undefined)?.firstDate ?? '2027-01-01';
+
+      const params = () => {
+        const checkin = addDays(first, 150);
+        return { destination: Number(dest.value), checkin, checkout: addDays(checkin, Number(nights.value)), occupancy: occ.value };
+      };
+      document.getElementById('w-search')!.addEventListener('click', async () => {
+        const t = performance.now();
+        const r = await engine.search(params());
+        status.textContent = `Búsqueda en ${(performance.now() - t).toFixed(2)} ms (medido en JS, incluye cruzar la frontera wasm).`;
+        show(r);
+      });
+      document.getElementById('w-bench')!.addEventListener('click', async () => {
+        status.textContent = 'Midiendo…';
+        await new Promise((r) => setTimeout(r, 20));
+        const r = await engine.bench({ ...params(), iterations: Number(iter.value) });
+        status.textContent = 'Benchmark terminado.';
+        show(r);
+      });
+    }
+
+    boot().catch((e) => {
+      soon.hidden = false;
+      app.hidden = true;
+      soon.querySelector('p')!.textContent = `No se pudo cargar el motor WebAssembly: ${(e as Error).message}`;
+    });
+  </script>
+</Base>
