@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit;
  *   <li>{@code inventoryEvent}: an inventory decoded from the wire and applied (+ swap);</li>
  *   <li>{@code contractPublished}: a whole hotel snapshot decoded from the wire (+ swap).</li>
  * </ul>
+ * The catalog holds {@code hotels} hotels in destinations of up to 500 ({@link DatasetSpec#large}),
+ * so the cost can be read as a function of the catalog size, not of the destination size.
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
@@ -39,7 +41,7 @@ public class UpdateCostBenchmark {
     @State(Scope.Benchmark)
     public static class Node {
 
-        @Param({"1000"})
+        @Param({"1000", "5000", "20000"})
         public int hotels;
 
         CatalogRef ref;
@@ -50,7 +52,7 @@ public class UpdateCostBenchmark {
 
         @Setup
         public void setup() {
-            Catalog c = SyntheticCatalog.generate(DatasetSpec.benchmark(hotels));
+            Catalog c = SyntheticCatalog.generate(DatasetSpec.large(hotels));
             ref = new CatalogRef(c);
             snapshots = new byte[64][];
             inventories = new byte[64][];

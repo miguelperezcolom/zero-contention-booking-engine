@@ -75,7 +75,8 @@ class UpdatesTest {
         assertNotSame(c0, c1);
         assertSame(updated, c1.hotel(1));
         assertSame(c0.hotel(0), c1.hotel(0), "other hotels shared");
-        assertSame(c0.byDestination, c1.byDestination, "index shared");
+        assertSame(c0.chunk(99), c1.chunk(99), "other destinations shared");
+        assertSame(c0.chunk(DEST).indexes, c1.chunk(DEST).indexes, "index shared");
         assertEquals(10, c1.version(1));
         assertSame(c1, c1.withHotel(c0.hotel(1), 9), "older event ignored");
         assertSame(c1, c1.withHotel(c0.hotel(1), 10), "duplicate ignored");
