@@ -17,3 +17,6 @@ dependency-reduced-pom.xml
 
 # golden data for the ports (generated: see ports/README.md)
 ports/golden/
+
+# agent worktrees
+.claude/worktrees/
