@@ -14,3 +14,6 @@ target/
 
 # maven-shade-plugin output
 dependency-reduced-pom.xml
+
+# golden data for the ports (generated: see ports/README.md)
+ports/golden/

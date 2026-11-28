@@ -1,0 +1,116 @@
+package io.mateu.zcbe.bench;
+
+import io.mateu.zcbe.core.Catalog;
+import io.mateu.zcbe.core.CatalogRef;
+import io.mateu.zcbe.core.HotelSnapshot;
+import io.mateu.zcbe.core.SearchEngine;
+import io.mateu.zcbe.core.SearchRequest;
+import io.mateu.zcbe.core.SearchResult;
+import io.mateu.zcbe.core.SnapshotCodec;
+import io.mateu.zcbe.datagen.DatasetSpec;
+import io.mateu.zcbe.datagen.Occupancy;
+import io.mateu.zcbe.datagen.RequestMix;
+import io.mateu.zcbe.datagen.SyntheticCatalog;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+/**
+ * Golden data for the ports of the engine to other languages (ports/README.md): the benchmark
+ * catalog as binary snapshots, a reproducible set of requests and the results the Java engine gives.
+ * A port is correct when it loads the snapshots, answers every request and matches expected.csv
+ * byte for byte.
+ *
+ * <pre>
+ * java -cp engine-bench/target/benchmarks.jar io.mateu.zcbe.bench.GoldenExport ports/golden [sizes, default 10,100,1000]
+ * </pre>
+ *
+ * Files:
+ * <ul>
+ *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
+ *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
+ *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market
+ *       (days are epoch days);</li>
+ *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable
+ *       — one line per available hotel, in result order.</li>
+ * </ul>
+ */
+public final class GoldenExport {
+
+    static final int[] NIGHTS = {1, 3, 7, 14};
+    static final int PER_COMBINATION = 25;
+
+    private GoldenExport() {
+    }
+
+    public static void main(String[] args) throws IOException {
+        Path out = Paths.get(args.length > 0 ? args[0] : "ports/golden");
+        int[] sizes = args.length > 1 ? parse(args[1]) : new int[]{10, 100, 1000};
+        DatasetSpec spec = DatasetSpec.benchmark(sizes);
+        Catalog catalog = SyntheticCatalog.generate(spec);
+
+        Path dir = out.resolve("catalog");
+        Files.createDirectories(dir);
+        try (PrintWriter index = writer(dir.resolve("index.csv"))) {
+            index.println("hotelIndex,hotelId,destinationId,file");
+            for (int i = 0; i < catalog.size(); i++) {
+                HotelSnapshot h = catalog.hotel(i);
+                String file = "hotel-" + h.hotelId() + ".zcbs";
+                Files.write(dir.resolve(file), SnapshotCodec.encode(h, 1));
+                index.println(i + "," + h.hotelId() + "," + h.destinationId() + "," + file);
+            }
+        }
+
+        SearchEngine engine = new SearchEngine(new CatalogRef(catalog));
+        SearchResult result = new SearchResult(catalog.maxHotelsPerDestination());
+        int id = 0;
+        long lines = 0;
+        try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
+            requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market");
+            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable");
+            for (int d = 0; d < spec.destinations(); d++) {
+                for (int nights : NIGHTS) {
+                    for (Occupancy occupancy : Occupancy.values()) {
+                        for (SearchRequest req : RequestMix.generate(spec, d, nights, occupancy, PER_COMBINATION)) {
+                            StringBuilder ages = new StringBuilder();
+                            for (int c = 0; c < req.childCount(); c++) {
+                                ages.append(c == 0 ? "" : ";").append(req.childAge(c));
+                            }
+                            requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
+                                    + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
+                                    + req.channel() + "," + req.market());
+                            int found = engine.search(req, result);
+                            for (int i = 0; i < found; i++) {
+                                expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
+                                        + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
+                                        + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
+                                        + "," + (result.refundable(i) ? 1 : 0));
+                                lines++;
+                            }
+                            id++;
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("golden data in " + out + ": " + catalog.size() + " hotels, " + id + " requests, "
+                + lines + " expected results");
+    }
+
+    private static PrintWriter writer(Path p) throws IOException {
+        return new PrintWriter(Files.newBufferedWriter(p, StandardCharsets.UTF_8));
+    }
+
+    private static int[] parse(String csv) {
+        String[] p = csv.split(",");
+        int[] v = new int[p.length];
+        for (int i = 0; i < p.length; i++) {
+            v[i] = Integer.parseInt(p[i].trim());
+        }
+        return v;
+    }
+}
