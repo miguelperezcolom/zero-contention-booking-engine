@@ -1,0 +1,12 @@
+{
+  "name": "zcbe-video",
+  "private": true,
+  "type": "module",
+  "description": "Renders the project video: narration (Kokoro TTS), the public demo filmed frame by frame with Playwright, HTML scenes, subtitles, assembled with ffmpeg. ./render.sh <lang>.",
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "@fontsource-variable/jetbrains-mono": "5.2.8",
+    "playwright": "1.65.0",
+    "yaml": "2.8.1"
+  }
+}

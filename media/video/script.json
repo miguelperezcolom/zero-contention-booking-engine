@@ -1,0 +1,156 @@
+{
+  "slug": "zcbe",
+  "title": {
+    "en": "A 2012 Raspberry Pi prices a hotel in 76 µs: the zero-contention booking engine",
+    "es": "Una Raspberry Pi de 2012 cotiza un hotel en 76 µs: el motor de reservas sin contención"
+  },
+  "hook": {
+    "en": "Most of the cost of a hotel search is contention, not computation. Take the network, the database and the locks off the search path, keep everything in memory, and a 2012 Raspberry Pi prices a hotel in about 76 µs, with a complete contract model.",
+    "es": "La mayor parte del coste de una búsqueda de hoteles es contención, no cálculo. Quita la red, la base de datos y los locks del camino de la búsqueda, mantenlo todo en memoria, y una Raspberry Pi de 2012 cotiza un hotel en unos 76 µs, con un modelo de contratos completo."
+  },
+  "about": {
+    "en": "The numbers come from the project's results journal (JMH, in process, one core). The public demo is a fictional hotel brand on synthetic data: prices and availability are generated, and every booking is a test (TEST- references; nothing is reserved or charged; test bookings are wiped every night).",
+    "es": "Las cifras salen del diario de resultados del proyecto (JMH, en proceso, un núcleo). La demo pública es una marca de hoteles ficticia con datos sintéticos: precios y disponibilidad son generados, y toda reserva es de prueba (referencias TEST-; no se reserva ni se cobra nada; las reservas de prueba se borran cada noche)."
+  },
+  "links": {
+    "repo": "https://github.com/miguelperezcolom/zero-contention-booking-engine",
+    "demo": "https://zcbe-demo.netlify.app",
+    "wasm": "https://zcbe-demo.netlify.app/try-in-your-browser/"
+  },
+  "youtubeChapters": [
+    { "at": "pi", "en": "A 2012 Raspberry Pi", "es": "Una Raspberry Pi de 2012" },
+    { "at": "thesis", "en": "Contention, not computation", "es": "Contención, no cálculo" },
+    { "at": "numbers", "en": "Time per hotel", "es": "Tiempo por hotel" },
+    { "at": "arch", "en": "Reads in memory, writes through events", "es": "Lecturas en memoria, escrituras por eventos" },
+    { "at": "search", "en": "Live: 1,000 hotels", "es": "En vivo: 1.000 hoteles" },
+    { "at": "wasm", "en": "In your browser", "es": "En tu navegador" },
+    { "at": "booking", "en": "A test booking", "es": "Una reserva de prueba" },
+    { "at": "close", "en": "Your numbers", "es": "Tus cifras" }
+  ],
+  "scenes": [
+    {
+      "id": "pi",
+      "view": "photo",
+      "narration": {
+        "en": [
+          { "text": "A Raspberry Pi from 2012: one 700 MHz core, 512 MB.", "say": "A Raspberry Pi from 2012: one seven-hundred megahertz core, five hundred and twelve megabytes." },
+          { "text": "With a complete contract model, it prices a hotel in about 76 µs,", "say": "With a complete contract model, it prices a hotel in about seventy-six microseconds," },
+          { "text": "and answers about 130 searches a second over a 100-hotel destination.", "say": "and answers about a hundred and thirty searches a second over a hundred-hotel destination." }
+        ],
+        "es": [
+          { "text": "Una Raspberry Pi de 2012: un núcleo a 700 MHz y 512 MB.", "say": "Una Raspberry Pi de dos mil doce: un núcleo a setecientos megahercios y quinientos doce megas." },
+          { "text": "Con un modelo de contratos completo, cotiza un hotel en unos 76 µs,", "say": "Con un modelo de contratos completo, cotiza un hotel en unos setenta y seis microsegundos," },
+          { "text": "y responde unas 130 búsquedas por segundo sobre un destino de 100 hoteles.", "say": "y responde unas ciento treinta búsquedas por segundo sobre un destino de cien hoteles." }
+        ]
+      }
+    },
+    {
+      "id": "thesis",
+      "view": "thesis",
+      "extra": 1.0,
+      "narration": {
+        "en": [
+          "The thesis: most of the cost of a hotel search is contention, not computation.",
+          { "text": "So everything a search needs lives in the memory of one process: no network, no database, no locks on the search path." }
+        ],
+        "es": [
+          "La tesis: la mayor parte del coste de una búsqueda de hoteles es contención, no cálculo.",
+          { "text": "Así que todo lo que necesita una búsqueda vive en la memoria de un proceso: sin red, sin base de datos y sin locks en el camino de la búsqueda.", "say": "Así que todo lo que necesita una búsqueda vive en la memoria de un proceso: sin red, sin base de datos y sin bloqueos en el camino de la búsqueda." }
+        ]
+      }
+    },
+    {
+      "id": "numbers",
+      "view": "chart",
+      "narration": {
+        "en": [
+          { "text": "Time per hotel: 0.4 µs on a laptop core, about 0.8 on a shared cloud vCPU, 76 on the Pi.", "say": "Time per hotel: zero point four microseconds on a laptop core, about zero point eight on a shared cloud v-C-P-U, seventy-six on the Pi." },
+          { "text": "The target was 200.", "say": "The target was two hundred." }
+        ],
+        "es": [
+          { "text": "Tiempo por hotel: 0,4 µs en un núcleo de portátil, unos 0,8 en una vCPU compartida en la nube, 76 en la Pi.", "say": "Tiempo por hotel: cero coma cuatro microsegundos en un núcleo de portátil, unos cero coma ocho en una uve ce pe u compartida en la nube, setenta y seis en la Pi." },
+          { "text": "El objetivo era 200.", "say": "El objetivo era doscientos." }
+        ]
+      }
+    },
+    {
+      "id": "arch",
+      "view": "arch",
+      "extra": 0.6,
+      "narration": {
+        "en": [
+          "Reads live in memory; writes travel as events.",
+          "Each backoffice change writes its event to a Postgres outbox in the same transaction; Kafka carries it to the search nodes, which swap snapshots atomically."
+        ],
+        "es": [
+          "Las lecturas viven en memoria; las escrituras viajan como eventos.",
+          "Cada cambio del backoffice escribe su evento en un outbox de Postgres en la misma transacción; Kafka lo lleva a los nodos de búsqueda, que cambian de snapshot de forma atómica."
+        ]
+      }
+    },
+    {
+      "id": "search",
+      "extra": 0.6,
+      "view": "live",
+      "spec": { "pills": [{ "key": "pill.fictional", "from": 0.3, "x": 130, "bottom": 60, "cls": "amber" }] },
+      "narration": {
+        "en": [
+          "This is the public demo: a fictional hotel brand, on a live search node.",
+          { "text": "Every search evaluates all 1,000 hotels of the destination and lists the cheapest first, a page at a time.", "say": "Every search evaluates all one thousand hotels of the destination and lists the cheapest first, a page at a time." }
+        ],
+        "es": [
+          "Esta es la demo pública: una marca de hoteles ficticia, sobre un nodo de búsqueda real.",
+          { "text": "Cada búsqueda evalúa los 1.000 hoteles del destino y muestra primero el más barato, página a página.", "say": "Cada búsqueda evalúa los mil hoteles del destino y muestra primero el más barato, página a página." }
+        ]
+      }
+    },
+    {
+      "id": "wasm",
+      "extra": 1.0,
+      "view": "live",
+      "spec": { "pills": [{ "key": "pill.wasm", "from": 0.3, "x": 130, "bottom": 60 }] },
+      "narration": {
+        "en": [
+          "And the same engine, ported to Rust and compiled to WebAssembly, runs its benchmark right in your browser. No server at all."
+        ],
+        "es": [
+          "Y el mismo motor, portado a Rust y compilado a WebAssembly, corre su benchmark en tu propio navegador. Sin servidor."
+        ]
+      }
+    },
+    {
+      "id": "booking",
+      "gap": 1.0,
+      "extra": 1.0,
+      "view": "live",
+      "spec": { "pills": [{ "key": "pill.test", "from": 0.3, "x": 130, "bottom": 60, "cls": "amber" }] },
+      "narration": {
+        "en": [
+          "Bookings in the demo are tests: nothing is reserved or charged.",
+          "Book, and the room is held, with a countdown.",
+          "Confirm, and you get a test reference.",
+          "Search again: that room is gone."
+        ],
+        "es": [
+          "Las reservas de la demo son de prueba: no se reserva ni se cobra nada.",
+          "Reservas, y la habitación queda retenida, con una cuenta atrás.",
+          "Confirmas, y obtienes una referencia de prueba.",
+          "Buscas de nuevo: esa habitación ya no está."
+        ]
+      }
+    },
+    {
+      "id": "close",
+      "view": "closing",
+      "minDuration": 6.5,
+      "narration": {
+        "en": [
+          "It's all open source and reproducible. What numbers does yours deliver?"
+        ],
+        "es": [
+          "Todo es código abierto y reproducible. ¿Qué cifras da el tuyo?"
+        ]
+      }
+    }
+  ]
+}
