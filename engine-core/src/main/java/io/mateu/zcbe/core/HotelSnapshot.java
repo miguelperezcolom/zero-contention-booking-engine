@@ -384,6 +384,194 @@ public final class HotelSnapshot {
         return new HotelSnapshot(this, allotment, bits);
     }
 
+    /** Applies an inventory decoded from the wire (it must be for this hotel and its shape). */
+    public HotelSnapshot withInventory(SnapshotCodec.Inventory inventory) {
+        if (inventory.hotelId != hotelId || inventory.allotment.length != allotment.length || inventory.bits.length != bits.length) {
+            throw new IllegalArgumentException("inventory does not match hotel " + hotelId);
+        }
+        return withInventory(inventory.allotment, inventory.bits);
+    }
+
+    /** Allotment of a room set to {@code units} for epoch days {@code [from, to)} (clipped to the horizon). */
+    public HotelSnapshot withAllotment(int room, int from, int to, int units) {
+        short[] a = allotment.clone();
+        int f = Math.max(0, from - firstDay);
+        int t = Math.min(days, to - firstDay);
+        for (int d = f; d < t; d++) {
+            a[room * days + d] = (short) Math.max(0, Math.min(Limits.MAX_ALLOTMENT, units));
+        }
+        return withInventory(a, bits);
+    }
+
+    /** Allotment of a room changed by {@code delta} (a booking: negative) for epoch days {@code [from, to)}. */
+    public HotelSnapshot withAllotmentDelta(int room, int from, int to, int delta) {
+        short[] a = allotment.clone();
+        int f = Math.max(0, from - firstDay);
+        int t = Math.min(days, to - firstDay);
+        for (int d = f; d < t; d++) {
+            int i = room * days + d;
+            a[i] = (short) Math.max(0, Math.min(Limits.MAX_ALLOTMENT, a[i] + delta));
+        }
+        return withInventory(a, bits);
+    }
+
+    /** Hotel ({@code room} = -1) or room stop sales on or off for epoch days {@code [from, to)}. */
+    public HotelSnapshot withStopSales(int room, int from, int to, boolean stopped) {
+        long[] b = bits.clone();
+        int base = room < 0 ? 0 : bitsRoomStop + room * words;
+        int f = Math.max(0, from - firstDay);
+        int t = Math.min(days, to - firstDay);
+        for (int d = f; d < t; d++) {
+            Bits.set(b, base, d, stopped);
+        }
+        return withInventory(allotment, b);
+    }
+
+    // ---------------------------------------------------------------- binary format (SnapshotCodec)
+    // generated from the field list above: write and read keep the same order by construction
+
+    void writeTo(SnapshotCodec.Out out) {
+        out.writeInt(hotelId);
+        out.writeInt(destinationId);
+        out.writeInt(firstDay);
+        out.writeInt(days);
+        out.writeInt(rooms);
+        out.writeInt(boards);
+        out.writeInt(plans);
+        out.writeInt(words);
+        out.writeString(currency);
+        out.writeInt(infantMaxAge);
+        out.writeBytes(bandFromAge);
+        out.writeBytes(bandToAge);
+        out.writeInts(hdr);
+        out.writeShorts(cal);
+        out.writeLongs(masks);
+        out.writeInt(planBase);
+        out.writeInt(rsBase);
+        out.writeInt(planOrderBase);
+        out.writeInt(boundBlocks);
+        out.writeInt(restrictionSets);
+        out.writeInt(maskPlanChannels);
+        out.writeInt(maskPlanMarkets);
+        out.writeInt(maskClosedChannels);
+        out.writeShorts(markupBp);
+        out.writeInts(markupFixed);
+        out.writeShorts(allotment);
+        out.writeLongs(bits);
+        out.writeInt(bitsRoomStop);
+        out.writeInt(bitsFreeSale);
+        out.writeInt(bitsOnRequest);
+        out.writeLongs(pkgPlans);
+        out.writeLongs(pkgRooms);
+        out.writeBytes(pkgBoards);
+        out.writeInts(pkgFrom);
+        out.writeInts(pkgTo);
+        out.writeBytes(pkgRhythm);
+        out.writeBytes(pkgWeekdays);
+        out.writeInts(pkgPerRoom);
+        out.writeInts(pkgPerAdult);
+        out.writeInts(pkgPerChild);
+        out.writeInts(pkgFlat);
+        out.writeBytes(offType);
+        out.writeBytes(offEffect);
+        out.writeBooleans(offCombinable);
+        out.writeLongs(offPlans);
+        out.writeLongs(offRooms);
+        out.writeBytes(offBoards);
+        out.writeLongs(offChannels);
+        out.writeInts(offBookFrom);
+        out.writeInts(offBookTo);
+        out.writeInts(offTravelFrom);
+        out.writeInts(offTravelTo);
+        out.writeBytes(offMinNights);
+        out.writeBytes(offMaxNights);
+        out.writeShorts(offMinAdvance);
+        out.writeShorts(offMaxAdvance);
+        out.writeInts(offValue);
+        out.writeBytes(offStay);
+        out.writeBytes(offPay);
+        out.writeInts(cxPlanStart);
+        out.writeBytes(cxFrom);
+        out.writeShorts(cxDays);
+        out.writeInts(cxDate);
+        out.writeBytes(cxBasis);
+        out.writeInts(cxValue);
+        out.writeInt(taxCents);
+        out.writeInt(taxMinAge);
+        out.writeInt(taxMaxNights);
+    }
+
+    HotelSnapshot(SnapshotCodec.In in) {
+        hotelId = in.readInt();
+        destinationId = in.readInt();
+        firstDay = in.readInt();
+        days = in.readInt();
+        rooms = in.readInt();
+        boards = in.readInt();
+        plans = in.readInt();
+        words = in.readInt();
+        currency = in.readString();
+        infantMaxAge = in.readInt();
+        bandFromAge = in.readBytes();
+        bandToAge = in.readBytes();
+        hdr = in.readInts();
+        cal = in.readShorts();
+        masks = in.readLongs();
+        planBase = in.readInt();
+        rsBase = in.readInt();
+        planOrderBase = in.readInt();
+        boundBlocks = in.readInt();
+        restrictionSets = in.readInt();
+        maskPlanChannels = in.readInt();
+        maskPlanMarkets = in.readInt();
+        maskClosedChannels = in.readInt();
+        markupBp = in.readShorts();
+        markupFixed = in.readInts();
+        allotment = in.readShorts();
+        bits = in.readLongs();
+        bitsRoomStop = in.readInt();
+        bitsFreeSale = in.readInt();
+        bitsOnRequest = in.readInt();
+        pkgPlans = in.readLongs();
+        pkgRooms = in.readLongs();
+        pkgBoards = in.readBytes();
+        pkgFrom = in.readInts();
+        pkgTo = in.readInts();
+        pkgRhythm = in.readBytes();
+        pkgWeekdays = in.readBytes();
+        pkgPerRoom = in.readInts();
+        pkgPerAdult = in.readInts();
+        pkgPerChild = in.readInts();
+        pkgFlat = in.readInts();
+        offType = in.readBytes();
+        offEffect = in.readBytes();
+        offCombinable = in.readBooleans();
+        offPlans = in.readLongs();
+        offRooms = in.readLongs();
+        offBoards = in.readBytes();
+        offChannels = in.readLongs();
+        offBookFrom = in.readInts();
+        offBookTo = in.readInts();
+        offTravelFrom = in.readInts();
+        offTravelTo = in.readInts();
+        offMinNights = in.readBytes();
+        offMaxNights = in.readBytes();
+        offMinAdvance = in.readShorts();
+        offMaxAdvance = in.readShorts();
+        offValue = in.readInts();
+        offStay = in.readBytes();
+        offPay = in.readBytes();
+        cxPlanStart = in.readInts();
+        cxFrom = in.readBytes();
+        cxDays = in.readShorts();
+        cxDate = in.readInts();
+        cxBasis = in.readBytes();
+        cxValue = in.readInts();
+        taxCents = in.readInt();
+        taxMinAge = in.readInt();
+        taxMaxNights = in.readInt();
+    }
+
     // ---------------------------------------------------------------- index helpers (package)
 
     int room(int r, int field) {

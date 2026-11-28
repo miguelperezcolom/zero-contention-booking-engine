@@ -19,8 +19,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.time.LocalDate;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.Arrays;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Search node: the whole read model in this JVM, served over HTTP with the JDK's built-in server
@@ -71,9 +73,17 @@ public final class SearchNode {
                 server.getAddress().getPort(), threads);
     }
 
+    /**
+     * Admission control: a fixed pool behind a BOUNDED queue. When the queue is full the server's
+     * dispatcher thread runs the exchange itself ({@code CallerRunsPolicy}) and the handler answers
+     * 503 at once, without searching: past saturation the node sheds load instead of queueing
+     * without limit until the heap runs out.
+     */
     HttpServer start(int port, int threads) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 1024);
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        int queue = Integer.getInteger("zcbe.queue", 128);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(queue), new ThreadPoolExecutor.CallerRunsPolicy());
         server.setExecutor(pool);
         server.createContext("/v2/hotel/available", ex -> handle(ex, Route.AVAILABLE));
         server.createContext("/v2/hotel/valuation", ex -> handle(ex, Route.VALUATION));
@@ -84,7 +94,20 @@ public final class SearchNode {
 
     enum Route { AVAILABLE, VALUATION, DESTINATIONS }
 
+    private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
     private void handle(HttpExchange ex, Route route) throws IOException {
+        if (Thread.currentThread().getName().startsWith("HTTP-Dispatcher")) {
+            // rejected by the bounded queue: shed load, cheaply, on the dispatcher thread
+            cors(ex);
+            ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+            ex.getResponseHeaders().set("Retry-After", "1");
+            ex.sendResponseHeaders(503, OVERLOADED.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(OVERLOADED);
+            }
+            return;
+        }
         Worker w = workers.get();
         int status = 200;
         try {
@@ -146,15 +169,26 @@ public final class SearchNode {
 
         SearchResult r = w.result;
         Catalog cat = catalog.get();
+        // a page of the cheapest hotels: every hotel is evaluated, only `limit` are written
+        int limit = q.has("limit") ? Math.max(1, Math.min(1000, q.intParam("limit"))) : 50;
+        int offset = q.has("offset") ? Math.max(0, q.intParam("offset")) : 0;
+        long[] order = w.order;
         long min = Long.MAX_VALUE;
         long max = Long.MIN_VALUE;
-        JsonWriter j = w.json.reset().beginObject().name(F_HOTELS).beginArray();
         for (int i = 0; i < found; i++) {
-            int hi = r.hotelIndex(i);
-            HotelSnapshot h = cat.hotel(hi);
             long total = r.totalCents(i);
             min = Math.min(min, total);
             max = Math.max(max, total);
+            order[i] = (total << 20) | i;               // sort by total, then by position
+        }
+        Arrays.sort(order, 0, found);
+        int to = Math.min(found, offset + limit);
+        JsonWriter j = w.json.reset().beginObject().name(F_HOTELS).beginArray();
+        for (int k = offset; k < to; k++) {
+            int i = (int) (order[k] & 0xFFFFF);
+            int hi = r.hotelIndex(i);
+            HotelSnapshot h = cat.hotel(hi);
+            long total = r.totalCents(i);
             j.beginObject()
                     .name(F_HOTEL_ID).value(r.hotelId(i))
                     .name(F_HOTEL_NAME).rawValue(info.hotelName[hi])
@@ -185,6 +219,8 @@ public final class SearchNode {
         j.name(F_META).beginObject()
                 .name(F_HOTELS_EVALUATED).value(cat.hotelsIn(destination))
                 .name(F_HOTELS_AVAILABLE).value(found)
+                .name(F_OFFSET).value(offset)
+                .name(F_RETURNED).value(Math.max(0, to - offset))
                 .name(F_COMPUTE_NANOS).value(computeNanos)
                 .endObject()
                 .endObject();
@@ -343,9 +379,11 @@ public final class SearchNode {
         final JsonWriter json = new JsonWriter();
         final Query query = new Query();
         final StringBuilder text = new StringBuilder(64);
+        final long[] order;
 
         Worker(int capacity) {
             result = new SearchResult(capacity);
+            order = new long[capacity];
         }
     }
 
@@ -395,6 +433,8 @@ public final class SearchNode {
     private static final byte[] F_HOTELS_COUNT = JsonWriter.field("hotels");
     private static final byte[] F_FIRST_DATE = JsonWriter.field("firstDate");
     private static final byte[] F_LAST_DATE = JsonWriter.field("lastDate");
+    private static final byte[] F_OFFSET = JsonWriter.field("offset");
+    private static final byte[] F_RETURNED = JsonWriter.field("returned");
     private static final byte[] F_PLAN_ID = JsonWriter.field("planId");
     private static final byte[] F_PLAN_NAME = JsonWriter.field("planName");
     private static final byte[] F_NET = JsonWriter.field("net");

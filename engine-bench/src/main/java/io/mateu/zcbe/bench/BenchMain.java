@@ -104,6 +104,8 @@ public final class BenchMain {
                 gc();
             } else if (s.equals("scaling")) {
                 scaling();
+            } else if (s.equals("updates")) {
+                updates();
             } else {
                 throw new IllegalArgumentException("unknown section " + s);
             }
@@ -244,6 +246,46 @@ public final class BenchMain {
         }
         md.append("\nThreads measured: ").append(java.util.Arrays.toString(THREADS))
                 .append(". Keep them within the physical (performance) cores of the machine.\n\n");
+    }
+
+    /** GCs compared under updates: G1 (default) and ZGC. */
+    static final String[] GCS = {"-XX:+UseG1GC", "-XX:+UseZGC"};
+
+    private void updates() throws RunnerException {
+        md.append("## Searches while the model changes (phase 4)\n\n")
+                .append("A writer thread applies allotment changes (copy-on-write of a hotel's inventory + catalog swap) at a\n")
+                .append("fixed rate to random hotels of the destination; the measured threads only search (7 nights, 2A).\n\n")
+                .append("| GC | hotels | updates/s | search threads | mean µs | p50 µs | p99 µs | p99.9 µs | p99.99 µs |\n")
+                .append("|:--|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+        int[] threads = THREADS.length > 1 ? new int[]{1, THREADS[THREADS.length - 1] > 4 ? 4 : THREADS[THREADS.length - 1]} : new int[]{1};
+        for (String gc : GCS) {
+            for (int t : threads) {
+                Collection<RunResult> results = run("updates-" + gc.replace("-XX:+Use", "").toLowerCase() + "-t" + t,
+                        restrictHotels(base(), "100", "1000").jvmArgsAppend(gc).threads(t)
+                                .include("\\.UpdatesBenchmark\\.searchWhileUpdating$")
+                                .mode(Mode.SampleTime).timeUnit(TimeUnit.MICROSECONDS));
+                for (RunResult r : results) {
+                    Statistics st = r.getPrimaryResult().getStatistics();
+                    md.append(String.format(Locale.ROOT, "| %s | %s | %,d | %d | %.2f | %.2f | %.2f | %.2f | %.2f |%n",
+                            gc.replace("-XX:+Use", ""), r.getParams().getParam("hotels"),
+                            Integer.parseInt(r.getParams().getParam("updatesPerSecond")), t,
+                            st.getMean(), st.getPercentile(50), st.getPercentile(99), st.getPercentile(99.9),
+                            st.getPercentile(99.99)));
+                }
+            }
+        }
+        md.append('\n');
+        Collection<RunResult> cost = run("update-cost", base()
+                .include("\\.UpdateCostBenchmark\\.")
+                .mode(Mode.AverageTime).timeUnit(TimeUnit.MICROSECONDS).addProfiler(GCProfiler.class));
+        md.append("### Cost of one update on the search node (1000-hotel catalog)\n\n")
+                .append("| update | µs | bytes allocated |\n|:--|---:|---:|\n");
+        for (RunResult r : cost) {
+            Result norm = r.getSecondaryResults().get("gc.alloc.rate.norm");
+            md.append(String.format(Locale.ROOT, "| %s | %.2f | %,.0f |%n", method(r), r.getPrimaryResult().getScore(),
+                    norm == null ? Double.NaN : norm.getScore()));
+        }
+        md.append('\n');
     }
 
     // ------------------------------------------------------------------ helpers

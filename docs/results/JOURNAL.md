@@ -175,3 +175,63 @@ out of cache and for cheap inventory updates (phase 4), less for in-cache latenc
 `maven-shade-plugin` re-shaded the previous shaded jar without `clean`, so the benchmark jar kept
 the old core classes and the new code was never measured. Detected by checking the classes inside
 the jar. Rule since then: `mvn clean` on the benchmark module, and verify the jar before measuring.
+
+## 2026-11-28 · Phase 4 · searches while the model changes (in process, quick profile) · local-m3max
+`docs/results/phase3-quick-local-m3max-updates.md`. A writer thread applies allotment changes
+(copy-on-write of one hotel's inventory + catalog swap) at a fixed rate to random hotels of the
+searched destination; 1 or 4 threads search (7 nights, 2A). Quick profile (1 fork, short): indicative.
+
+| destination | updates/s | G1 mean / p99 / p99.99 µs (1 thread) | ZGC mean / p99 / p99.99 µs (1 thread) |
+|---|---:|---|---|
+| 100 hotels | 0 | 41.9 / 70.8 / 154 | 43.9 / 78.5 / 230 |
+| 100 hotels | 10,000 | 47.0 / 82.6 / 713 | 47.2 / 77.8 / 248 |
+| 100 hotels | 100,000 | 47.8 / 76.4 / 831 | 47.9 / 74.2 / 173 |
+| 1000 hotels | 0 | 697 / 1,443 / 2,003 | 712 / 1,495 / 2,034 |
+| 1000 hotels | 100,000 | 785 / 1,645 / 2,769 | 883 / 1,988 / 3,576 |
+
+- Readers never block: even 100,000 updates/s (far above any real booking rate) cost the readers
+  +12–14 % mean latency; p99 barely moves. The extra comes from cache invalidation (fresh snapshot
+  copies) and allocation, not from contention.
+- G1 shows tail spikes (p99.99 ×5) from the writer's garbage at ≥10k updates/s on a 100-hotel
+  destination; ZGC keeps the tail flat there, at a small cost in throughput at 1000 hotels.
+
+Cost of one update on the search node (1000-hotel catalog): allotment change **0.91 µs, 18 KB**
+allocated; inventory event decoded from the wire **0.93 µs, 19 KB**; whole contract published
+(binary snapshot decoded) **3.1 µs, 72 KB**. One writer thread could absorb ~1 M inventory updates/s.
+
+Finding: the 18 KB per update is mostly the catalog's reference and version arrays (12 KB for 1000
+hotels), copied on every swap: it grows with the catalog (50k hotels -> ~600 KB per update). Fixes:
+per-destination catalog chunks (copy only the destination's references) or batching updates per
+swap. To do before large nodes.
+
+## 2026-11-28 · Phase 6 (preliminary) · HTTP end to end · local-m3max
+Search node on the JDK `HttpServer`, 1 worker thread, `-XX:ActiveProcessorCount=1`, heap 2 GB, full
+benchmark catalog (1,660 hotels). Load: vegeta at a constant rate (open model) from the same laptop,
+5,000 varied requests per destination (dates, nights, occupancies, channels, markets, lead times),
+20 s per rate after warm-up. Script: `docs/results/http/run-preliminary.sh`.
+Caveat: "1 worker thread" is not "1 core" (dispatcher thread, GC, kernel and the load generator share
+the machine). Per-core figures with pinned cores come in phase 6 proper (Linux, taskset).
+
+First run (all available hotels in the response, unbounded queue): fine up to 4,000 req/s on a
+100-hotel destination; at 1,000 req/s on the 1000-hotel destination the ~200 KB responses (~700
+hotels) saturated the node, and at 6,000 req/s the unbounded executor queue exhausted the heap
+(OutOfMemoryError, threads dying in cascade). Two fixes:
+- **pagination**: `limit` (default 50) and `offset`, cheapest first; every hotel is still evaluated;
+- **admission control**: bounded queue (128); when full, the dispatcher answers 503 at once.
+
+| destination | offered req/s | 200 | 503 | served/s | p50 ms | p99 ms | KB/response |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100 hotels | 2,000 | 100 % | 0 % | 2,000 | 0.19 | 0.47 | 22.3 |
+| 100 hotels | 4,000 | 100 % | 0 % | 4,000 | 0.16 | 0.42 | 22.3 |
+| 100 hotels | 6,000 | 100 % | 0 % | 6,000 | 0.19 | 0.86 | 22.3 |
+| 100 hotels | 8,000 | 100 % | 0 % | 8,000 | 0.38 | 2.89 | 22.3 |
+| 100 hotels | 12,000 | 89.5 % | 10.5 % | 10,732 | 11.2 | 26.8 | 20.0 |
+| 1000 hotels | 500 | 100 % | 0 % | 500 | 1.15 | 4.26 | 25.8 |
+| 1000 hotels | 1,000 | 100 % | 0 % | 1,000 | 1.65 | 25.0 | 25.8 |
+| 1000 hotels | 1,500 | 76.5 % | 23.5 % | 1,141 | 109 | 133 | 19.7 |
+| 1000 hotels | 3,000 | 38.0 % | 62.0 % | 1,131 | 0.11 | 129 | 9.8 |
+| 100 hotels (after the overload) | 2,000 | 100 % | 0 % | 2,000 | 0.21 | 0.47 | 22.3 |
+
+Saturation ~10,700 req/s (100 hotels) and ~1,140 req/s (1000 hotels): HTTP and JSON add little over
+the in-process search. Past saturation the node sheds the excess with 503s, keeps serving at its
+capacity and recovers; no OutOfMemoryError.

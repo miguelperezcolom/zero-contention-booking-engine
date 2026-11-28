@@ -77,6 +77,29 @@ class SearchNodeTest {
     }
 
     @Test
+    void pagesAreTheCheapestHotelsInOrder() throws Exception {
+        String q = "/v2/hotel/available?destination=1&checkin=2027-07-10&checkout=2027-07-17&occupancy=2&bookingDate=2027-03-01";
+        HttpResponse<String> all = get(q + "&limit=1000");
+        HttpResponse<String> page = get(q + "&limit=5&offset=2");
+        Matcher totals = Pattern.compile("\"total\":\\{\"cents\":(\\d+)").matcher(all.body());
+        java.util.List<Long> sorted = new java.util.ArrayList<>();
+        while (totals.find()) {
+            sorted.add(Long.parseLong(totals.group(1)));
+        }
+        assertTrue(sorted.size() > 7, all.body());
+        java.util.List<Long> copy = new java.util.ArrayList<>(sorted);
+        java.util.Collections.sort(copy);
+        assertEquals(copy, sorted, "hotels come cheapest first");
+        Matcher pageTotals = Pattern.compile("\"total\":\\{\"cents\":(\\d+)").matcher(page.body());
+        for (int k = 2; k < 7; k++) {
+            assertTrue(pageTotals.find());
+            assertEquals(sorted.get(k), Long.parseLong(pageTotals.group(1)), "page item " + k);
+        }
+        assertFalse(pageTotals.find(), "exactly 5 hotels");
+        assertTrue(page.body().contains("\"returned\":5"), page.body());
+    }
+
+    @Test
     void destinationsListNamesAndHorizon() throws Exception {
         HttpResponse<String> rs = get("/v2/destinations");
         assertEquals(200, rs.statusCode());
