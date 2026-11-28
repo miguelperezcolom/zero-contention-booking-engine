@@ -1,5 +1,6 @@
 package io.mateu.zcbe.backoffice.ui;
 
+import io.mateu.uidl.annotations.RowRoute;
 import io.mateu.uidl.annotations.Title;
 import io.mateu.uidl.annotations.UI;
 import io.mateu.zcbe.backoffice.model.RatePlan;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 @Scope("prototype")
 @UI("/rate-plans")
 @Title("Tarifas")
+@RowRoute("/tariffs/${row.id}")
 public class RatePlans extends ContractCrud<RatePlan> {
 
     private final RatePlanRepository repository;

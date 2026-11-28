@@ -2,3 +2,5 @@ type: Routes
 routes:
   - route: contracts/:id
     viewModel: io.mateu.zcbe.backoffice.ui.HotelContractPage
+  - route: tariffs/:id
+    viewModel: io.mateu.zcbe.backoffice.ui.TariffEditor

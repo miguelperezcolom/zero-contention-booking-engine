@@ -208,7 +208,7 @@ public class ContractRepository {
         return d == null ? null : Date.valueOf(d);
     }
 
-    static String csv(int[] v) {
+    public static String csv(int[] v) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < v.length; i++) {
             sb.append(i == 0 ? "" : ",").append(v[i]);
@@ -216,7 +216,7 @@ public class ContractRepository {
         return sb.toString();
     }
 
-    static int[] ints(String csv) {
+    public static int[] ints(String csv) {
         if (csv == null || csv.isBlank()) {
             return new int[0];
         }
@@ -236,7 +236,7 @@ public class ContractRepository {
         return sb.toString();
     }
 
-    static int[][] pairs(String s) {
+    public static int[][] pairs(String s) {
         if (s.isBlank()) {
             return new int[0][2];
         }

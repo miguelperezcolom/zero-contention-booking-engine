@@ -54,15 +54,6 @@ public class HotelContractPage {
     @Tab("Tarifas")
     Callable<?> ratePlans = () -> MateuBeanProvider.getBean(RatePlans.class).withHotelId(id);
 
-    @Tab("Markups")
-    Callable<?> markups = () -> MateuBeanProvider.getBean(PlanMarkups.class).withHotelId(id);
-
-    @Tab("Cancelación")
-    Callable<?> cancellation = () -> MateuBeanProvider.getBean(CancellationTiers.class).withHotelId(id);
-
-    @Tab("Precios")
-    Callable<?> prices = () -> MateuBeanProvider.getBean(PricePeriods.class).withHotelId(id);
-
     @Tab("Cupos")
     Callable<?> allotments = () -> MateuBeanProvider.getBean(AllotmentPeriods.class).withHotelId(id);
 
