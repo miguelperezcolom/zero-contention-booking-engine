@@ -1,0 +1,14 @@
+book load: 20 bookings from 1 threads (2447 options)
+prebook: n=20 p50 6,62 ms, p90 18,84 ms, p99 33,23 ms, max 33,23 ms
+book (POST answer, saga started async): n=20 p50 3,04 ms, p90 5,38 ms, p99 19,54 ms, max 19,54 ms
+book -> CONFIRMED (EventConductor saga, 3 worker steps): n=18 p50 401,71 ms, p90 1920,57 ms, p99 3013,16 ms, max 3013,16 ms
+confirmed 18, other 2, wall 253,2 s, 0,1 confirmed bookings/s
+21:59  up 24 days, 18:03, 1 user, load averages: 5.75 6.98 7.03
+book load: 200 bookings from 20 threads (2447 options)
+prebook: n=189 p50 20,78 ms, p90 47,96 ms, p99 160,13 ms, max 182,16 ms
+book (POST answer, saga started async): n=189 p50 7,34 ms, p90 27,30 ms, p99 37,63 ms, max 37,70 ms
+book -> CONFIRMED (EventConductor saga, 3 worker steps): n=185 p50 1832,45 ms, p90 6275,15 ms, p99 9275,15 ms, max 9301,59 ms
+confirmed 185, other 15, wall 148,8 s, 1,2 confirmed bookings/s
+22:02  up 24 days, 18:06, 1 user, load averages: 4.25 6.21 6.74
+
+

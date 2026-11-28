@@ -116,6 +116,8 @@ services:
       WORKFLOW_DEFINITIONS_DIRS: /definitions/workflows
       # timers and the outbox relay: poll fast, a hold must be released close to its expiry
       WORKFLOW_OUTBOX_POLL_INTERVAL_MS: "50"
+      # TIMER steps fire on this scan (default 10 s): a hold is released at most ~1 s after it expires
+      WORKFLOW_TIMEOUT_SCAN_INTERVAL_MS: "1000"
       WORKFLOW_OUTBOX_RETENTION: "1h"
       JAVA_TOOL_OPTIONS: "-Xmx768m"
     ports:

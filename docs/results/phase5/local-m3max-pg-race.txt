@@ -1,0 +1,10 @@
+# mvn -pl backoffice test -Dtest=BookingConcurrencyPgIT -Dzcbe.pg.url=jdbc:postgresql://localhost:5434/zcbe  (3 runs, service level, no HTTP)
+PG churn: 9 holds granted over time, 6 still held, usage per night [3, 3, 3, 3, 3, 0, 0] (k=3)
+PG prebook race: 50 threads, k=5: won 5, sold out 45; latency p50 42,2 ms, p99 57,9 ms, max 57,9 ms; wall 60,0 ms
+PG churn: 13 holds granted over time, 6 still held, usage per night [3, 3, 3, 3, 3, 0, 0] (k=3)
+PG prebook race: 50 threads, k=5: won 5, sold out 45; latency p50 30,3 ms, p99 43,7 ms, max 43,7 ms; wall 46,1 ms
+PG churn: 9 holds granted over time, 5 still held, usage per night [2, 2, 3, 3, 3, 0, 0] (k=3)
+PG prebook race: 50 threads, k=5: won 5, sold out 45; latency p50 35,7 ms, p99 54,8 ms, max 54,8 ms; wall 55,2 ms
+# load average at the end: 5.67 4.53 4.62
+# first attempt (failed, test bug): the three stays did not share a night ([d-2,d+1), [d,d+3), [d+1,d+3)), so 9 of 50 won
+# legitimately (A+B <= 5 on night d, B+C <= 5 on night d+1); fixed to stays that all cross night d+1.

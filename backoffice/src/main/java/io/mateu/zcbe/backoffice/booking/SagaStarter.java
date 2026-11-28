@@ -28,10 +28,11 @@ import java.util.concurrent.TimeUnit;
  * wait for the orchestrator) and retried every {@code zcbe.booking.retry-ms} while the row still says
  * PENDING: the start is idempotent on the business key, so a retry never starts a second process.
  *
- * <p>Safety net: a sweeper releases holds whose expiry passed more than {@code zcbe.booking.sweeper-grace}
- * ago (default 2 minutes) — only a lost timer leaves one behind. Without EventConductor
- * ({@code zcbe.eventconductor.url} empty) the sweeper is the only expiry mechanism (grace 0) and booking
- * answers 503: the saga is never replaced silently.
+ * <p>Expiry has two EventConductor mechanisms: the per-hold timer above (exact, one process per prebook;
+ * {@code zcbe.booking.hold-timers=false} turns it off) and the scheduled {@code zcbe-hold-sweep} (every
+ * 15 s, releases every overdue hold; safety net and the only one under heavy prebook load, see the
+ * journal). Without EventConductor ({@code zcbe.eventconductor.url} empty) this class sweeps itself every
+ * {@code retry-ms} and booking answers 503: the saga is never replaced silently.
  */
 @Component
 public class SagaStarter implements SmartLifecycle {
@@ -47,7 +48,7 @@ public class SagaStarter implements SmartLifecycle {
     private final JdbcTemplate jdbc;
     private final EventConductorClient client;
     private final long retryMs;
-    private final Duration grace;
+    private final boolean holdTimers;
     private final ExecutorService starts = Executors.newFixedThreadPool(8, Thread.ofVirtual().name("saga-start-", 0).factory());
     private ScheduledExecutorService timer;
     private volatile boolean running;
@@ -58,12 +59,12 @@ public class SagaStarter implements SmartLifecycle {
                        @Value("${zcbe.eventconductor.password:zcbe-local}") String password,
                        @Value("${zcbe.eventconductor.api-key:zcbe-local}") String apiKey,
                        @Value("${zcbe.booking.retry-ms:5000}") long retryMs,
-                       @Value("${zcbe.booking.sweeper-grace:PT2M}") Duration grace) {
+                       @Value("${zcbe.booking.hold-timers:true}") boolean holdTimers) {
         this.bookings = bookings;
         this.jdbc = jdbc;
         this.client = url == null || url.isBlank() ? null : new EventConductorClient(url, user, password, apiKey);
         this.retryMs = retryMs;
-        this.grace = client == null ? Duration.ZERO : grace;
+        this.holdTimers = holdTimers;
         bookings.sagas(this);
     }
 
@@ -76,7 +77,7 @@ public class SagaStarter implements SmartLifecycle {
     }
 
     void holdCreated(String holdId, Instant expiresAt) {
-        if (client != null) {
+        if (client != null && holdTimers) {
             starts.execute(() -> startHoldTimer(holdId, expiresAt));
         }
     }
@@ -96,6 +97,11 @@ public class SagaStarter implements SmartLifecycle {
     }
 
     private void startHoldTimer(String holdId, Instant expiresAt) {
+        // a hold released or booked while its start waited needs no timer (the queue can lag under load)
+        if (jdbc.update("update booking set hold_timer = 'SKIPPED' where hold_id = ? and status <> 'HELD'"
+                + " and hold_timer = 'PENDING'", holdId) == 1) {
+            return;
+        }
         try {
             client.start(HOLD_EXPIRY, holdId, Map.of("holdId", holdId, "expiresAt", expiresAt.toString()));
             jdbc.update("update booking set hold_timer = 'STARTED' where hold_id = ?", holdId);
@@ -119,19 +125,23 @@ public class SagaStarter implements SmartLifecycle {
     private void tick() {
         try {
             Timestamp before = Timestamp.from(Instant.now().minusMillis(retryMs));
-            if (client != null) {
+            if (client != null && holdTimers) {
                 List<Map<String, Object>> holds = jdbc.queryForList("select hold_id, expires_at from booking where hold_timer = 'PENDING'"
                         + " and status = 'HELD' and created_at < ? order by id limit 200", before);
                 for (Map<String, Object> h : holds) {
                     startHoldTimer((String) h.get("hold_id"), ((Timestamp) h.get("expires_at")).toInstant());
                 }
+            }
+            if (client != null) {
                 List<Long> sagas = jdbc.queryForList("select id from booking where saga_start = 'PENDING' and booked_at < ?"
                         + " order by id limit 200", Long.class, before);
                 sagas.forEach(this::startBooking);
             }
-            int released = bookings.expireOverdue(grace);
-            if (released > 0) {
-                LOG.info("sweeper released {} expired hold(s) (grace {})", released, grace);
+            if (client == null) {   // without EventConductor its scheduled sweep (zcbe-hold-sweep) is not there either
+                int released = bookings.expireOverdue(Duration.ZERO);
+                if (released > 0) {
+                    LOG.info("sweeper released {} expired hold(s)", released);
+                }
             }
         } catch (RuntimeException e) {
             LOG.warn("saga starter: {}", e.toString());

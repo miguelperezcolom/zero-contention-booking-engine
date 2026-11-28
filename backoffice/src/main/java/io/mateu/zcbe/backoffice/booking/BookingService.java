@@ -288,6 +288,7 @@ public class BookingService {
         try {
             return switch (stepId) {
                 case "expire-hold" -> expireHold(vars.get("holdId"));
+                case "expire-overdue" -> StepResult.ok(expireOverdue(Duration.ZERO) + " expired hold(s) released");
                 case "confirm-hold" -> confirmHold(vars.get("bookingRef"));
                 case "charge" -> charge(vars.get("bookingRef"), vars.get("hotelDecision"));
                 case "send-confirmation" -> sendConfirmation(vars.get("bookingRef"));
@@ -311,7 +312,7 @@ public class BookingService {
                 return StepResult.fail("hold not expired yet (" + expires + ")", false);
             }
             releaseUnits(row, "EXPIRED", "hold expired");
-            step(row, "expire-hold", "DONE", "released by the hold-expiry timer");
+            step(row, "expire-hold", "DONE", "hold expired: units released");
             return StepResult.ok("hold released");
         });
     }

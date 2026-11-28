@@ -26,7 +26,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/v2/hotel")
-@CrossOrigin(origins = {"http://localhost:4321", "http://127.0.0.1:4321"})
+@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]"})
 public class BookingController {
 
     public record PrebookRQ(String rateId, Long expectedTotalCents) {

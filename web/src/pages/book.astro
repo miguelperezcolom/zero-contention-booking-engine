@@ -1,0 +1,148 @@
+---
+import Base from '../layouts/Base.astro';
+import TestBanner from '../components/TestBanner.astro';
+---
+<Base title="Test booking">
+  <TestBanner />
+  <div class="wrap page">
+    <h1>Test booking</h1>
+    <p class="lead">The room is held for you on the write side for 15 minutes while you fill in a fictional
+      guest name. This is a demo: no hotel exists, nothing is reserved, nothing is charged, no email is sent.</p>
+
+    <div id="state" class="panel"><div class="skeleton"></div></div>
+
+    <form id="form" class="panel book-form" hidden autocomplete="off">
+      <h2>Guest (fictional)</h2>
+      <label>Name
+        <input name="name" required maxlength="80" placeholder="Jane Doe" pattern="[\p{L} .'\-]{1,80}" />
+        <span class="hint">Use a made-up name. A name containing “decline” makes the simulated payment fail (to see the saga undo the hold).</span>
+      </label>
+      <label>Email (optional, never contacted)
+        <input name="email" type="email" maxlength="120" placeholder="jane@example.com" />
+        <span class="hint">Only example addresses are accepted (example.com, example.org, example.net or *.test). No email is ever sent.</span>
+      </label>
+      <p class="hint">There is no payment step: this demo never asks for card or bank details.</p>
+      <div class="actions">
+        <button class="btn" type="submit" id="submit">Confirm test booking</button>
+        <button class="btn ghost" type="button" id="release">Release the hold</button>
+      </div>
+      <div id="form-error" class="error" hidden></div>
+    </form>
+  </div>
+
+  <script>
+    import { money, cancellationText } from '../scripts/api';
+    import { booking, BookingError, EXAMPLE_EMAIL, type PrebookRS } from '../scripts/booking';
+
+    const params = new URLSearchParams(location.search);
+    const rateId = params.get('rateId') ?? '';
+    const expected = params.get('total') ? Number(params.get('total')) : undefined;
+    const back = params.get('back') ?? '/';
+    const state = document.getElementById('state')!;
+    const form = document.getElementById('form') as HTMLFormElement;
+    const formError = document.getElementById('form-error')!;
+    let hold: PrebookRS | null = null;
+    let timer: number | undefined;
+
+    function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    function backLink(label = 'Back to the results') {
+      const a = el('a', 'btn ghost', label) as HTMLAnchorElement;
+      a.href = back;
+      return a;
+    }
+
+    function render(h: PrebookRS) {
+      const nights = Math.round((Date.parse(h.checkout) - Date.parse(h.checkin)) / 86_400_000);
+      const box = el('div', 'held');
+      box.append(el('div', 'option', 'Held for you (test hold)'), el('h2', undefined, h.hotelName),
+        el('div', 'option', `${h.roomName} · ${h.boardName} · ${h.planName} rate`),
+        el('div', 'option', `${h.checkin} → ${h.checkout} · ${nights} ${nights === 1 ? 'night' : 'nights'} · ${h.rooms} room(s) · occupancy ${h.occupancy}`));
+      if (h.priceChanged) {
+        box.append(el('div', 'notice-changed',
+          `The price changed since your search: it was ${h.previousTotal ? money(h.previousTotal) : '—'}, it is now ${money(h.total)}. `
+          + 'The hold is at the new price; release it if you do not want it.'));
+      }
+      if (h.onRequest) {
+        box.append(el('div', 'notice-changed', 'On request: after you confirm, the (fictional) hotel has to accept the request in the backoffice.'));
+      }
+      const price = el('div', 'price-line');
+      price.append(el('span', undefined, 'Total (simulated, nothing is charged)'), el('strong', undefined, money(h.total)));
+      const countdown = el('div', 'countdown');
+      countdown.id = 'countdown';
+      box.append(price, el('p', 'note', cancellationText(h.cancellation, h.refundable)), countdown);
+      state.replaceChildren(box);
+      tick();
+      timer = window.setInterval(tick, 1000);
+    }
+
+    function tick() {
+      if (!hold) return;
+      const left = Math.max(0, Math.round((Date.parse(hold.expiresAt) - Date.now()) / 1000));
+      const c = document.getElementById('countdown');
+      if (c) c.textContent = left > 0
+        ? `Hold expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+        : 'The hold has expired: the room is back on sale.';
+      if (left === 0) {
+        window.clearInterval(timer);
+        form.hidden = true;
+        state.append(backLink('Search again'));
+      }
+    }
+
+    function fail(message: string) {
+      state.replaceChildren(el('div', 'error', message), backLink());
+    }
+
+    if (!rateId) {
+      fail('No rate chosen: pick one from the search results.');
+    } else {
+      booking.prebook(rateId, expected).then((h) => {
+        hold = h;
+        render(h);
+        form.hidden = false;
+      }).catch((e: Error) => {
+        const status = e instanceof BookingError ? e.status : 0;
+        fail(status === 409 ? `Not available any more: ${e.message}. Someone else may have taken the last room.`
+          : `Could not hold the room: ${e.message}`);
+      });
+    }
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!hold) return;
+      const data = new FormData(form);
+      const name = String(data.get('name') ?? '').trim();
+      const email = String(data.get('email') ?? '').trim();
+      formError.hidden = true;
+      if (email && !EXAMPLE_EMAIL.test(email)) {
+        formError.textContent = 'Use a fictional example address such as jane@example.com (or leave it empty).';
+        formError.hidden = false;
+        return;
+      }
+      const submit = document.getElementById('submit') as HTMLButtonElement;
+      submit.disabled = true;
+      try {
+        const b = await booking.book(hold.holdId, name, email);
+        location.href = `/booking?bookingId=${encodeURIComponent(b.bookingId ?? '')}&back=${encodeURIComponent(back)}`;
+      } catch (e) {
+        formError.textContent = (e as Error).message;
+        formError.hidden = false;
+        submit.disabled = false;
+      }
+    });
+
+    document.getElementById('release')!.addEventListener('click', async () => {
+      if (!hold) return;
+      await booking.release(hold.holdId).catch(() => undefined);
+      window.clearInterval(timer);
+      form.hidden = true;
+      state.replaceChildren(el('div', 'empty', 'Hold released: the room is back on sale.'), backLink());
+    });
+  </script>
+</Base>

@@ -1,8 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
 import SearchForm from '../components/SearchForm.astro';
+import TestBanner from '../components/TestBanner.astro';
 ---
 <Base title="Results">
+  <TestBanner />
   <div class="wrap" style="padding-top: 84px">
     <div class="search-card"><SearchForm /></div>
 
@@ -83,10 +85,13 @@ import SearchForm from '../components/SearchForm.astro';
       btn.type = 'button';
       btn.addEventListener('click', () => openBreakdown(d.rateId));
       const rooms = Number(search.rooms);
+      // phase 5: a TEST booking on the write side (nothing is reserved or charged)
+      const book = el('a', 'btn', 'Book (test)') as HTMLAnchorElement;
+      book.href = `/book?${new URLSearchParams({ rateId: d.rateId, total: String(d.total.cents), back: location.pathname + location.search })}`;
       price.append(el('div', 'per', `Total for ${nights} ${nights === 1 ? 'night' : 'nights'}${rooms > 1 ? ` · ${rooms} rooms` : ''}`),
         el('div', 'amount', money(d.total)),
         el('div', 'per', d.tax.cents ? `${money(d.selling)} + ${money(d.tax)} tourist tax` : 'Taxes included'),
-        btn);
+        btn, book);
       root.append(pic, body, price);
       return root;
     }

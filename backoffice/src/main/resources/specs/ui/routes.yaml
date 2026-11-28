@@ -6,3 +6,5 @@ routes:
     viewModel: io.mateu.zcbe.backoffice.ui.TariffEditor
   - route: inventory/:id
     viewModel: io.mateu.zcbe.backoffice.ui.InventoryCalendarPage
+  - route: bookings/:id
+    viewModel: io.mateu.zcbe.backoffice.ui.BookingDetail

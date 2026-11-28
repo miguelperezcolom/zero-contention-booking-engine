@@ -1,0 +1,3 @@
+21:55  up 24 days, 17:59, 1 user, load averages: 10.67 8.74 7.43
+search (destination 0, 10 hotels): n=842559 p50 0,64 ms, p90 0,93 ms, p99 1,41 ms, max 132,86 ms; 70213 searches/s
+21:55  up 24 days, 17:59, 1 user, load averages: 13.22 9.39 7.69

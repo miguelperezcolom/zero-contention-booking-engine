@@ -692,3 +692,111 @@ Rust request-mix tests assumed every request of `requests.csv` comes from `Reque
 all destination ids up to the highest one and compared request 900 with a generated one; Rust
 asserted 900 = file length). Fixed: they check the `RequestMix` requests of the synthetic
 destinations and that the rest are in destinations of their own.
+
+## 2026-11-28 · Phase 5 · pre-booking, booking saga, cancellation (TEST bookings) · local-m3max
+Write side only: the search is untouched (still eventual and lock-free). Apple M3 Max, OpenJDK 26,
+everything on the laptop, which was **not idle** (other agents' builds and containers; load average
+4–13 during the runs, noted per run in the raw files). Stack (`deploy/local/docker-compose.yml`,
+second project `zcbe-p5` on ports 5434 / 9095 / 8115): Postgres 17 and Kafka 4.1.1 in Docker
+Desktop, **EventConductor orchestrator 2.42.1** (`miguelperezcolom/orchestrator-standalone-app`,
+kafka + jpa mode, its own Postgres) — an **amd64-only image running under Rosetta emulation** —,
+backoffice jar (Hikari 10 connections, booking workers = 3 Kafka consumers inside it) and a
+Kafka-fed search node on the host. Seed: 10 hotels (destination 0). Raw outputs and the load tool:
+`docs/results/phase5/` (`BookingLoad.java`, `run-load.sh`). Build: `mvn -pl backoffice -am install`
+(the shared `~/.m2` once served an engine-core from another worktree without the new classes: the
+first build failed to compile; rebuilt with `-am`, jar checked to contain `CancellationPenalty`).
+
+Design in one paragraph: `POST /v2/hotel/prebook {rateId}` revalidates the option with the same
+`Valuator` on a projection of the hotel cached per `write_rev` (bumped by every contract/inventory
+change), then in one transaction locks the stay's `inventory_usage` rows `FOR UPDATE` in night order,
+checks `sold + held + rooms ≤ allotment` on allotment nights, adds the hold and writes the inventory
+event (allotment − sold − held) to the outbox. Snapshots and inventory events now always subtract the
+usage; with no bookings the bytes are the old ones (golden/engine-bench unchanged, they never touch
+the DB). `book` starts the EventConductor saga `zcbe-booking` (confirm-hold → charge (simulated) →
+send-confirmation (stored), compensations release-booking / refund); `zcbe-booking-on-request` waits
+for the hotel's message; `zcbe-hold-expiry` (TIMER per hold) and `zcbe-hold-sweep` (cron every 15 s)
+release holds. `cancel` applies the plan's tiers (`CancellationPenalty`, engine-core).
+
+**No overselling** (`BookingConcurrencyPgIT`, real PostgreSQL row locks, service level, no HTTP):
+
+| test | result |
+|---|---|
+| 50 threads race for the last k = 5 units, 3 overlapping stays all crossing one night | exactly **5 won, 45 sold out**, in all 3 runs; race latency p50 30–42 ms, p99 44–58 ms, wall 46–60 ms |
+| 50 threads × 20 prebooks with releases (churn), k = 3 | max usage per night = 3 in every run; 9–17 holds granted over time |
+| expiry / declined charge (compensation) / cancellation | every path back to 0 used units, inventory event = allotment again |
+
+Plus 10 H2 tests (`BookingServiceTest`) and `CancellationPenaltyTest` (engine-core). First attempt
+of the race test failed **by test design**: the three stays did not share a night, so 9 holds were
+legitimately possible (A + B ≤ 5 on one night, B + C ≤ 5 on the next); fixed to stays that all cross
+the same night.
+
+**Prebook over HTTP** (`BookingLoad mode=prebook`, random best deals of destination 0, 1–7 nights;
+release=true = every held prebook is released right away, i.e. two write transactions):
+
+| run | held p50 / p90 / p99 | sold out (409) p50 / p99 | throughput |
+|---|---|---|---|
+| 1 thread, release | **3.9 / 4.7 / 6.1 ms** | — | 122 prebooks/s (+122 releases/s) |
+| 50 threads, release | 85 / 207 / 518 ms | 65 / 376 ms | **230 held prebooks/s** (+230 releases/s) |
+| 50 threads, no release (inventory drains) | 35 / 128 / 558 ms | 7.3 / 36 ms | 288 held/s, 3,547 answered/s |
+| 50 threads, release, **per-hold EC timers on** | 82 / 204 / 510 ms | 69 / 442 ms | 235 held/s (orchestrator at 590 % CPU starting timers) |
+
+- Where the time goes under concurrency: **the per-hotel event sequence**. Every committed hold bumps
+  `hotel.event_seq` (phase 4: per-hotel order = commit order), so commits of one hotel serialise on
+  that row; with only 10 hotels, 50 clients queue ~5 deep per hotel. Refusals (409) stop at the night
+  rows and never reach the hotel row: 7 ms p50 at 3.5 k/s. The night locks are not the bottleneck;
+  the event ordering is. More hotels spread it (not measured here: the PG run had 10 hotels).
+- **Contrast, same client, same 50 threads, same stays, on the search node**: p50 **0.64 ms**,
+  p99 1.4 ms, **70,213 searches/s** (10-hotel destination). Searching is ~300× the write throughput
+  and ~100× faster at p50: this is exactly where locks and the database belong — on the 1 request in
+  hundreds that books, not on the searches.
+
+**Book and saga** (`BookingLoad mode=book`: prebook + book + poll `GET /v2/hotel/booking` every 20 ms):
+
+| run | prebook p50 / p99 | `POST /book` answer p50 / p99 | book → CONFIRMED (saga) p50 / p90 / p99 | rate |
+|---|---|---|---|---|
+| 1 thread, 20 bookings | 6.6 / 33 ms | 3.0 / 20 ms | **0.40 s** / 1.9 s / 3.0 s | — |
+| 20 threads, 200 bookings | 21 / 160 ms | 7.3 / 38 ms | 1.8 s / 6.3 s / 9.3 s | **1.2 confirmed/s** |
+
+- `POST /book` only flips the hold to BOOKING and commits (3–7 ms); the saga runs after it.
+- The saga is ~6 engine transitions plus 3 worker round trips over Kafka; the orchestrator runs
+  emulated (amd64 on arm64) and becomes the bottleneck at ~1.2 sagas/s with 800 % CPU. Two sagas
+  of the 1-thread run took over 120 s (the client gave up; both confirmed later) while the orchestrator
+  was still catching up with ~5,400 hold-timer starts queued by the earlier load run. Native images /
+  the phase 6-7 machines are needed before quoting saga throughput; the write side itself is not the
+  limit (workers spend ~25 ms per step).
+
+**Hold expiry** (holds of 20 s, per-hold timers): released **7.6–7.9 s after expiry** (10 holds,
+`local-m3max-hold-expiry.txt`). Decomposition from the orchestrator's step records: the TIMER fired
+1.9 s after its deadline (timer scan every 1 s), the `expire-hold` task reached the worker 5.7 s
+later (orchestrator outbox → Kafka, emulated), the worker took 25 ms.
+- First attempt: holds released ~8–10 s late with the timer scan left at its default (10 s): the
+  compose file set `WORKFLOW_TIMEOUTSCANINTERVALMS`, which a `@Value("${workflow.timeout-scan-interval-ms}")`
+  does not bind; the right variable is `WORKFLOW_TIMEOUT_SCAN_INTERVAL_MS`.
+- **Per-hold timers do not scale here**: one orchestrator process per prebook, started at ~10–12/s
+  by this emulated orchestrator, against 230 prebooks/s. A 20 s load run left ~5,400 timer starts
+  queued (most for holds already released). Changes: a start is skipped if the hold is no longer
+  HELD when its turn comes, `zcbe.booking.hold-timers=false` turns them off, and the scheduled
+  `zcbe-hold-sweep` (one process every 15 s, whatever the rate) releases every overdue hold — the
+  safety net, and the mechanism to use under load (expiry then within ≤15 s + dispatch).
+
+**Visibility** (`BookingLoad mode=visibility`, 60 rounds, 2-night stays): the backoffice makes a room
+the hotel's last unit (allotment 1), the client waits until the node serves that event version,
+prebooks the room and polls the node's search until the hotel's best deal is no longer that room.
+
+| | n | p50 | p90 | p99 |
+|---|---:|---:|---:|---:|
+| hold commit (prebook answer) → room gone from the node's search | 42 | **1.2 ms** | 2.0 ms | 2.8 ms |
+| prebook request → gone | 42 | 53 ms | 62 ms | 66 ms |
+
+- The ~50 ms between request and answer is a cache miss by construction of the test (each round
+  changes the allotment through the backoffice, which bumps `write_rev`, so the prebook re-projects the
+  hotel); steady-state prebooks are the 4 ms above. 6 rounds never saw the room disappear (the hold
+  took a unit on free-sale / on-request nights, where availability is not reduced) and 31 of 60 rounds of
+  the first attempt were refused: that attempt looked at the node before it had applied the
+  allotment event (fixed by waiting for the node's hotel version first).
+- Inventory events are now cheap (cached projection minus usage, no contract reload): the phase 4
+  open issue ("an inventory event should not need the whole projection") is solved for bookings.
+
+Not measured / limitations: the orchestrator's own throughput natively (amd64 image only);
+prebooks on more hotels (the PG used 10); Testcontainers not used (Docker Desktop shared and the
+disk nearly full): the concurrency IT runs against a Postgres given with `-Dzcbe.pg.url`.
