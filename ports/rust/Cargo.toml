@@ -1,0 +1,29 @@
+[package]
+name = "zcbe"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the zero-contention booking engine search (model v2)"
+publish = false
+
+[features]
+default = ["node"]
+# the HTTP search node (src/bin/node.rs); the library and the wasm build do not need it
+node = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio"]
+
+[dependencies]
+# the catalog is an immutable value swapped atomically: readers never lock (CatalogRef in Java)
+arc-swap = "1"
+# HTTP node only: one IO thread (like the JDK HttpServer dispatcher) + a fixed pool of search threads
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+tokio = { version = "1", features = ["rt", "net", "sync"], optional = true }
+
+[[bin]]
+name = "node"
+required-features = ["node"]
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+debug = 1
