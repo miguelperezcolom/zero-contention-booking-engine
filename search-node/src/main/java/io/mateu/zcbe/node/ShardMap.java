@@ -170,4 +170,56 @@ final class ShardMap {
         }
         return i >= 0 && hotelId <= hotelTo[i] ? hotelDestination[i] : -1;
     }
+
+    /**
+     * The same routing as an nginx configuration (a complete {@code nginx.conf}): one upstream per
+     * group (its replicas, round-robin, keep-alive), {@code map $arg_destination} for searches and,
+     * when the map has hotel ids, {@code map} hotel id to group for valuations (one line per hotel).
+     * {@code /v2/destinations} cannot be merged by nginx: it is proxied to {@code destinationsUpstream}
+     * (a {@link Router}).
+     */
+    String toNginx(int port, String destinationsUpstream) {
+        StringBuilder sb = new StringBuilder(64 * 1024);
+        sb.append("# written by io.mateu.zcbe.node.Router -Dzcbe.router.nginx from a shard map\n")
+                .append("worker_processes auto;\nworker_rlimit_nofile 65536;\nerror_log stderr warn;\npid /tmp/nginx.pid;\n")
+                .append("events { worker_connections 8192; }\n")
+                .append("http {\n  access_log off;\n  map_hash_max_size 262144;\n  map_hash_bucket_size 64;\n")
+                .append("  client_body_temp_path /tmp/nginx-body;\n  proxy_temp_path /tmp/nginx-proxy;\n")
+                .append("  proxy_http_version 1.1;\n  proxy_set_header Connection \"\";\n");
+        for (Group g : groups) {
+            sb.append("  upstream zcbe_").append(g.name).append(" {\n");
+            for (URI r : g.replicas) {
+                sb.append("    server ").append(r.getHost()).append(':').append(r.getPort() < 0 ? 80 : r.getPort()).append(";\n");
+            }
+            sb.append("    keepalive 64;\n  }\n");
+        }
+        sb.append("  upstream zcbe_destinations { server ").append(destinationsUpstream).append("; keepalive 8; }\n");
+        sb.append("  map $arg_destination $zcbe_search {\n    default \"\";\n");
+        for (int d = 0; d < byDestination.length; d++) {
+            if (byDestination[d] != null) {
+                sb.append("    ").append(d).append(" zcbe_").append(byDestination[d].name).append(";\n");
+            }
+        }
+        sb.append("  }\n  map $arg_rateId $zcbe_hotel {\n    default \"\";\n    \"~^h(?<id>[0-9]+)\\.\" $id;\n  }\n");
+        sb.append("  map $zcbe_hotel $zcbe_valuation {\n    default \"\";\n");
+        for (int i = 0; i < hotelFrom.length; i++) {
+            Group g = groupOf(hotelDestination[i]);
+            if (g != null) {
+                for (int h = hotelFrom[i]; h <= hotelTo[i]; h++) {
+                    sb.append("    ").append(h).append(" zcbe_").append(g.name).append(";\n");
+                }
+            }
+        }
+        sb.append("  }\n  server {\n    listen ").append(port).append(" reuseport backlog=4096;\n")
+                .append("    default_type application/json;\n")
+                .append("    location = /v2/hotel/available {\n")
+                .append("      if ($zcbe_search = \"\") { return 404 '{\"error\":\"unknown destination\"}'; }\n")
+                .append("      proxy_pass http://$zcbe_search;\n    }\n")
+                .append("    location = /v2/hotel/valuation {\n")
+                .append("      if ($zcbe_valuation = \"\") { return 404 '{\"error\":\"unknown hotel\"}'; }\n")
+                .append("      proxy_pass http://$zcbe_valuation;\n    }\n")
+                .append("    location = /v2/destinations { proxy_pass http://zcbe_destinations; }\n")
+                .append("  }\n}\n");
+        return sb.toString();
+    }
 }

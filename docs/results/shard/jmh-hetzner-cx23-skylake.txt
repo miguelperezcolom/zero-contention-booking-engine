@@ -1,0 +1,30 @@
+Benchmark                       (hotels)  (nights)  (occupancy)    Mode     Cnt     Score    Error  Units
+SearchBenchmark.search                25         7           A2  sample  138040    36.684 ±  0.556  us/op
+SearchBenchmark.search:p0.00          25         7           A2  sample             6.544           us/op
+SearchBenchmark.search:p0.50          25         7           A2  sample            33.280           us/op
+SearchBenchmark.search:p0.90          25         7           A2  sample            55.104           us/op
+SearchBenchmark.search:p0.95          25         7           A2  sample            62.784           us/op
+SearchBenchmark.search:p0.99          25         7           A2  sample            84.096           us/op
+SearchBenchmark.search:p0.999         25         7           A2  sample           430.403           us/op
+SearchBenchmark.search:p0.9999        25         7           A2  sample          2782.966           us/op
+SearchBenchmark.search:p1.00          25         7           A2  sample          6397.952           us/op
+SearchBenchmark.search               100         7           A2  sample   76144   130.949 ±  0.939  us/op
+SearchBenchmark.search:p0.00         100         7           A2  sample            28.160           us/op
+SearchBenchmark.search:p0.50         100         7           A2  sample           121.472           us/op
+SearchBenchmark.search:p0.90         100         7           A2  sample           210.176           us/op
+SearchBenchmark.search:p0.95         100         7           A2  sample           246.784           us/op
+SearchBenchmark.search:p0.99         100         7           A2  sample           305.946           us/op
+SearchBenchmark.search:p0.999        100         7           A2  sample           638.531           us/op
+SearchBenchmark.search:p0.9999       100         7           A2  sample          2347.352           us/op
+SearchBenchmark.search:p1.00         100         7           A2  sample          4423.680           us/op
+SearchBenchmark.search               400         7           A2  sample   11245   887.574 ± 11.563  us/op
+SearchBenchmark.search:p0.00         400         7           A2  sample           219.648           us/op
+SearchBenchmark.search:p0.50         400         7           A2  sample           852.992           us/op
+SearchBenchmark.search:p0.90         400         7           A2  sample          1341.440           us/op
+SearchBenchmark.search:p0.95         400         7           A2  sample          1552.384           us/op
+SearchBenchmark.search:p0.99         400         7           A2  sample          1976.320           us/op
+SearchBenchmark.search:p0.999        400         7           A2  sample          3210.453           us/op
+SearchBenchmark.search:p0.9999       400         7           A2  sample          6559.908           us/op
+SearchBenchmark.search:p1.00         400         7           A2  sample          6610.944           us/op
+
+Benchmark result is saved to jmh.json

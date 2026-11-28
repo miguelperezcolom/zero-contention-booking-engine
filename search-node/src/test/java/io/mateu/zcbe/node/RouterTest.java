@@ -85,6 +85,19 @@ class RouterTest {
     }
 
     @Test
+    void nginxConfigurationFromTheSameMap() {
+        String conf = ShardMap.parse("group x 0-1 http://a:8080 http://b:8080\ngroup y 2 http://c:9000\nhotels 0 0-2\nhotels 2 10-11\n")
+                .toNginx(8090, "127.0.0.1:8081");
+        assertTrue(conf.contains("upstream zcbe_x {\n    server a:8080;\n    server b:8080;\n    keepalive 64;\n  }"), conf);
+        assertTrue(conf.contains("upstream zcbe_y {\n    server c:9000;"), conf);
+        assertTrue(conf.contains("    0 zcbe_x;\n    1 zcbe_x;\n    2 zcbe_y;\n  }"), conf);         // destinations
+        assertTrue(conf.contains("    0 zcbe_x;\n    1 zcbe_x;\n    2 zcbe_x;\n    10 zcbe_y;\n    11 zcbe_y;\n  }"), conf); // hotels
+        assertTrue(conf.contains("listen 8090 "), conf);
+        assertTrue(conf.contains("proxy_pass http://$zcbe_search;"), conf);
+        assertTrue(conf.contains("upstream zcbe_destinations { server 127.0.0.1:8081;"), conf);
+    }
+
+    @Test
     void queryParameterScan() {
         assertEquals(12, Router.intParam("destination=12&checkin=x", "destination="));
         assertEquals(7, Router.intParam("xdestination=3&destination=7", "destination="));

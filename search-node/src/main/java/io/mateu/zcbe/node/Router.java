@@ -36,7 +36,12 @@ import java.util.concurrent.Executors;
  * <pre>
  *   java -Dzcbe.port=8080 -Dzcbe.shards=shards.txt -cp search-node.jar io.mateu.zcbe.node.Router
  * </pre>
- * {@code zcbe.router.timeoutMs} (2000): per forwarded request.
+ * {@code zcbe.router.timeoutMs} (2000): per forwarded request. {@code zcbe.router.maxInFlight} (256):
+ * admission control; past that many requests in progress the router answers 503 at once instead of
+ * queueing (without it an overloaded router collapsed into timeouts, see the journal, phase 7).
+ *
+ * <p>{@code -Dzcbe.router.nginx=<file>}: instead of serving, write an nginx configuration that
+ * routes searches and valuations with the same map ({@link ShardMap#toNginx}) and exit.
  */
 public final class Router {
 
@@ -46,6 +51,9 @@ public final class Router {
     private final long destinationsTtlNanos;
     private volatile byte[] destinationsCache;
     private volatile long destinationsAt;
+    private final java.util.concurrent.Semaphore inFlight =
+            new java.util.concurrent.Semaphore(Integer.getInteger("zcbe.router.maxInFlight", 256));
+    private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(StandardCharsets.US_ASCII);
 
     Router(ShardMap map) {
         this.map = map;
@@ -62,7 +70,15 @@ public final class Router {
         if (file == null) {
             throw new IllegalArgumentException("-Dzcbe.shards=<shard map file> required");
         }
-        Router router = new Router(ShardMap.load(Path.of(file)));
+        ShardMap map = ShardMap.load(Path.of(file));
+        String nginx = System.getProperty("zcbe.router.nginx");
+        if (nginx != null) {
+            java.nio.file.Files.writeString(Path.of(nginx), map.toNginx(Integer.getInteger("zcbe.port", 8080),
+                    System.getProperty("zcbe.router.destinationsUpstream", "127.0.0.1:8081")));
+            System.out.println("nginx configuration written to " + nginx);
+            return;
+        }
+        Router router = new Router(map);
         HttpServer server = router.start(Integer.getInteger("zcbe.port", 8080));
         System.out.printf("router listening on http://localhost:%d, %d groups%n",
                 server.getAddress().getPort(), router.map.groups.length);
@@ -75,8 +91,8 @@ public final class Router {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 4096);
         ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(pool);
-        server.createContext("/v2/hotel/available", this::available);
-        server.createContext("/v2/hotel/valuation", this::valuation);
+        server.createContext("/v2/hotel/available", ex -> admitted(ex, this::available));
+        server.createContext("/v2/hotel/valuation", ex -> admitted(ex, this::valuation));
         server.createContext("/v2/destinations", this::destinations);
         server.createContext("/v2/admin/status", this::status);
         server.start();
@@ -84,6 +100,19 @@ public final class Router {
     }
 
     // ------------------------------------------------------------------ routes
+
+    private void admitted(HttpExchange ex, com.sun.net.httpserver.HttpHandler route) throws IOException {
+        if (!inFlight.tryAcquire()) {
+            ex.getResponseHeaders().set("Retry-After", "1");
+            reply(ex, 503, OVERLOADED);
+            return;
+        }
+        try {
+            route.handle(ex);
+        } finally {
+            inFlight.release();
+        }
+    }
 
     private void available(HttpExchange ex) throws IOException {
         String q = ex.getRequestURI().getRawQuery();

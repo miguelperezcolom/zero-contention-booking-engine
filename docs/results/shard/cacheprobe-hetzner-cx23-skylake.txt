@@ -1,0 +1,39 @@
+catalog 12600 hotels in 51762 ms
+destinations 0-0, gap 0 µs, 20 s
+    25 hotels: n=522643 mean 38.1 µs, p50 35.2 µs, p99 86.8 µs, 1.522 µs/hotel
+  all: 1.522 µs/hotel
+destinations 1-1, gap 0 µs, 20 s
+   100 hotels: n=135952 mean 146.9 µs, p50 136.2 µs, p99 351.8 µs, 1.469 µs/hotel
+  all: 1.469 µs/hotel
+destinations 2-2, gap 0 µs, 20 s
+   400 hotels: n=19756 mean 1011.5 µs, p50 963.1 µs, p99 2298.0 µs, 2.529 µs/hotel
+  all: 2.529 µs/hotel
+destinations 0-2, gap 0 µs, 20 s
+    25 hotels: n=12944 mean 74.0 µs, p50 69.3 µs, p99 166.8 µs, 2.959 µs/hotel
+   100 hotels: n=13075 mean 257.3 µs, p50 234.1 µs, p99 592.6 µs, 2.573 µs/hotel
+   400 hotels: n=13136 mean 1191.5 µs, p50 1150.6 µs, p99 2526.0 µs, 2.979 µs/hotel
+  all: 2.901 µs/hotel
+destinations 0-71, gap 0 µs, 20 s
+    25 hotels: n=11145 mean 91.8 µs, p50 89.7 µs, p99 177.0 µs, 3.673 µs/hotel
+   100 hotels: n=11251 mean 311.6 µs, p50 298.9 µs, p99 619.7 µs, 3.116 µs/hotel
+   400 hotels: n=11353 mean 1359.4 µs, p50 1365.8 µs, p99 2539.4 µs, 3.398 µs/hotel
+  all: 3.358 µs/hotel
+destinations 0-0, gap 4000 µs, 20 s
+    25 hotels: n=4621 mean 172.2 µs, p50 158.8 µs, p99 418.6 µs, 6.887 µs/hotel
+  all: 6.887 µs/hotel
+destinations 1-1, gap 4000 µs, 20 s
+   100 hotels: n=4251 mean 547.0 µs, p50 492.1 µs, p99 1253.2 µs, 5.470 µs/hotel
+  all: 5.470 µs/hotel
+destinations 0-71, gap 4000 µs, 20 s
+    25 hotels: n=1249 mean 190.2 µs, p50 164.9 µs, p99 554.2 µs, 7.607 µs/hotel
+   100 hotels: n=1202 mean 618.2 µs, p50 529.3 µs, p99 2254.9 µs, 6.182 µs/hotel
+   400 hotels: n=1316 mean 2561.5 µs, p50 2251.8 µs, p99 7747.9 µs, 6.404 µs/hotel
+  all: 6.420 µs/hotel
+destinations 0-0, gap 1000 µs, 20 s
+    25 hotels: n=15888 mean 129.7 µs, p50 115.1 µs, p99 330.9 µs, 5.186 µs/hotel
+  all: 5.186 µs/hotel
+destinations 0-71, gap 1000 µs, 20 s
+    25 hotels: n=3115 mean 165.5 µs, p50 147.3 µs, p99 431.2 µs, 6.620 µs/hotel
+   100 hotels: n=3038 mean 535.6 µs, p50 487.3 µs, p99 1288.8 µs, 5.356 µs/hotel
+   400 hotels: n=3203 mean 2282.3 µs, p50 2119.0 µs, p99 5862.9 µs, 5.706 µs/hotel
+  all: 5.685 µs/hotel
