@@ -1,5 +1,5 @@
 {
   "module": "zcbe-web.js",
   "firstDate": "2027-01-01",
-  "destinations": [{ "id": 1, "name": "Destino de 100 hoteles", "hotels": 100 }]
+  "destinations": [{ "id": 1, "name": "Sample destination", "hotels": 100 }]
 }

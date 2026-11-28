@@ -39,9 +39,9 @@ export interface SearchParams { destination: string; checkin: string; checkout: 
 
 export const CHANNELS = [
   { id: '0', name: 'Web' },
-  { id: '1', name: 'App móvil' },
-  { id: '2', name: 'Agencia online' },
-  { id: '3', name: 'Mayorista (B2B)' },
+  { id: '1', name: 'Mobile app' },
+  { id: '2', name: 'Online agency' },
+  { id: '3', name: 'Wholesaler (B2B)' },
 ];
 
 async function get<T>(path: string): Promise<T> {
@@ -59,7 +59,7 @@ export const api = {
   valuation: (rateId: string) => get<ValuationRS>(`/v2/hotel/valuation?rateId=${encodeURIComponent(rateId)}`),
 };
 
-const eur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR' });
 /** Formats from integer cents: the browser never does money arithmetic in floating point. */
 export function money(m: Money | number): string {
   const cents = typeof m === 'number' ? m : m.cents;
@@ -71,19 +71,19 @@ export function money(m: Money | number): string {
 }
 
 const OFFER_LABELS: Record<Offer['type'], string> = {
-  EARLY_BOOKING: 'Reserva anticipada',
-  LONG_STAY: 'Larga estancia',
-  LAST_MINUTE: 'Última hora',
-  FREE_NIGHTS: 'Noches gratis',
-  OTHER: 'Oferta',
+  EARLY_BOOKING: 'Early booking',
+  LONG_STAY: 'Long stay',
+  LAST_MINUTE: 'Last minute',
+  FREE_NIGHTS: 'Free nights',
+  OTHER: 'Offer',
 };
 
 export function offerText(o: Offer): string {
   const label = OFFER_LABELS[o.type];
   switch (o.effect) {
-    case 'PERCENT': return `${label} −${(o.value / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} %`;
+    case 'PERCENT': return `${label} −${(o.value / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 })}%`;
     case 'FREE_NIGHTS': return label;
-    case 'FIXED_PER_NIGHT': return `${label} −${money(o.value)}/noche`;
+    case 'FIXED_PER_NIGHT': return `${label} −${money(o.value)}/night`;
     default: return `${label} −${money(o.value)}`;
   }
 }
@@ -93,14 +93,14 @@ export function offersText(offers: Offer[]): string | null {
 }
 
 export function cancellationText(tiers: CancellationTier[], refundable: boolean): string {
-  if (!refundable) return 'No reembolsable: la cancelación cuesta el total desde la reserva.';
-  if (!tiers.length) return 'Cancelación gratuita.';
+  if (!refundable) return 'Non-refundable: cancelling costs the full amount from the moment of booking.';
+  if (!tiers.length) return 'Free cancellation.';
   return tiers.map((t) => {
-    const when = t.deadlineFrom === 'ARRIVAL' ? `menos de ${t.days} días antes de la llegada`
-      : t.deadlineFrom === 'BOOKING' ? `desde ${t.days} días después de reservar` : 'desde la fecha indicada';
-    const cost = t.basis === 'NIGHTS' ? `${t.value} noche(s)` : t.basis === 'PERCENT' ? `${t.value / 100} %`
-      : t.basis === 'FLAT' ? money(t.value) : 'el total';
-    return `Cancelar ${when}: ${cost}.`;
+    const when = t.deadlineFrom === 'ARRIVAL' ? `less than ${t.days} days before arrival`
+      : t.deadlineFrom === 'BOOKING' ? `from ${t.days} days after booking` : 'from the given date';
+    const cost = t.basis === 'NIGHTS' ? `${t.value} night(s)` : t.basis === 'PERCENT' ? `${t.value / 100}%`
+      : t.basis === 'FLAT' ? money(t.value) : 'the full amount';
+    return `Cancelling ${when}: ${cost}.`;
   }).join(' ');
 }
 

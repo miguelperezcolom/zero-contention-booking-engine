@@ -7,8 +7,8 @@ Static Astro, no UI framework: plain TypeScript islands and CSS.
 
 | Page | What it does |
 |---|---|
-| `/` , `/buscar` | Availability search, results with the cheapest option per hotel, per-night breakdown (valuation) |
-| `/rendimiento` | Runs N searches with random dates against destinations of 10 / 100 / 1000 hotels and compares the server-side compute time (`meta.computeNanos`) and the browser round trip |
+| `/` , `/search` | Availability search, results with the cheapest option per hotel, per-night breakdown (valuation) |
+| `/performance` | Runs N searches with random dates against destinations of 10 / 100 / 1000 hotels and compares the server-side compute time (`meta.computeNanos`) and the browser round trip |
 | `/try-in-your-browser` | The engine compiled to WebAssembly, running in the tab. Shows "coming soon" until the wasm package is dropped in (see below) |
 
 ```bash

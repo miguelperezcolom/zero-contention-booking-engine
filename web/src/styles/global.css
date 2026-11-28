@@ -95,7 +95,7 @@ footer { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 1
   .price { border-left: 0; border-top: 1px solid var(--line); text-align: left; }
 }
 
-/* ---------------------------------------------------------------- rendimiento / try in browser */
+/* ---------------------------------------------------------------- performance / try in browser */
 .page { padding: 40px 0 60px; }
 .page h1 { margin: 0 0 8px; font-size: clamp(26px, 3.4vw, 36px); }
 .page .lead { color: var(--ink-soft); max-width: 760px; line-height: 1.55; margin: 0 0 22px; }

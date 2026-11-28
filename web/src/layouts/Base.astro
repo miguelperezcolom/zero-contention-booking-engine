@@ -4,13 +4,13 @@ interface Props { title: string; }
 const { title } = Astro.props;
 ---
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title} · ZCBE Hotels (demo)</title>
-    <meta name="description" content="Cadena hotelera ficticia: demo del motor de reservas sin contención." />
+    <meta name="description" content="Fictional hotel chain: demo of the zero-contention booking engine." />
   </head>
   <body>
     <header class="topbar">
@@ -20,18 +20,18 @@ const { title } = Astro.props;
           ZCBE Hotels <small>· demo</small>
         </a>
         <nav>
-          <a href="/">Buscar</a>
-          <a href="/rendimiento">Rendimiento</a>
-          <a href="/try-in-your-browser">En tu navegador</a>
-          <a href="https://github.com/miguelperezcolom/zero-contention-booking-engine" rel="noopener">Código</a>
+          <a href="/">Search</a>
+          <a href="/performance">Performance</a>
+          <a href="/try-in-your-browser">In your browser</a>
+          <a href="https://github.com/miguelperezcolom/zero-contention-booking-engine" rel="noopener">Code</a>
         </nav>
       </div>
     </header>
     <slot />
     <footer>
       <div class="wrap">
-        Marca y hoteles ficticios. Los precios y la disponibilidad salen de un catálogo sintético
-        evaluado en memoria por el motor de reservas sin contención.
+        Fictional brand and hotels. Prices and availability come from a synthetic catalog
+        evaluated in memory by the zero-contention booking engine.
       </div>
     </footer>
   </body>

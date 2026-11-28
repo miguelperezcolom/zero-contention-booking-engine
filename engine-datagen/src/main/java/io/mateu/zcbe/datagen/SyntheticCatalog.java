@@ -42,7 +42,7 @@ public final class SyntheticCatalog {
     public static final int MARKET_DOMESTIC = 1;
 
     /** Plan kinds, in the order they are numbered within a hotel. */
-    public static final String[] PLAN_NAMES = {"Flexible", "No reembolsable", "Mayorista", "Residentes"};
+    public static final String[] PLAN_NAMES = {"Flexible", "Non-refundable", "Wholesale", "Residents"};
 
     /**
      * Room ladder: minAdults, maxAdults, maxChildren, maxInfants, minOccupancy, maxOccupancy,
@@ -61,14 +61,14 @@ public final class SyntheticCatalog {
 
     /** Code and display name of each room of the ladder, same order as the generated rooms. */
     public static final String[][] ROOM_NAMES = {
-            {"SGL", "Individual"},
-            {"DBL", "Doble"},
-            {"DBS", "Doble superior"},
+            {"SGL", "Single"},
+            {"DBL", "Double"},
+            {"DBS", "Superior double"},
             {"TPL", "Triple"},
-            {"FAM", "Familiar"},
+            {"FAM", "Family"},
             {"JSU", "Junior suite"},
             {"SUI", "Suite"},
-            {"QUA", "Cuádruple"},
+            {"QUA", "Quadruple"},
     };
 
     /** Tuning knob: likelihood of whole-hotel sell-outs at peak demand. */

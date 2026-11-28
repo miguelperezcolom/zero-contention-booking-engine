@@ -49,7 +49,7 @@ class ProjectionTest {
         LocalDate first = LocalDate.of(2027, 1, 1);
         HotelContract c = new HotelContract(1, 0, "Test", 3, "EUR", 1,
                 List.of(new HotelContract.AgeBand(2, 11)),
-                List.of(new HotelContract.RoomType("DBL", "Doble", 1, 2, 2, 1, 1, 4, 2, 0)),
+                List.of(new HotelContract.RoomType("DBL", "Double", 1, 2, 2, 1, 1, 4, 2, 0)),
                 List.of(new HotelContract.RatePlan("FLEX", "Flexible", PricingMode.PER_ROOM, CommercialModel.NET, "*", "*",
                         null, null, 0, new int[]{5_000}, 0, null, null, 0)),
                 List.of(new HotelContract.PlanMarkup("FLEX", "3", 1_500, 0)),

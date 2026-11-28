@@ -1,37 +1,37 @@
 ---
 // Search form. Destinations and the bookable horizon come from the search node at runtime.
 ---
-<form class="search-form" id="search-form" action="/buscar" method="get">
-  <label>Destino
+<form class="search-form" id="search-form" action="/search" method="get">
+  <label>Destination
     <select name="destination" id="f-destination" required>
-      <option value="">Cargando destinos…</option>
+      <option value="">Loading destinations…</option>
     </select>
   </label>
-  <label>Entrada
+  <label>Check-in
     <input type="date" name="checkin" id="f-checkin" required />
   </label>
-  <label>Salida
+  <label>Check-out
     <input type="date" name="checkout" id="f-checkout" required />
   </label>
-  <label>Adultos
+  <label>Adults
     <select name="adults" id="f-adults">
       <option>1</option><option selected>2</option><option>3</option><option>4</option>
     </select>
   </label>
-  <label>Niños
+  <label>Children
     <select name="children" id="f-children">
       <option selected>0</option><option>1</option><option>2</option><option>3</option>
     </select>
   </label>
-  <label>Habitaciones
+  <label>Rooms
     <select name="rooms" id="f-rooms">
       <option selected>1</option><option>2</option><option>3</option>
     </select>
   </label>
-  <label>Canal
+  <label>Channel
     <select name="channel" id="f-channel"></select>
   </label>
-  <button class="btn" type="submit">Buscar</button>
+  <button class="btn" type="submit">Search</button>
   <div class="ages" id="f-ages"></div>
 </form>
 
@@ -62,7 +62,7 @@
     ages.replaceChildren();
     for (let i = 0; i < n; i++) {
       const label = document.createElement('label');
-      label.textContent = `Edad niño ${i + 1} `;
+      label.textContent = `Child ${i + 1} age `;
       const sel = document.createElement('select');
       sel.dataset.age = String(i);
       for (let a = 0; a <= 17; a++) {
@@ -105,7 +105,7 @@
       rooms: rooms.value,
       channel: channel.value,
     });
-    location.href = `/buscar?${q}`;
+    location.href = `/search?${q}`;
   });
 
   api.destinations()
@@ -113,7 +113,7 @@
       dest.replaceChildren(...rs.destinations.map((d) => {
         const o = document.createElement('option');
         o.value = String(d.id);
-        o.textContent = `${d.name} · ${d.hotels} hoteles`;
+        o.textContent = `${d.name} · ${d.hotels} hotels`;
         return o;
       }));
       dest.value = params.get('destination') ?? String(rs.destinations[Math.min(2, rs.destinations.length - 1)].id);
@@ -125,6 +125,6 @@
       checkout.min = addDays(checkin.value, 1);
     })
     .catch(() => {
-      dest.replaceChildren(new Option('Motor no disponible', ''));
+      dest.replaceChildren(new Option('Engine unavailable', ''));
     });
 </script>
