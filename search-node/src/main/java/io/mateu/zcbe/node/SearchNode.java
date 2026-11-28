@@ -40,23 +40,43 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>System properties: {@code zcbe.port} (8080), {@code zcbe.threads} (available processors),
  * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000).
+ *
+ * <p>Catalog source: by default the synthetic catalog of {@code zcbe.hotels}. With
+ * {@code zcbe.kafka=host:port} the node starts empty, bootstraps from the backoffice's compacted
+ * topics before it listens, and then follows them on one feed thread ({@link KafkaFeed}); searches
+ * stay lock-free. {@code zcbe.kafka.wait} (seconds, 60): how long to wait for the topics.
+ * Admin: {@code GET /v2/admin/status}, {@code GET /v2/admin/hotel?hotelId=N} (version served).
  */
 public final class SearchNode {
 
     final DatasetSpec spec;
     final CatalogRef catalog;
     final SearchEngine engine;
-    final StaticInfo info;
+    /** Published before every catalog swap that needs it, so it always covers the catalog read. */
+    volatile StaticInfo info;
+    volatile CatalogFeed feed;
+    volatile boolean ready = true;
     private final ThreadLocal<Worker> workers;
 
     SearchNode(DatasetSpec spec) {
+        this(spec, SyntheticCatalog.generate(spec));
+    }
+
+    SearchNode(DatasetSpec spec, Catalog initial) {
         this.spec = spec;
-        Catalog c = SyntheticCatalog.generate(spec);
-        this.catalog = new CatalogRef(c);
+        this.catalog = new CatalogRef(initial);
         this.engine = new SearchEngine(catalog);
-        this.info = new StaticInfo(spec, c);
-        int capacity = c.maxHotelsPerDestination();
+        this.info = new StaticInfo(spec, initial);
+        int capacity = initial.maxHotelsPerDestination();
         this.workers = ThreadLocal.withInitial(() -> new Worker(capacity));
+    }
+
+    /** Node whose catalog is fed by events (starts empty and not ready). */
+    static SearchNode fed(DatasetSpec spec) {
+        SearchNode node = new SearchNode(spec, new Catalog());
+        node.ready = false;
+        node.feed = new CatalogFeed(node.catalog, (next, labels) -> node.info = node.info.of(next, labels));
+        return node;
     }
 
     public static void main(String[] args) throws IOException {
@@ -65,9 +85,21 @@ public final class SearchNode {
         String sizes = System.getProperty("zcbe.hotels");
         DatasetSpec spec = sizes == null ? DatasetSpec.benchmark() : DatasetSpec.benchmark(parse(sizes));
         long t0 = System.nanoTime();
-        SearchNode node = new SearchNode(spec);
-        System.out.printf("catalog: %d hotels in %d destinations, built in %d ms%n",
-                node.catalog.get().size(), spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
+        String kafka = System.getProperty("zcbe.kafka");
+        SearchNode node;
+        if (kafka == null || kafka.isBlank()) {
+            node = new SearchNode(spec);
+            System.out.printf("catalog: %d hotels in %d destinations, built in %d ms%n",
+                    node.catalog.get().size(), spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
+        } else {
+            node = fed(spec);
+            KafkaFeed kf = new KafkaFeed(kafka, node.feed);
+            kf.bootstrap(java.time.Duration.ofSeconds(Integer.getInteger("zcbe.kafka.wait", 60)));
+            kf.start();
+            node.ready = true;
+            System.out.printf("catalog: %d hotels from %s, ready in %d ms%n",
+                    node.catalog.get().size(), kafka, (System.nanoTime() - t0) / 1_000_000);
+        }
         HttpServer server = node.start(port, threads);
         System.out.printf("search node listening on http://localhost:%d (%d worker threads)%n",
                 server.getAddress().getPort(), threads);
@@ -88,11 +120,13 @@ public final class SearchNode {
         server.createContext("/v2/hotel/available", ex -> handle(ex, Route.AVAILABLE));
         server.createContext("/v2/hotel/valuation", ex -> handle(ex, Route.VALUATION));
         server.createContext("/v2/destinations", ex -> handle(ex, Route.DESTINATIONS));
+        server.createContext("/v2/admin/status", ex -> handle(ex, Route.STATUS));
+        server.createContext("/v2/admin/hotel", ex -> handle(ex, Route.HOTEL));
         server.start();
         return server;
     }
 
-    enum Route { AVAILABLE, VALUATION, DESTINATIONS }
+    enum Route { AVAILABLE, VALUATION, DESTINATIONS, STATUS, HOTEL }
 
     private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
@@ -125,6 +159,8 @@ public final class SearchNode {
                 case AVAILABLE -> available(w);
                 case VALUATION -> valuation(w);
                 case DESTINATIONS -> destinations(w);
+                case STATUS -> status(w);
+                case HOTEL -> hotel(w);
             }
         } catch (ApiException e) {
             status = e.status;
@@ -163,12 +199,14 @@ public final class SearchNode {
         req.rooms(q.has("rooms") ? q.intParam("rooms") : 1);
         req.channel(q.has("channel") ? q.intParam("channel") : 0, q.has("market") ? q.intParam("market") : 0);
 
+        w.ensureCapacity(catalog.get().hotelsIn(destination));
         long t0 = System.nanoTime();
         int found = engine.search(req, w.result);
         long computeNanos = System.nanoTime() - t0;
 
         SearchResult r = w.result;
         Catalog cat = catalog.get();
+        StaticInfo info = this.info;
         // a page of the cheapest hotels: every hotel is evaluated, only `limit` are written
         int limit = q.has("limit") ? Math.max(1, Math.min(1000, q.intParam("limit"))) : 50;
         int offset = q.has("offset") ? Math.max(0, q.intParam("offset")) : 0;
@@ -191,13 +229,13 @@ public final class SearchNode {
             long total = r.totalCents(i);
             j.beginObject()
                     .name(F_HOTEL_ID).value(r.hotelId(i))
-                    .name(F_HOTEL_NAME).rawValue(info.hotelName[hi])
-                    .name(F_STARS).value(info.stars[hi])
+                    .name(F_HOTEL_NAME).rawValue(info.hotelName(hi))
+                    .name(F_STARS).value(info.stars(hi))
                     .name(F_BEST_DEAL).beginObject()
                     .name(F_RATE_ID);
             rateId(j, w, hi, r.plan(i), r.room(i), r.board(i), req);
             j.name(F_PLAN_ID).value(r.plan(i))
-                    .name(F_PLAN_NAME).rawValue(info.planName[hi][r.plan(i)])
+                    .name(F_PLAN_NAME).rawValue(info.planName(hi, r.plan(i)))
                     .name(F_ROOM_ID).rawValue(info.roomCode[r.room(i) % info.roomCode.length])
                     .name(F_ROOM_NAME).rawValue(info.roomName[r.room(i) % info.roomName.length])
                     .name(F_BOARD_ID).rawValue(info.boardCode[r.board(i)])
@@ -241,6 +279,7 @@ public final class SearchNode {
         int room = Integer.parseInt(p[2].substring(1));
         int board = Integer.parseInt(p[3].substring(1));
         Catalog cat = catalog.get();
+        StaticInfo info = this.info;
         if (hotelIndex < 0 || hotelIndex >= cat.size()) {
             throw new ApiException(404, "unknown hotel");
         }
@@ -258,9 +297,9 @@ public final class SearchNode {
         JsonWriter j = w.json.reset().beginObject()
                 .name(F_RATE_ID).asciiValue(id)
                 .name(F_HOTEL_ID).value(h.hotelId())
-                .name(F_HOTEL_NAME).rawValue(info.hotelName[hotelIndex])
+                .name(F_HOTEL_NAME).rawValue(info.hotelName(hotelIndex))
                 .name(F_PLAN_ID).value(plan)
-                .name(F_PLAN_NAME).rawValue(info.planName[hotelIndex][plan])
+                .name(F_PLAN_NAME).rawValue(info.planName(hotelIndex, plan))
                 .name(F_ROOM_ID).rawValue(info.roomCode[room % info.roomCode.length])
                 .name(F_ROOM_NAME).rawValue(info.roomName[room % info.roomName.length])
                 .name(F_BOARD_ID).rawValue(info.boardCode[board])
@@ -304,8 +343,9 @@ public final class SearchNode {
 
     private void destinations(Worker w) {
         Catalog cat = catalog.get();
+        StaticInfo info = this.info;
         JsonWriter j = w.json.reset().beginObject().name(F_DESTINATIONS).beginArray();
-        for (int d = 0; d < spec.destinations(); d++) {
+        for (int d = 0; d < info.destinationName.length; d++) {
             j.beginObject()
                     .name(F_ID).value(d)
                     .name(F_NAME).rawValue(info.destinationName[d])
@@ -315,6 +355,43 @@ public final class SearchNode {
         j.endArray()
                 .name(F_FIRST_DATE).dateValue(spec.firstDay())
                 .name(F_LAST_DATE).dateValue(spec.firstDay() + spec.days() - 1)
+                .endObject();
+    }
+
+    /** Readiness, catalog size and, when fed by events, feed counters and visibility latency (µs). */
+    private void status(Worker w) {
+        Catalog cat = catalog.get();
+        JsonWriter j = w.json.reset().beginObject()
+                .name(F_READY).value(ready)
+                .name(F_HOTELS_COUNT).value(cat.size());
+        CatalogFeed f = feed;
+        if (f != null) {
+            long[] v = f.visibility.stats();
+            j.name(F_FEED).beginObject()
+                    .name(F_SNAPSHOTS).value(f.snapshotsApplied)
+                    .name(F_INVENTORIES).value(f.inventoriesApplied)
+                    .name(F_STALE).value(f.stale)
+                    .name(F_REJECTED).value(f.rejected)
+                    .endObject()
+                    .name(F_VISIBILITY).beginObject()
+                    .name(F_COUNT).value(v[0])
+                    .name(F_LAST_US).value(v[1])
+                    .name(F_P50_US).value(v[2])
+                    .name(F_P99_US).value(v[3])
+                    .name(F_MAX_US).value(v[4])
+                    .endObject();
+        }
+        j.endObject();
+    }
+
+    /** Version of a hotel this node is serving (-1 if unknown). */
+    private void hotel(Worker w) {
+        int id = w.query.intParam("hotelId");
+        Catalog cat = catalog.get();
+        int i = cat.indexOf(id);
+        w.json.reset().beginObject()
+                .name(F_HOTEL_ID).value(id)
+                .name(F_VERSION).value(i < 0 ? -1 : cat.version(i))
                 .endObject();
     }
 
@@ -374,16 +451,25 @@ public final class SearchNode {
     /** Per-thread reusable state: request, result, grid, JSON buffer, query parser. */
     static final class Worker {
         final SearchRequest request = new SearchRequest();
-        final SearchResult result;
         final ValuationGrid grid = new ValuationGrid();
         final JsonWriter json = new JsonWriter();
         final Query query = new Query();
         final StringBuilder text = new StringBuilder(64);
-        final long[] order;
+        SearchResult result;
+        long[] order;
 
         Worker(int capacity) {
             result = new SearchResult(capacity);
             order = new long[capacity];
+        }
+
+        /** A fed catalog can grow: make room (with slack) for a destination of {@code hotels}. */
+        void ensureCapacity(int hotels) {
+            if (order.length < hotels) {
+                int capacity = Math.max(hotels + 64, order.length * 2);
+                result = new SearchResult(capacity);
+                order = new long[capacity];
+            }
         }
     }
 
@@ -454,4 +540,17 @@ public final class SearchNode {
     private static final byte[] F_DEADLINE_FROM = JsonWriter.field("deadlineFrom");
     private static final byte[] F_DAYS = JsonWriter.field("days");
     private static final byte[] F_BASIS = JsonWriter.field("basis");
+    private static final byte[] F_READY = JsonWriter.field("ready");
+    private static final byte[] F_FEED = JsonWriter.field("feed");
+    private static final byte[] F_SNAPSHOTS = JsonWriter.field("snapshots");
+    private static final byte[] F_INVENTORIES = JsonWriter.field("inventories");
+    private static final byte[] F_STALE = JsonWriter.field("stale");
+    private static final byte[] F_REJECTED = JsonWriter.field("rejected");
+    private static final byte[] F_VISIBILITY = JsonWriter.field("visibilityMicros");
+    private static final byte[] F_COUNT = JsonWriter.field("count");
+    private static final byte[] F_LAST_US = JsonWriter.field("last");
+    private static final byte[] F_P50_US = JsonWriter.field("p50");
+    private static final byte[] F_P99_US = JsonWriter.field("p99");
+    private static final byte[] F_MAX_US = JsonWriter.field("max");
+    private static final byte[] F_VERSION = JsonWriter.field("version");
 }

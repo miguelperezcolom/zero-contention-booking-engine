@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Component;
  * so the backoffice, the search nodes and the generator all describe the same hotels.
  */
 @Component
+@Order(0)   // before CatalogRepublisher
 public class SyntheticSeed implements ApplicationRunner {
 
     private static final Logger LOG = LoggerFactory.getLogger(SyntheticSeed.class);

@@ -88,6 +88,28 @@ class UpdatesTest {
     }
 
     @Test
+    void batchesApplyOnlyNewerVersionsWithOneCopy() {
+        Catalog c0 = new Catalog(hotel(1).build(), hotel(2).build());
+        HotelSnapshot u1 = c0.hotel(0).withAllotment(DBL, FIRST_DAY, LAST_DAY_EXCL, 0);
+        HotelSnapshot u1b = c0.hotel(0).withAllotment(DBL, FIRST_DAY, LAST_DAY_EXCL, 1);
+        HotelSnapshot stale = c0.hotel(1).withAllotment(DBL, FIRST_DAY, LAST_DAY_EXCL, 2);
+        Catalog c1 = c0.withHotels(new HotelSnapshot[]{u1, u1b, hotel(9).build(), hotel(9, 99).build()},
+                new long[]{5, 4, 1, 2});
+        assertSame(u1, c1.hotel(0), "version 4 after 5 ignored inside the batch");
+        assertEquals(5, c1.version(0));
+        assertEquals(3, c1.size(), "hotel 9 added once");
+        assertEquals(2, c1.version(c1.indexOf(9)));
+        assertEquals(99, c1.hotel(c1.indexOf(9)).destinationId());
+        assertEquals(1, c1.hotelsIn(99));
+
+        Catalog c2 = c1.withHotels(new HotelSnapshot[]{stale}, new long[]{0});
+        assertSame(c1, c2, "nothing newer");
+        Catalog c3 = c1.withHotels(new HotelSnapshot[]{stale}, new long[]{1});
+        assertSame(stale, c3.hotel(1));
+        assertSame(c1.byDestination, c3.byDestination, "index shared when no hotel moves or is added");
+    }
+
+    @Test
     void readersOfAnOldCatalogAreNotAffectedBySwaps() {
         CatalogRef ref = new CatalogRef(new Catalog(hotel(1).build()));
         SearchEngine engine = new SearchEngine(ref);

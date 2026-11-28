@@ -235,3 +235,47 @@ hotels) saturated the node, and at 6,000 req/s the unbounded executor queue exha
 Saturation ~10,700 req/s (100 hotels) and ~1,140 req/s (1000 hotels): HTTP and JSON add little over
 the in-process search. Past saturation the node sheds the excess with 503s, keeps serving at its
 capacity and recovers; no OutOfMemoryError.
+
+## 2026-11-28 · Phase 4 · events over Kafka: visibility latency · local-m3max
+Backoffice (Spring Boot, Postgres 17) -> transactional outbox -> relay -> Kafka 4.1.1 (single node,
+KRaft, Docker Desktop) -> search node feed thread -> catalog swap. Seed `10,50,100` (160 hotels);
+rounds on the 100-hotel destination, one write every 100 ms after 30 warm-up rounds. Bench:
+`io.mateu.zcbe.node.VisibilityBench`, script `docs/results/events/run-visibility.sh`. Everything on
+the laptop; Kafka and Postgres in Docker Desktop's VM, backoffice/node/bench on the host.
+Build: `mvn clean install` at the start, then incremental `mvn package` after two config-only
+changes (shaded jar checked to contain the feed and bench classes); not a clean build per run.
+
+Each round POSTs a change (it commits before answering and returns the new event version) and polls
+the node's `/v2/admin/hotel` until it serves that version. "commit -> visible" starts at the
+response, so it is an upper bound of commit -> swap plus one poll; "created -> swap" is the node's
+own figure (outbox row stamped inside the transaction, epoch µs, -> swap; same machine clock).
+
+| event | wire size | rounds | commit -> visible p50 / p90 / p99 / max ms | created -> swap p50 / p99 ms | request -> visible p50 / p99 ms |
+|---|---:|---:|---|---|---|
+| inventory (allotment period + ZCBI) | 7 KB | 300 | **3.4** / 7.5 / 15.7 / 27.4 | 5.4 / 23.8 | 53.0 / 123 |
+| snapshot (whole contract, ZCBS) | 54–135 KB (avg 60) | 200 | **19.7** / 22.4 / 26.6 / 31.5 | 12.2 / 32.7 (window mixed with inventories) | 68.2 / 153 |
+
+- A booking-sized change is searchable **~3–5 ms after commit**; the node applies it with one swap,
+  searches never wait.
+- "request -> visible" (~50–70 ms) is dominated by the backoffice loading and projecting the whole
+  hotel inside the transaction (~45 ms for tens of thousands of period rows), not by the pipeline.
+  Republishing all 160 hotels: 12 s (75 ms per hotel). An inventory event should not need the
+  whole projection: open issue.
+- Snapshots are ~15 ms slower than inventories. Not compression (lz4 vs none: same), not the
+  consumer's receive buffer (64 KB vs 1 MB: same). A probe (`docs/results/events/KafkaProbe.java`,
+  produce + consume one record) isolated it: from the host through Docker Desktop's port
+  forwarding, any record ≥16 KB costs ~13 ms per produce (1 KB / 7 KB: ~1 ms); from a container on
+  the compose network the same probe gives 0.7–1.3 ms up to 130 KB. So it is the Docker Desktop
+  host<->VM network path, not Kafka nor the engine: with the broker reachable natively a snapshot
+  should be visible in a few ms too. To re-measure on Linux (phase 6 machines).
+- Bootstrap of a fresh node: 160 hotels from the compacted topics in 0.5–0.9 s (160–902 records; the
+  active segment is not compacted yet), before it listens. Search results byte-identical to the
+  synthetic node of the same spec (3 searches compared, every hotel of each destination).
+
+Failed / discarded attempts:
+- First scripted run: the backoffice could not connect to Postgres ("connection attempt failed")
+  right after the previous instance was killed; the rerun started fine.
+- Second scripted run: the inventory half completed (table above); the snapshot half died at round
+  ~130: Postgres answered `could not extend file ...: Read-only file system` and then the Docker
+  daemon went away (host disk at 99 %, 13 GiB free). The snapshot row comes from the interactive run
+  just before it (same build and configuration, 200 rounds).

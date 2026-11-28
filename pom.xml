@@ -24,6 +24,8 @@
         <junit.version>5.11.4</junit.version>
         <jol.version>0.17</jol.version>
         <jmh.version>1.37</jmh.version>
+        <!-- same as the Spring Boot BOM of the backoffice -->
+        <kafka.version>4.2.2</kafka.version>
     </properties>
 
     <dependencyManagement>
@@ -42,6 +44,11 @@
                 <groupId>io.mateu.zcbe</groupId>
                 <artifactId>engine-projection</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.kafka</groupId>
+                <artifactId>kafka-clients</artifactId>
+                <version>${kafka.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.openjdk.jmh</groupId>
