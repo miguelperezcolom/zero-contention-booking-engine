@@ -1,0 +1,527 @@
+package io.mateu.zcbe.bench;
+
+import io.mateu.zcbe.core.CommercialModel;
+import io.mateu.zcbe.core.HotelSnapshot;
+import io.mateu.zcbe.core.HotelSnapshotBuilder;
+import io.mateu.zcbe.core.HotelSnapshotBuilder.OfferDef;
+import io.mateu.zcbe.core.HotelSnapshotBuilder.PackageDef;
+import io.mateu.zcbe.core.InventoryMode;
+import io.mateu.zcbe.core.OfferEffect;
+import io.mateu.zcbe.core.OfferType;
+import io.mateu.zcbe.core.PostingRhythm;
+import io.mateu.zcbe.core.PricingMode;
+import io.mateu.zcbe.core.SearchRequest;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Hand-built hotels and targeted requests appended to the golden data (ports/README.md, "Edge
+ * cases"). The synthetic catalog and {@code RequestMix} leave some rules untested: a port could
+ * break them and still match. Each hotel lives alone in its own destination
+ * ({@link #FIRST_DESTINATION}+) and is built so that the rule it targets changes the result:
+ * usually a cheap option that the rule must discard (so the answer moves to a dearer room or
+ * plan, or disappears), or prices chosen so that the rule moves the total by at least one cent.
+ *
+ * <p>Horizon 2027-01-01 + 365 days, like the synthetic catalog. Default booking day 2026-12-01.
+ */
+final class GoldenEdgeCases {
+
+    static final int FIRST_DESTINATION = 100;
+    static final int FIRST_HOTEL_ID = 1_000_001;
+
+    static final int FIRST_DAY = day(2027, 1, 1);
+    static final int DAYS = 365;
+    static final int END = FIRST_DAY + DAYS;
+    static final int TODAY = day(2026, 12, 1);
+
+    private static final int ALL = HotelSnapshotBuilder.ALL;
+    private static final int SA = 0;
+    private static final int AD = 1;
+
+    final List<HotelSnapshot> hotels = new ArrayList<>();
+    final List<SearchRequest> requests = new ArrayList<>();
+
+    private int destination;
+    private int hotelId;
+
+    GoldenEdgeCases() {
+        freeNightsTieBreak();
+        freeNightsTieWithFixedPerNight();
+        weekdayPackages();
+        percentHalfUpPerNight();
+        restrictions();
+        commercial();
+        inventory();
+        guests();
+        offers();
+        longStaysAndHorizon();
+    }
+
+    static int day(int y, int m, int d) {
+        return (int) LocalDate.of(y, m, d).toEpochDay();
+    }
+
+    // ================================================================ 1. free nights: ties -> latest night
+
+    /**
+     * 100.00 every night. Combinable cascade: stay 3 pay 2 first (priority 0), then 10 % on the
+     * nights of [W1, W2) only. All nights tie, so WHICH night is free decides whether the free night
+     * is one the 10 % would have discounted.
+     */
+    private void freeNightsTieBreak() {
+        int w1 = day(2027, 3, 10);
+        int w2 = day(2027, 3, 20);
+        HotelSnapshotBuilder b = flat(1, 1, 1, 10_000);
+        b.add(OfferDef.freeNights(3, 2).combinable(true).priority(0));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_000).combinable(true).priority(1).travelWindow(w1, w2));
+        HotelSnapshot h = b.build();
+        int d = add(h);
+        req(d, w1 - 2, 3, TODAY, 2);    // 10 % on the last night only: latest free -> 200.00, earliest -> 190.00
+        req(d, w2 - 1, 3, TODAY, 2);    // 10 % on the first night only: latest -> 190.00, earliest -> 200.00
+        req(d, w1 - 1, 3, TODAY, 2);    // 10 % on nights 2-3: latest -> 190.00, earliest -> 180.00
+        req(d, w1 - 3, 6, TODAY, 2);    // two free nights, 10 % on the last 3
+        req(d, w2 - 4, 6, TODAY, 2);    // two free nights, 10 % on the first 4
+        req(d, w1 + 1, 7, TODAY, 2);    // all nights discounted: the tie-break does not matter
+        req(d, w1 - 1, 9, TODAY, 2);    // three free nights, 10 % on nights 2-9
+    }
+
+    /**
+     * Two cheapest nights tied at 80.00 inside the free-nights travel window (stay 4 pay 3,
+     * combinable), then a combinable 15.00 per-night discount on the last night only. A cheaper
+     * night (50.00) just before the window must not be the free one.
+     */
+    private void freeNightsTieWithFixedPerNight() {
+        int t0 = day(2027, 5, 3);
+        HotelSnapshotBuilder b = flat(1, 1, 1, 10_000);
+        b.price(0, 0, SA, t0 + 1, t0 + 2, 8_000, 0);
+        b.price(0, 0, SA, t0 + 3, t0 + 4, 8_000, 0);
+        b.price(0, 0, SA, t0 - 1, t0, 5_000, 0);
+        b.add(OfferDef.freeNights(4, 3).combinable(true).priority(0).travelWindow(t0, t0 + 4));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_NIGHT, 1_500).combinable(true).priority(1)
+                .travelWindow(t0 + 3, t0 + 9));
+        int d = add(b.build());
+        req(d, t0, 4, TODAY, 2);        // latest free (night 4): 280.00; earliest (night 2): 265.00
+        req(d, t0 - 1, 5, TODAY, 2);    // the 50.00 night is outside the free-nights window
+        req(d, t0, 4, TODAY, 2, 3, 0, 0);   // same, 3 rooms
+    }
+
+    // ================================================================ 2. packages with rhythm WEEKDAYS
+
+    /**
+     * One package per weekday, 2^k euros per room (Monday 1.00 ... Sunday 64.00): the package total
+     * spells out the weekdays of the stay, so an off-by-one weekday changes every request. Plus a
+     * Monday+Friday+Sunday package per adult limited to a date window, and an arrival-night and a
+     * last-night package.
+     */
+    private void weekdayPackages() {
+        HotelSnapshotBuilder b = flat(1, 1, 1, 10_000);
+        for (int k = 0; k < 7; k++) {
+            b.add(new PackageDef().weekdays(1 << k).perRoom(100 << k));
+        }
+        int from = day(2027, 6, 9);
+        b.add(new PackageDef().weekdays(0b1010001).perAdult(50).nights(from, from + 10));
+        b.add(new PackageDef().rhythm(PostingRhythm.ARRIVAL_NIGHT).perRoom(7).nights(day(2027, 6, 1), day(2027, 6, 30)));
+        b.add(new PackageDef().rhythm(PostingRhythm.LAST_NIGHT).perChild(11).nights(day(2027, 6, 1), day(2027, 6, 30)));
+        int d = add(b.build());
+        int monday = day(2027, 6, 7);
+        for (int k = 0; k < 7; k++) {
+            req(d, monday + k, 1, TODAY, 2);            // every arrival weekday, one night
+        }
+        req(d, monday + 4, 2, TODAY, 2);                // Fri-Sat
+        req(d, monday + 5, 3, TODAY, 2, 1, 0, 0, 6);    // Sat-Mon, a child
+        req(d, monday + 2, 5, TODAY, 3);                // Wed-Sun, crosses the window start
+        req(d, monday + 6, 6, TODAY, 2, 2, 0, 0);       // Sun-Fri, 2 rooms
+        req(d, monday + 1, 9, TODAY, 1);                // Tue-Wed of next week
+        req(d, monday + 10, 14, TODAY, 2, 1, 0, 0, 4, 9);   // two weeks, window end
+    }
+
+    // ================================================================ 3. per-night percent, rounded half up
+
+    /**
+     * Per-person plan with adult factors 133.33 % (alone), 100 % and 83.33 % (2nd, 3rd adults), so a
+     * night is not a whole number of cents; two combinable percents (12.34 %, then 5 %) are rounded
+     * per night at 10^-4 cent, half up. Each request has its own price period, chosen so that the
+     * half-up roundings, times nights and rooms, cross a cent boundary of the final rounding.
+     */
+    private void percentHalfUpPerNight() {
+        int[][] cases = {   // adults, nights, rooms, price
+                {2, 1, 2, 18_387}, {2, 3, 3, 9_403}, {2, 7, 4, 9_390}, {1, 2, 5, 10_835}, {2, 5, 6, 9_424},
+                {3, 4, 7, 9_353}, {2, 14, 8, 9_062}, {2, 2, 9, 10_084}, {1, 10, 3, 9_551}, {2, 6, 2, 10_909}};
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 1, 1, 1)
+                .room(0, 3, 0, 3, 1)
+                .plan(0, PricingMode.PER_PERSON, CommercialModel.NET)
+                .adultFactor(0, 0, 13_333)
+                .adultFactor(0, 1, 10_000)
+                .adultFactor(0, 2, 8_333)
+                .adultFactor(0, 3, 8_333)
+                .adultFactor(0, 4, 8_333)
+                .price(0, ALL, SA, FIRST_DAY, END, 10_000)
+                .allotment(ALL, FIRST_DAY, END, 20);
+        int start = day(2027, 2, 1);
+        for (int i = 0; i < cases.length; i++) {
+            b.price(0, ALL, SA, start + 15 * i, start + 15 * (i + 1), cases[i][3]);
+        }
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_234).combinable(true).priority(0));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 500).combinable(true).priority(1));
+        int d = add(b.build());
+        for (int i = 0; i < cases.length; i++) {
+            req(d, start + 15 * i, cases[i][1], TODAY, cases[i][0], cases[i][2], 0, 0);
+        }
+    }
+
+    // ================================================================ 4. restrictions
+
+    /**
+     * Room 0 at 100.00, room 1 at 150.00; each restriction is set on room 0 in its own 10-day period,
+     * so a request it must reject answers room 1 instead (and one where it must not, room 0).
+     */
+    private void restrictions() {
+        HotelSnapshotBuilder b = flat(2, 1, 1, 10_000);
+        b.price(0, 1, SA, FIRST_DAY, END, 15_000, 0);
+        int base = day(2027, 4, 1);
+        int x0 = base + 5;
+        b.closedToDeparture(0, 0, x0, x0 + 1, true);
+        int x1 = base + 15;
+        b.closedToArrival(0, 0, x1, x1 + 1, true);
+        b.closedToArrival(0, ALL, x1 + 5, x1 + 6, true);
+        int x2 = base + 25;
+        b.minLosArrival(0, 0, x2, x2 + 1, 3);
+        b.maxLosArrival(0, 0, x2 + 1, x2 + 2, 4);
+        int x3 = base + 35;
+        b.losNotAvailable(0, 0, x3, x3 + 1, 0b1000_0010);          // 2 and 8 nights
+        int x4 = base + 45;
+        b.minStayThrough(0, 0, x4 + 2, x4 + 3, 4);
+        b.maxStayThrough(0, 0, x4 + 2, x4 + 3, 5);
+        int x5 = base + 55;
+        b.minAdvance(0, 0, x5, x5 + 3, 10);
+        int x6 = base + 65;
+        b.maxAdvance(0, 0, x6, x6 + 1, 30);
+        int x7 = base + 75;
+        b.closedChannels(0, 0, x7, x7 + 2, (1L << 2) | (1L << 40));
+        int x8 = base + 85;
+        b.closed(0, 0, x8, x8 + 1, true);
+        b.closedToDeparture(0, 0, END - 1, END, true);             // last day of the horizon
+        int d = add(b.build());
+        req(d, x0 - 3, 3, TODAY, 2);            // departs on the CTD day -> room 1
+        req(d, x0 - 3, 2, TODAY, 2);            // departs the day before -> room 0
+        req(d, x0 - 1, 3, TODAY, 2);            // CTD day is a night of the stay -> room 0
+        req(d, x0, 2, TODAY, 2);                // arrives on the CTD day -> room 0
+        req(d, x1, 2, TODAY, 2);                // CTA -> room 1
+        req(d, x1 - 1, 3, TODAY, 2);            // CTA night inside the stay -> room 0
+        req(d, x1 + 5, 2, TODAY, 2);            // CTA on every room -> no result
+        req(d, x2, 2, TODAY, 2);                // min LOS 3 on arrival -> room 1
+        req(d, x2, 3, TODAY, 2);                // -> room 0
+        req(d, x2 + 1, 5, TODAY, 2);            // max LOS 4 on arrival -> room 1
+        req(d, x2 + 1, 4, TODAY, 2);            // -> room 0
+        req(d, x2, 6, TODAY, 2);                // max LOS of a later night does not apply -> room 0
+        req(d, x3, 1, TODAY, 2);                // LOS mask -> room 0
+        req(d, x3, 2, TODAY, 2);                // -> room 1
+        req(d, x3, 3, TODAY, 2);                // -> room 0
+        req(d, x3, 8, TODAY, 2);                // -> room 1
+        req(d, x3, 9, TODAY, 2);                // mask covers 1..8 only -> room 0
+        req(d, x3 - 1, 2, TODAY, 2);            // mask is for arrivals only -> room 0
+        req(d, x4, 3, TODAY, 2);                // min stay-through 4 -> room 1
+        req(d, x4, 4, TODAY, 2);                // -> room 0
+        req(d, x4, 6, TODAY, 2);                // max stay-through 5 -> room 1
+        req(d, x4, 5, TODAY, 2);                // -> room 0
+        req(d, x4 + 3, 2, TODAY, 2);            // after the night -> room 0
+        req(d, x5 - 2, 3, x5 - 2 - 8, 2);       // release 10: night x5 booked 10 days ahead -> room 0
+        req(d, x5 - 2, 3, x5 - 2 - 7, 2);       // 9 days -> room 1
+        req(d, x5, 1, x5 - 10, 2);              // -> room 0
+        req(d, x5, 1, x5 - 9, 2);               // -> room 1
+        req(d, x5 + 2, 2, x5 + 2 - 9, 2);       // last restricted night, 9 days -> room 1
+        req(d, x6, 2, x6 - 30, 2);              // max advance 30 -> room 0
+        req(d, x6, 2, x6 - 31, 2);              // -> room 1
+        req(d, x6 - 1, 3, x6 - 31, 2);          // max advance is for arrivals only -> room 0
+        req(d, x7 - 1, 3, TODAY, 2, 1, 2, 0);   // closed for channel 2 -> room 1
+        req(d, x7 - 1, 3, TODAY, 2, 1, 1, 0);   // -> room 0
+        req(d, x7 - 1, 3, TODAY, 2, 1, 40, 0);  // channel 40 (above the markup channels) -> room 1
+        req(d, x7 - 1, 3, TODAY, 2, 1, 41, 0);  // -> room 0
+        req(d, x7 + 2, 2, TODAY, 2, 1, 2, 0);   // after the closed nights -> room 0
+        req(d, x8 - 2, 3, TODAY, 2);            // closed night -> room 1
+        req(d, x8 - 2, 2, TODAY, 2);            // departs on the closed day -> room 0
+        req(d, END - 3, 2, TODAY, 2);           // departs on the CTD last day -> room 1
+        req(d, END - 2, 2, TODAY, 2);           // departure is past the horizon: no CTD check -> room 0
+        req(d, END - 1, 2, TODAY, 2);           // stay beyond the horizon -> no result
+        req(d, FIRST_DAY - 1, 2, TODAY, 2);     // stay before the horizon -> no result
+    }
+
+    // ================================================================ 5. commercial model and markups
+
+    /**
+     * Plan 0 net 100.00 with a markup per channel; plan 1 commissionable (retail) 115.00; plan 2 net
+     * 90.00 sold only to market 1, on channels 0-1, booked in [2026-11-01, 2027-01-01). Board AD
+     * costs the same as SA (ties keep the lower board).
+     */
+    private void commercial() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 1, 2, 3)
+                .room(0, 2, 1, 3, 2)
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .plan(1, PricingMode.PER_ROOM, CommercialModel.COMMISSIONABLE)
+                .plan(2, PricingMode.PER_ROOM, CommercialModel.NET)
+                .childPct(0, 0, 5_000)
+                .commission(1, 1_500)
+                .markup(0, 0, 1_250, 300)
+                .markup(0, 3, 2_000, 0)
+                .markup(0, 4, 1_250, 0)
+                .markup(0, 5, 1_500, 0)
+                .markup(0, 6, 0, 1_501)
+                .channels(2, 0b11, 1L << 1)
+                .sellWindow(2, day(2026, 11, 1), day(2027, 1, 1))
+                .childBand(0, 11)
+                .allotment(ALL, FIRST_DAY, END, 9);
+        for (int board = 0; board < 2; board++) {
+            b.price(0, 0, board, FIRST_DAY, END, 10_000, 2_000);
+            b.price(1, 0, board, FIRST_DAY, END, 11_500, 2_000);
+            b.price(2, 0, board, FIRST_DAY, END, 9_000, 2_000);
+        }
+        int odd = day(2027, 8, 2);
+        b.price(0, 0, SA, odd, odd + 1, 9_996, 2_000);     // 9_996 x 12.5 % = 1_249.5 -> 1_250
+        int d = add(b.build());
+        int in = day(2027, 8, 10);
+        req(d, in, 1, TODAY, 2, 1, 0, 0);       // 100.00 + 12.5 % + 3.00 = 115.50 > 115.00 retail -> plan 1
+        req(d, in, 1, TODAY, 2, 1, 1, 0);       // no markup -> plan 0
+        req(d, in, 1, TODAY, 2, 1, 3, 0);       // 20 % -> plan 1
+        req(d, in, 1, TODAY, 2, 1, 5, 0);       // 15 % = 115.00: tie with plan 1 -> plan 0 (lower plan)
+        req(d, in, 1, TODAY, 2, 1, 6, 0);       // fixed 15.01 -> plan 1
+        req(d, in, 1, TODAY, 2, 1, 20, 0);      // channel >= 16 has no markup -> plan 0 at net
+        req(d, in, 1, TODAY, 2, 2, 0, 0);       // 2 rooms: fixed markup per room
+        req(d, in, 3, TODAY, 2, 3, 6, 0);       // 3 rooms, 3 nights: fixed markup per room and stay
+        req(d, in, 2, TODAY, 2, 1, 1, 1);       // market 1, channel 1, in the sell window -> plan 2
+        req(d, in, 2, TODAY, 2, 1, 2, 1);       // channel 2 is not sold by plan 2
+        req(d, in, 2, day(2027, 1, 1), 2, 1, 1, 1);   // booked at the end of the sell window (exclusive)
+        req(d, in, 2, TODAY, 2, 1, 1, 0, 5);    // a child in band 0 pays 50 % of the extra slot
+        req(d, odd, 1, TODAY, 2, 1, 4, 0);      // markup rounded half up: 112.46
+        req(d, odd, 1, TODAY, 2, 1, 0, 0);
+    }
+
+    // ================================================================ 6. inventory
+
+    /**
+     * Room 0 80.00 with 1 unit, room 1 90.00 with 2 units, room 2 100.00 free sale (0 units),
+     * room 3 120.00 with 9 units. Periods: on request, hotel stop sales, room stop sales, a night
+     * without allotment, mixed free-sale / on-request nights.
+     */
+    private void inventory() {
+        HotelSnapshotBuilder b = flat(4, 1, 1, 8_000);
+        b.price(0, 1, SA, FIRST_DAY, END, 9_000, 0);
+        b.price(0, 2, SA, FIRST_DAY, END, 10_000, 0);
+        b.price(0, 3, SA, FIRST_DAY, END, 12_000, 0);
+        b.allotment(0, FIRST_DAY, END, 1);
+        b.allotment(1, FIRST_DAY, END, 2);
+        b.allotment(2, FIRST_DAY, END, 0);
+        b.inventoryMode(2, FIRST_DAY, END, InventoryMode.FREE_SALE);
+        int base = day(2027, 9, 1);
+        int onRequest = base + 2;
+        b.allotment(1, onRequest, onRequest + 1, 0);
+        b.inventoryMode(1, onRequest, onRequest + 1, InventoryMode.ON_REQUEST);
+        int stop = base + 12;
+        b.stopSales(stop, stop + 1, true);
+        int roomStop = base + 22;
+        b.roomStopSales(0, roomStop, roomStop + 2, true);
+        b.roomStopSales(2, roomStop, roomStop + 2, true);
+        int noUnits = base + 32;
+        b.allotment(0, noUnits, noUnits + 1, 0);
+        int mixed = base + 42;
+        b.inventoryMode(2, mixed, mixed + 1, InventoryMode.ON_REQUEST);
+        b.inventoryMode(2, mixed + 1, mixed + 2, InventoryMode.ALLOTMENT);
+        b.allotment(2, mixed + 1, mixed + 2, 4);
+        int d = add(b.build());
+        req(d, base + 6, 2, TODAY, 2);                  // room 0
+        req(d, base + 6, 2, TODAY, 2, 2, 0, 0);         // 2 rooms: room 0 has 1 unit -> room 1
+        req(d, base + 6, 2, TODAY, 2, 3, 0, 0);         // 3 rooms -> room 2 (free sale, no units)
+        req(d, base + 6, 2, TODAY, 2, 9, 0, 0);         // 9 rooms -> room 2
+        req(d, onRequest - 1, 3, TODAY, 2, 2, 0, 0);    // room 1 on request on a night -> on request
+        req(d, onRequest + 1, 2, TODAY, 2, 2, 0, 0);    // after it -> room 1, confirmed
+        req(d, stop - 1, 2, TODAY, 2);                  // hotel stop sales -> no result
+        req(d, stop - 2, 2, TODAY, 2);                  // departs on the stop day -> room 0
+        req(d, roomStop + 1, 3, TODAY, 2);              // rooms 0 and 2 stopped -> room 1
+        req(d, roomStop + 1, 3, TODAY, 2, 3, 0, 0);     // -> room 3
+        req(d, noUnits - 1, 3, TODAY, 2);               // room 0 without units one night -> room 1
+        req(d, mixed, 2, TODAY, 2, 3, 0, 0);            // room 2: on request + 4 units -> room 2 on request
+        req(d, mixed, 2, TODAY, 2, 5, 0, 0);            // 5 rooms: only 4 units on the second night -> room 3
+        req(d, mixed + 1, 1, TODAY, 2, 4, 0, 0);        // the allotment night alone, 4 rooms -> room 2 confirmed
+    }
+
+    // ================================================================ 7. guests, capacity, tourist tax
+
+    /**
+     * Infants 0-1, bands 2-6 and 7-11, 12+ count as adults. Room 0: 1-2 adults, up to 2 children,
+     * 1 infant, 3 guests, combinations 1A, 2A, 2A1C and 1A2C only. Room 1: 2-4 adults, 3 children,
+     * 2 infants, 2-5 guests. Room 2: 5-8 adults, 2 children, 9 guests. Plans: per room in room 0 (child
+     * and infant percents), per person in room 1 (lone adult, child positions), occupancy table in room 2.
+     * Tourist tax 2.50 per payer (12+) and night, at most 7 nights.
+     */
+    private void guests() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 3, 1, 3)
+                .infants(1)
+                .childBand(2, 6)
+                .childBand(7, 11)
+                .room(0, 1, 2, 2, 1, 1, 3, 2)
+                .room(1, 2, 4, 3, 2, 2, 5, 2)
+                .room(2, 5, 8, 2, 0, 5, 9, 2)
+                .allowedOccupancies(0, HotelSnapshotBuilder.occupancyBit(1, 0) | HotelSnapshotBuilder.occupancyBit(2, 0)
+                        | HotelSnapshotBuilder.occupancyBit(2, 1) | HotelSnapshotBuilder.occupancyBit(1, 2))
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .childPct(0, 0, 2_500)
+                .childPct(0, 1, 5_000)
+                .infantPct(0, 1_000)
+                .plan(1, PricingMode.PER_PERSON, CommercialModel.NET)
+                .adultFactor(1, 0, 15_000)
+                .childFactor(1, 0, 0, 0)
+                .childFactor(1, 0, 1, 5_000)
+                .childFactor(1, 1, 0, 5_000)
+                .childFactor(1, 1, 1, 7_500)
+                .infantFactor(1, 0)
+                .plan(2, PricingMode.OCCUPANCY_TABLE, CommercialModel.NET)
+                .price(0, 0, SA, FIRST_DAY, END, 10_000, 3_000)
+                .price(1, 1, SA, FIRST_DAY, END, 6_000)
+                .price(2, 2, SA, FIRST_DAY, END, 6_000, 10_000, 14_000, 17_000, 20_000, 3_000, 2_000, 2_500)
+                .touristTax(250, 12, 7)
+                .allotment(ALL, FIRST_DAY, END, 9);
+        b.add(new PackageDef().plans(1L << 1).perChild(500));
+        int d = add(b.build());
+        int in = day(2027, 10, 4);
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 0);            // an infant
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 0, 1);         // two infants: room 0 allows 1
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 5, 9);         // two children, bands 0 and 1 (oldest first)
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 9, 5);         // same, other order
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 3, 4, 10);     // three children
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 12, 3);        // 12 counts as an adult and pays the tax
+        req(d, in, 3, TODAY, 2, 1, 0, 0, 17);           // 17 too
+        req(d, in, 3, TODAY, 1, 1, 0, 0, 5);            // 1A1C is not an allowed combination in room 0
+        req(d, in, 3, TODAY, 1, 1, 0, 0, 5, 8);         // 1A2C is
+        req(d, in, 3, TODAY, 1, 1, 0, 0, 0);            // an infant does not count for the combination
+        req(d, in, 10, TODAY, 1, 2, 0, 0);              // lone adult, 10 nights: tax for 7, 2 rooms
+        req(d, in, 8, TODAY, 2, 3, 0, 0, 0, 13);        // 3 rooms, tax cap
+        req(d, in, 2, TODAY, 7);                        // 7 adults: occupancy table, extra adults
+        req(d, in, 2, TODAY, 6, 1, 0, 0, 3, 8);         // 6 adults + 2 children
+        req(d, in, 2, TODAY, 5, 2, 0, 0, 1);            // infant in room 2 (no infants allowed)
+        req(d, in, 2, TODAY, 9);                        // no room for 9 adults
+    }
+
+    // ================================================================ 8. offers
+
+    /**
+     * Plan 0 room 0 SA 100.00 / AD 120.00, room 1 (3 adults only) SA 130.00; plan 1 room 0 SA 105.00. Early booking
+     * (60+ days), last minute (up to 7 days), long stay (7-10 nights), a combinable pair limited by
+     * booking window, channel and board, and a per-stay amount larger than the stay.
+     */
+    private void offers() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 2, 2)
+                .room(0, 2, 1, 3, 2)
+                .room(1, 3, 3, 1, 0, 3, 4, 2)
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .plan(1, PricingMode.PER_ROOM, CommercialModel.NET)
+                .price(0, 0, SA, FIRST_DAY, END, 10_000, 0)
+                .price(0, 0, AD, FIRST_DAY, END, 12_000, 0)
+                .price(0, 1, SA, FIRST_DAY, END, 13_000, 0)
+                .price(1, 0, SA, FIRST_DAY, END, 10_500, 0)
+                .allotment(ALL, FIRST_DAY, END, 9);
+        int bw0 = day(2027, 2, 1);
+        int bw1 = day(2027, 2, 11);
+        int huge = day(2027, 11, 1);
+        b.add(new OfferDef(OfferType.EARLY_BOOKING, OfferEffect.PERCENT, 1_500).minAdvance(60).plans(1L));
+        b.add(new OfferDef(OfferType.LAST_MINUTE, OfferEffect.PERCENT, 2_000).maxAdvance(7));
+        b.add(new OfferDef(OfferType.LONG_STAY, OfferEffect.FIXED_PER_STAY, 5_000).minNights(7).maxNights(10));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_000).combinable(true).bookingWindow(bw0, bw1)
+                .channels(0b11));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_NIGHT, 500).combinable(true).boards(1 << AD));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_STAY, 9_000_000).plans(1L << 1).rooms(1L)
+                .travelWindow(huge, huge + 7));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 9_999).rooms(1L << 1));
+        int d = add(b.build());
+        int in = day(2027, 3, 15);
+        req(d, in, 3, in - 60, 2);              // early booking, 60 days: 15 % on plan 0
+        req(d, in, 3, in - 59, 2);              // 59 days: no offer
+        req(d, in, 3, in - 7, 2);               // last minute, 7 days
+        req(d, in, 3, in - 8, 2);
+        req(d, in, 3, in, 2);                   // booked on the arrival day
+        req(d, in, 3, in + 1, 2);               // arrival in the past -> no result
+        req(d, in, 6, in - 30, 2);              // long stay needs 7 nights
+        req(d, in, 7, in - 30, 2);              // 7: 50.00 per stay
+        req(d, in, 10, in - 30, 2, 2, 0, 0);    // 10, 2 rooms
+        req(d, in, 11, in - 30, 2);             // 11: too long
+        req(d, in, 3, bw0, 2, 1, 1, 0);         // combinable 10 % (+ 5.00 per AD night) in the booking window
+        req(d, in, 3, bw1, 2, 1, 1, 0);         // booking window end is exclusive
+        req(d, in, 3, bw0, 2, 1, 2, 0);         // channel 2 not eligible
+        req(d, in, 7, bw0, 2, 1, 0, 0);         // long stay vs the combinable pair
+        req(d, huge - 2, 4, TODAY, 2);          // per-stay amount larger than the stay -> 0.00 on plan 1
+        req(d, huge + 6, 3, TODAY, 2, 3, 0, 0); // 3 rooms, last night in the window
+        req(d, in, 2, in - 90, 3);              // 3 adults: only room 1, 99.99 % off
+    }
+
+    // ================================================================ 9. long stays, price bounds, horizon
+
+    /**
+     * Stays of 28-60 nights crossing the 28-day price-bound blocks: two rooms whose order flips
+     * from block to block, a free-nights offer (stay 7 pay 6) and a markup.
+     */
+    private void longStaysAndHorizon() {
+        HotelSnapshotBuilder b = flat(2, 2, 1, 10_000);
+        b.price(0, 1, SA, FIRST_DAY, END, 9_000, 0);
+        b.price(0, 0, AD, FIRST_DAY, END, 11_000, 0);
+        b.price(0, 1, AD, FIRST_DAY, END, 12_000, 0);
+        for (int k = 0; k < 13; k += 2) {
+            b.price(0, 0, SA, FIRST_DAY + 28 * k, FIRST_DAY + 28 * (k + 1), 7_000, 0);
+            b.price(0, 1, SA, FIRST_DAY + 28 * k + 3, FIRST_DAY + 28 * k + 5, 0, 0);   // room 1 not for sale
+        }
+        b.markup(0, ALL, 1_000, 0);
+        b.add(OfferDef.freeNights(7, 6).rooms(1L));
+        int d = add(b.build());
+        req(d, FIRST_DAY, 28, TODAY, 2);
+        req(d, FIRST_DAY + 20, 30, TODAY, 2);
+        req(d, FIRST_DAY + 27, 2, TODAY, 2);
+        req(d, FIRST_DAY + 50, 60, TODAY, 2, 2, 0, 0);
+        req(d, FIRST_DAY + 54, 60, TODAY, 2);
+        req(d, END - 60, 60, TODAY, 2);          // ends on the last day of the horizon
+        req(d, END - 59, 60, TODAY, 2);          // one night too far -> no result
+    }
+
+    // ================================================================ helpers
+
+    /** {@code rooms} x {@code boards} hotel, one net per-room plan at {@code price} (room 0 board 0; others too until overridden). */
+    private HotelSnapshotBuilder flat(int rooms, int boards, int plans, int price) {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, rooms, boards, plans)
+                .childBand(0, 11)
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .childPct(0, 0, 5_000)
+                .allotment(ALL, FIRST_DAY, END, 9);
+        for (int r = 0; r < rooms; r++) {
+            b.room(r, 3, 2, 4, 2);
+            for (int board = 0; board < boards; board++) {
+                b.price(0, r, board, FIRST_DAY, END, price, 3_000);
+            }
+        }
+        return b;
+    }
+
+    private int nextHotel() {
+        return FIRST_HOTEL_ID + hotelId++;
+    }
+
+    private int nextDestination() {
+        return FIRST_DESTINATION + destination++;
+    }
+
+    private int add(HotelSnapshot h) {
+        hotels.add(h);
+        return h.destinationId();
+    }
+
+    private void req(int destination, int checkIn, int nights, int bookingDay, int adults) {
+        req(destination, checkIn, nights, bookingDay, adults, 1, 0, 0);
+    }
+
+    private void req(int destination, int checkIn, int nights, int bookingDay, int adults, int rooms, int channel,
+                     int market, int... childAges) {
+        SearchRequest r = new SearchRequest().set(destination, checkIn, nights, bookingDay, adults).rooms(rooms)
+                .channel(channel, market);
+        for (int age : childAges) {
+            r.addChild(age);
+        }
+        requests.add(r);
+    }
+}

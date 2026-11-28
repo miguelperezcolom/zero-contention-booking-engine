@@ -1,5 +1,5 @@
-//! Golden test (ports/README.md): load the catalog, run all 900 requests, diff against
-//! expected.csv line by line. Run with `cargo test --release`.
+//! Golden test (ports/README.md): load the catalog, run every request (900 RequestMix requests
+//! plus the hand-built edge cases), diff against expected.csv line by line. Run with `cargo test --release`.
 
 use std::fs;
 
@@ -61,5 +61,10 @@ fn request_mix_matches_java() {
             }
         }
     }
-    assert_eq!(id, expected.len());
+    // the hand-built edge cases follow, in destinations of their own (ports/README.md)
+    for line in &expected[id..] {
+        let destination: i32 = line.split(',').nth(1).unwrap().parse().unwrap();
+        assert!(destination >= 3, "not a RequestMix request but in a synthetic destination: {line}");
+    }
+    println!("{id} RequestMix requests equal, {} edge cases", expected.len() - id);
 }

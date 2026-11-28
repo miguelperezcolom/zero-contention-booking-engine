@@ -590,3 +590,21 @@ code that most needs stress tests under ASan/TSan; (4) an HTTP server and JSON w
 What C made easy: exact control of layout (one 64-byte aligned block per contract, the inventory
 apart for copy-on-write), decode by `memcpy` (1,110 hotels, 75 MB, decoded and validated in 17 ms),
 zero allocation that is trivially visible in the code, no warm-up and no GC in the tail.
+
+## 2026-11-28 · Ports · golden edge cases · local-m3max
+`ports/README.md` (Edge cases), `engine-bench/.../GoldenEdgeCases.java`. The port authors broke
+three rules on purpose and still matched 900/900: free-nights tie-break, `WEEKDAYS` packages,
+half-up rounding of per-night percents. 10 hand-built hotels (destinations 100-109) and 143
+targeted requests appended after the 900 `RequestMix` ones (those and their 212,107 expected lines
+byte-identical): 1,043 requests, 212,241 lines.
+
+**Mutations of the Java engine** (regenerated, then reverted): free nights to the earliest night →
+9 requests change; weekday +1 / −1 → 12 / 13; per-night percent truncated → 10 (+1 cent each). The
+synthetic part never changes. The same three mutations in the Go port: 9, 12 and 10 requests fail.
+
+**Ports on the new data**: search results already equal in Go, Rust and C (1,043/1,043; C also
+under ASan/UBSan and the fuzz/reclaim/TSan runs of `make test`). Only harness bugs: the Go and
+Rust request-mix tests assumed every request of `requests.csv` comes from `RequestMix` (Go iterated
+all destination ids up to the highest one and compared request 900 with a generated one; Rust
+asserted 900 = file length). Fixed: they check the `RequestMix` requests of the synthetic
+destinations and that the rest are in destinations of their own.
