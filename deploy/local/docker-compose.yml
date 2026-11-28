@@ -1,4 +1,7 @@
 # Local source of truth for the backoffice: docker compose -f deploy/local/docker-compose.yml up -d
+#   postgres  localhost:5433  write model
+#   kafka     localhost:9094  events to the search nodes (single node, KRaft, no ZooKeeper)
+# Port 9094 on the host (not 9092) so it does not clash with another local broker.
 services:
   postgres:
     image: postgres:17
@@ -10,5 +13,52 @@ services:
       - "5433:5432"
     volumes:
       - zcbe-pg:/var/lib/postgresql/data
+
+  kafka:
+    image: apache/kafka:4.1.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # snapshots are tens of KB; allow up to 16 MB per message
+      KAFKA_MESSAGE_MAX_BYTES: 16777216
+    ports:
+      - "9094:9094"
+    volumes:
+      - zcbe-kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # Creates the topics once the broker is up (the backoffice relay also creates them if missing).
+  # Both compacted, key = hotel id: the value is the hotel's whole state (a ZCBS snapshot, a ZCBI
+  # inventory), so the latest record per hotel is all a starting search node needs.
+  kafka-topics:
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for t in zcbe.snapshots zcbe.inventory; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t \
+            --partitions 1 --replication-factor 1 --config cleanup.policy=compact --config max.message.bytes=16777216
+        done
+    restart: "no"
+
 volumes:
   zcbe-pg:
+  zcbe-kafka:

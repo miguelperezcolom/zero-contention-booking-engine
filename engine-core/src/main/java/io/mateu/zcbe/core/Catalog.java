@@ -100,6 +100,60 @@ public final class Catalog {
         return hotels[i].destinationId == snapshot.destinationId ? new Catalog(this, hs, vs) : new Catalog(hs, vs);
     }
 
+    /**
+     * Batch form of {@link #withHotel}: applies {@code snapshots[k]} at {@code versions[k]} (each
+     * one only if newer than what the catalog, or an earlier entry of the batch, holds) with a
+     * single copy of the reference arrays. A feed applies one batch per poll, so a burst of events
+     * costs one swap and one array copy instead of one per event (and a bootstrap of n hotels is
+     * O(n log n), not O(n²)). Returns {@code this} if nothing is newer.
+     */
+    public Catalog withHotels(HotelSnapshot[] snapshots, long[] versions) {
+        if (snapshots.length != versions.length) {
+            throw new IllegalArgumentException("snapshots and versions differ in length");
+        }
+        int n = hotels.length;
+        HotelSnapshot[] hs = Arrays.copyOf(hotels, n + snapshots.length);
+        long[] vs = Arrays.copyOf(this.versions, n + snapshots.length);
+        java.util.HashMap<Integer, Integer> added = null;
+        int size = n;
+        boolean changed = false;
+        boolean reindex = false;
+        for (int k = 0; k < snapshots.length; k++) {
+            HotelSnapshot s = snapshots[k];
+            int i = indexOf(s.hotelId);
+            if (i < 0 && added != null) {
+                Integer a = added.get(s.hotelId);
+                i = a == null ? -1 : a;
+            }
+            if (i < 0) {
+                if (added == null) {
+                    added = new java.util.HashMap<>();
+                }
+                added.put(s.hotelId, size);
+                hs[size] = s;
+                vs[size] = versions[k];
+                size++;
+                changed = true;
+                reindex = true;
+            } else if (vs[i] < versions[k]) {
+                if (i < n && hotels[i].destinationId != s.destinationId) {
+                    reindex = true;
+                }
+                hs[i] = s;
+                vs[i] = versions[k];
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return this;
+        }
+        if (size < hs.length) {
+            hs = Arrays.copyOf(hs, size);
+            vs = Arrays.copyOf(vs, size);
+        }
+        return reindex ? new Catalog(hs, vs) : new Catalog(this, hs, vs);
+    }
+
     /** Catalog index of a hotel id, or -1. Binary search, no allocation. */
     public int indexOf(int hotelId) {
         int i = Arrays.binarySearch(sortedIds, hotelId);
