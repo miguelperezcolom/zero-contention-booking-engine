@@ -1,0 +1,144 @@
+package io.mateu.zcbe.core;
+
+/**
+ * Immutable read model of one hotel: everything a search needs, as flat primitive arrays.
+ *
+ * <p>Layouts (the day is always the innermost dimension, so the nights of a stay are contiguous):
+ * <ul>
+ *   <li>{@code rate}, {@code extraAdult}: {@code [(room * boards + board) * days + day]}, cents per night;
+ *       a rate {@code <= 0} means "not for sale".</li>
+ *   <li>{@code allotment}, {@code minStay}, {@code release}: {@code [room * days + day]}.</li>
+ *   <li>{@code closedToArrival}: one bitset per room, {@code [room * words + word]}.</li>
+ *   <li>{@code stopSales}: one bitset for the hotel.</li>
+ * </ul>
+ *
+ * <p>Fields are package-private and final: the engine reads them directly, nobody can mutate them
+ * (the builder hands over private copies). Instances are built by {@link HotelSnapshotBuilder}.
+ */
+public final class HotelSnapshot {
+
+    private static final OfferType[] OFFER_TYPES = OfferType.values();
+
+    final int hotelId;
+    final int destinationId;
+    final int firstDay;
+    final int days;
+    final int rooms;
+    final int boards;
+    final int words;
+
+    // capacity, per room
+    final byte[] maxAdults;
+    final byte[] maxChildren;
+    final byte[] maxOccupancy;
+    final byte[] includedAdults;
+
+    // prices, per room x board x day
+    final int[] rate;
+    final int[] extraAdult;
+
+    // inventory and rules, per room x day
+    final short[] allotment;
+    final byte[] minStay;
+    final byte[] release;
+    final long[] closedToArrival;
+
+    // hotel level
+    final long[] stopSales;
+
+    // child age bands (contiguous from age 0), percentage of the extra-adult supplement
+    final byte[] bandFromAge;
+    final byte[] bandToAge;
+    final short[] bandBp;
+
+    // offers
+    final byte[] offerType;
+    final short[] offerThreshold;
+    final short[] offerBp;
+    final int[] offerArrivalFrom;   // epoch day, inclusive
+    final int[] offerArrivalTo;     // epoch day, exclusive
+
+    HotelSnapshot(int hotelId, int destinationId, int firstDay, int days, int rooms, int boards,
+                  byte[] maxAdults, byte[] maxChildren, byte[] maxOccupancy, byte[] includedAdults,
+                  int[] rate, int[] extraAdult,
+                  short[] allotment, byte[] minStay, byte[] release, long[] closedToArrival,
+                  long[] stopSales,
+                  byte[] bandFromAge, byte[] bandToAge, short[] bandBp,
+                  byte[] offerType, short[] offerThreshold, short[] offerBp,
+                  int[] offerArrivalFrom, int[] offerArrivalTo) {
+        this.hotelId = hotelId;
+        this.destinationId = destinationId;
+        this.firstDay = firstDay;
+        this.days = days;
+        this.rooms = rooms;
+        this.boards = boards;
+        this.words = Bits.words(days);
+        this.maxAdults = maxAdults;
+        this.maxChildren = maxChildren;
+        this.maxOccupancy = maxOccupancy;
+        this.includedAdults = includedAdults;
+        this.rate = rate;
+        this.extraAdult = extraAdult;
+        this.allotment = allotment;
+        this.minStay = minStay;
+        this.release = release;
+        this.closedToArrival = closedToArrival;
+        this.stopSales = stopSales;
+        this.bandFromAge = bandFromAge;
+        this.bandToAge = bandToAge;
+        this.bandBp = bandBp;
+        this.offerType = offerType;
+        this.offerThreshold = offerThreshold;
+        this.offerBp = offerBp;
+        this.offerArrivalFrom = offerArrivalFrom;
+        this.offerArrivalTo = offerArrivalTo;
+    }
+
+    public int hotelId() {
+        return hotelId;
+    }
+
+    public int destinationId() {
+        return destinationId;
+    }
+
+    /** First day of the horizon, as epoch day. */
+    public int firstDay() {
+        return firstDay;
+    }
+
+    /** Length of the horizon in days. */
+    public int days() {
+        return days;
+    }
+
+    public int rooms() {
+        return rooms;
+    }
+
+    public int boards() {
+        return boards;
+    }
+
+    public int offers() {
+        return offerType.length;
+    }
+
+    public OfferType offerType(int offer) {
+        return OFFER_TYPES[offerType[offer]];
+    }
+
+    public int offerDiscountBp(int offer) {
+        return offerBp[offer];
+    }
+
+    /** Index of the age band for {@code age}, or -1 if the child is older than every band (counts as adult). */
+    int bandOf(int age) {
+        for (int i = 0; i < bandFromAge.length; i++) {
+            if (age >= bandFromAge[i] && age <= bandToAge[i]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
