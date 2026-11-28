@@ -19,7 +19,7 @@ import lombok.Setter;
 
 /**
  * A hotel (catalog data). Its contract is edited in the contract page, one tab per part
- * ({@code HotelContractPage}).
+ * ({@code HotelOverview}).
  */
 @Entity
 @Getter
