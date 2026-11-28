@@ -15,7 +15,7 @@ Raw outputs live next to this file (`phase*-*.md`, JMH JSON under `phase3/`).
 | label | CPU | cores used | RAM | JVM |
 |---|---|---|---|---|
 | `local-m3max` | Apple M3 Max | 1–10 performance cores | 36 GiB | Corretto 26.0.2 (C2) |
-| `hetzner-cx23` | Intel Xeon (Skylake), shared vCPU, dedicated node | 1–2 | 4 GB (2 GiB pod) | Temurin 25.0.5.1 LTS (C2) |
+| `hetzner-cx23` | Intel Xeon (Skylake), shared vCPU, dedicated node; AMD EPYC-Rome on the `-v2opt` and `-v2base-epyc` runs (Hetzner does not fix the CPU of the type) | 1–2 | 4 GB (2 GiB pod) | Temurin 25.0.5.1 LTS (C2) |
 | `pi1` | Raspberry Pi 1 Model B rev 2, ARMv6 700 MHz | 1 | 512 MB (426 usable) | Zulu 11.0.33.1, Client VM (C1 only) |
 
 ---
@@ -590,3 +590,87 @@ code that most needs stress tests under ASan/TSan; (4) an HTTP server and JSON w
 What C made easy: exact control of layout (one 64-byte aligned block per contract, the inventory
 apart for copy-on-write), decode by `memcpy` (1,110 hotels, 75 MB, decoded and validated in 17 ms),
 zero allocation that is trivially visible in the code, no warm-up and no GC in the tail.
+
+## 2026-11-28 · Phase 3 · v2 optimised (packing + 28-day-block pruning) · `article` latency · hetzner-cx23, pi1
+Re-run of the in-process figures with the current engine (commit `df1b2cd`) on the two machines that
+only had pre-optimisation v2 numbers. Every jar verified before measuring (see the build rule):
+`mvn clean package -pl engine-bench -am`, then SHA-1 of `core/HotelSnapshot.class` and
+`core/SearchEngine.class` inside the shaded jar equal to the freshly compiled classes, and the jar
+contains `SnapshotCodec` and the `boundBlocks` field (the pre-optimisation jar contains neither).
+
+**hetzner-cx23** — fresh on-demand cx23 node (`deploy/bench/hetzner-cx23.yaml`, Temurin 25.0.5.1,
+2 vCPU, 2 GiB pod; namespace deleted afterwards). Commands:
+```
+java -Xmx256m -Dzcbe.heap=1g -Dzcbe.threads=1,2 -Dzcbe.hotels=10,100,1000 \
+     -Dzcbe.label=hetzner-cx23-v2opt -Dzcbe.out=results -jar benchmarks.jar article latency throughput
+# same node, pre-optimisation jar (commit 5bff426), to separate code from hardware:
+java -Xmx256m -Dzcbe.heap=1g -Dzcbe.hotels=10,100,1000 \
+     -Dzcbe.label=hetzner-cx23-v2base-epyc -Dzcbe.out=results -jar benchmarks-v2base.jar article latency
+```
+`docs/results/phase3-article-hetzner-cx23-v2opt.md`, `phase3-article-hetzner-cx23-v2base-epyc.md`.
+
+**Caveat: the cx23 instance type gave a different CPU this time** — AMD EPYC-Rome instead of the
+Intel Skylake of the earlier runs. The old v2 jar alone is 1.1–2.4× faster on the EPYC node, so the
+clean before/after comparison is the same-node pair (base-epyc → v2opt), not the old journal figure.
+
+**pi1** — Raspberry Pi 1 B, Zulu 11 Client VM, jar built with `-Ppi` (contents verified as above).
+```
+java -Xmx64m -Dzcbe.heap=192m -Dzcbe.hotels=10,100 -Dzcbe.threads=1 -Dzcbe.label=pi1-v2opt \
+     -Dzcbe.out=results -jar benchmarks-v2opt.jar article latency
+java -Xmx64m -Dzcbe.heap=256m -Dzcbe.hotels=1000 -Dzcbe.threads=1 -Dzcbe.label=pi1-v2opt-h1000 \
+     -Dzcbe.out=results -jar benchmarks-v2opt.jar article latency
+```
+`docs/results/phase3-article-pi1-v2opt.md`, `phase3-article-pi1-v2opt-h1000.md`.
+
+**Latency per search, 1 thread, 2 adults** (mean / p50 / p99 µs; searches/s per core = 1 / mean):
+
+| destination × nights | hetzner-cx23 (EPYC) v2opt | pi1 v2opt |
+|---|---|---|
+| 10 × 3 | 7.45 / 7.28 / 20.2 (134 k/s) | 1,060 / 1,047 / 10,992 (943/s) |
+| 10 × 7 | 7.54 / 7.68 / 20.3 (133 k/s) | 1,058 / 1,065 / 11,159 (946/s) |
+| 10 × 14 | 7.69 / 8.00 / 20.9 (130 k/s) | 1,121 / 1,110 / 11,352 (892/s) |
+| 100 × 3 | 87.1 / 85.0 / 180 (11.5 k/s) | 8,110 / 7,971 / 24,622 (123/s) |
+| 100 × 7 | 81.4 / 78.6 / 181 (12.3 k/s) | 7,636 / 5,964 / 27,349 (131/s) |
+| 100 × 14 | 79.4 / 69.3 / 187 (12.6 k/s) | 7,608 / 5,710 / 27,082 (131/s) |
+| 1000 × 3 | 1,880 / 1,794 / 3,820 (532/s) | 112,113 / 119,407 / 281,878 (9/s) |
+| 1000 × 7 | 1,861 / 1,784 / 3,894 (537/s) | 108,388 / 127,009 / 326,506 (9/s) |
+| 1000 × 14 | 2,031 / 2,058 / 4,039 (492/s) | 123,045 / 142,868 / 266,663 (8/s) |
+| 100 × 7, 2A+2N | 103 / 90.5 / 245 | 8,353 / 6,095 / 28,981 |
+| 100 × 7, 3A | 93.6 / 84.6 / 224 | 7,934 / 5,890 / 26,846 |
+
+Per hotel evaluated (7 nights, 2A): cx23 0.75 µs (10), 0.81 µs (100), 1.86 µs (1000);
+pi1 106 µs (10), 76 µs (100), 108 µs (1000).
+
+**Before → after, 7 nights, 2A, mean µs** (M3 = optimisation entry above, JMH avgt):
+
+| destination | cx23 Skylake v2 (old run) | cx23 EPYC v2 base (same node) | **cx23 EPYC v2opt** | gain, same node | pi1 v2 → **v2opt** | M3 base → opt |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 hotels | 28.1 | 16.7 | **7.54** | ×2.2 | 1,486 → **1,058** (×1.4) | 9.45 → 3.36 (×2.8) |
+| 100 hotels | 370 | 155 | **81.4** | ×1.9 | 9,809 → **7,636** (×1.3) | 95.9 → 40.1 (×2.4) |
+| 1000 hotels | 5,057 | 4,466 | **1,861** | ×2.4 | — → **108,388** | 1,497 → 601 (×2.5) |
+
+Ratio to the M3 after optimisation: cx23 ×2.2 (10), ×2.0 (100), ×3.1 (1000: smaller caches,
+memory-bound); pi1 ×315 (10), ×190 (100), ×180 (1000).
+
+Throughput section on cx23 (1 thread; `phase3-article-hetzner-cx23-v2opt.md`) agrees with 1 / mean:
+10 hotels 108–135 k searches/s, 100 hotels 9.6–12.4 k/s, 1000 hotels 398–618/s depending on nights
+and occupancy (2A+2N is the slowest occupancy, as on the M3 after pruning).
+
+Reading:
+- On x86 the optimisation gives about what it gave on the M3 (×1.9–2.4 same node). The cx23 now does
+  **~12,000 searches/s per vCPU on a 100-hotel destination** and ~540/s at 1000 hotels (the M3 1,664/s).
+- On the Pi the gain is smaller (×1.3–1.4): probably because the C1-only Client VM does not exploit the packed loops
+  the way C2 does; only the algorithmic part (pruning) pays off fully.
+- **1000 hotels fits on the Pi 1 (512 MB, 426 usable)**: forked JVM with a 256 MB heap plus a 64 MB
+  parent; ~365 MB used during the run and up to ~60 MB swap touched while the catalog was generated,
+  no OOM. ~110 ms per search, ~9 searches/s. Tight: no room for anything else on the board.
+
+Caveats: cx23 shared vCPUs (p99.99 up to 8 ms); pi1 has a bimodal distribution at 1000 hotels
+(p50 above the mean; JIT/GC on the single core) and p99 ~10 ms even at 10 hotels (OS and JMH share
+the core). The cx23 1000-hotel latency rows for v2opt vs base-epyc are from two separate JVM runs on
+the same node a few minutes apart.
+
+Not done / attempts: cx23 `page`, `gc` and `scaling` sections not re-run (latency and throughput
+only). On the Pi only latency (no throughput, page, gc). First attempt to watch the cx23 run used the
+wrong completion check (the Markdown file is only written at the end of each section) and was
+stopped; no measurement was affected.
