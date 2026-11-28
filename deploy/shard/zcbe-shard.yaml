@@ -1,0 +1,351 @@
+# Sharding benchmark (phase 7): destination shards, a router, a load generator and a Kafka broker,
+# each on its OWN freshly provisioned Hetzner cx23 (2 shared vCPU, 4 GB).
+#
+# - Every pod carries `zcbe-shard/pin: one-per-node` and a required anti-affinity on it, so no two
+#   of them share a machine; they also never share one with the public demo node.
+# - The memory requests do not fit on nodes that already run workloads: the autoscaler adds nodes.
+# - Containers only sleep: the jar is copied in and started with kubectl exec (see
+#   docs/results/shard/run.sh), so a shard can be restarted with another `zcbe.destinations`
+#   without a new image or a new node.
+# - No CPU limits (CFS throttling would distort percentiles); no Service of type LoadBalancer.
+#
+#   kubectl --context cloudfleet-hetzner apply -f deploy/shard/zcbe-shard.yaml -l 'zcbe-shard/role=ns'
+#   kubectl --context cloudfleet-hetzner apply -f deploy/shard/zcbe-shard.yaml -l 'zcbe-shard/name in (shard-0,loadgen)'
+#   kubectl --context cloudfleet-hetzner delete namespace zcbe-shard      # nodes are reclaimed
+#
+# Pods resolve each other as <pod>.zcbe.zcbe-shard.svc.cluster.local (headless service).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zcbe-shard
+  labels:
+    zcbe-shard/role: ns
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zcbe
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: ns
+spec:
+  clusterIP: None
+  selector:
+    zcbe-shard/pin: one-per-node
+  ports:
+    - name: http
+      port: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shard-0
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: shard
+    zcbe-shard/name: shard-0
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: shard-0
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: java
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shard-1
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: shard
+    zcbe-shard/name: shard-1
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: shard-1
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: java
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shard-2
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: shard
+    zcbe-shard/name: shard-2
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: shard-2
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: java
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shard-3
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: shard
+    zcbe-shard/name: shard-3
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: shard-3
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: java
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: router
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: router
+    zcbe-shard/name: router
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: router
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  # java: the Java Router (port 8080); nginx: the same shard map as an nginx config (port 8090),
+  # written by the Router into the shared /conf (see docs/design/sharding.md).
+  containers:
+    - name: java
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      volumeMounts:
+        - { name: conf, mountPath: /conf }
+      resources:
+        requests:
+          cpu: "1000m"
+          memory: "1Gi"
+        limits:
+          memory: "1Gi"
+    - name: nginx
+      image: nginx:1.27.3-alpine
+      command: ["sh", "-c", "until [ -f /conf/nginx.conf ]; do sleep 1; done; exec nginx -c /conf/nginx.conf -g 'daemon off;'"]
+      volumeMounts:
+        - { name: conf, mountPath: /conf }
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "256Mi"
+        limits:
+          memory: "256Mi"
+  volumes:
+    - name: conf
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: loadgen
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: loadgen
+    zcbe-shard/name: loadgen
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: loadgen
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: loadgen
+      image: python:3.12-slim
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kafka
+  namespace: zcbe-shard
+  labels:
+    zcbe-shard/role: kafka
+    zcbe-shard/name: kafka
+    zcbe-shard/pin: one-per-node
+spec:
+  hostname: kafka
+  subdomain: zcbe
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              zcbe-shard/pin: one-per-node
+        - topologyKey: kubernetes.io/hostname
+          namespaceSelector: {}
+          labelSelector:
+            matchLabels:
+              app: zcbe-search-node
+  containers:
+    - name: kafka
+      image: apache/kafka:4.1.1
+      env:
+        - { name: KAFKA_NODE_ID, value: "1" }
+        - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+        - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+        - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka.zcbe.zcbe-shard.svc.cluster.local:9092" }
+        - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+        - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" }
+        - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+        - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+        - { name: KAFKA_MESSAGE_MAX_BYTES, value: "8388608" }
+        - { name: KAFKA_HEAP_OPTS, value: "-Xms768m -Xmx768m" }
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"

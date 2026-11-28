@@ -39,7 +39,8 @@ import java.util.concurrent.TimeUnit;
  * Money: integer cents plus a decimal for display; never floating point.
  *
  * <p>System properties: {@code zcbe.port} (8080), {@code zcbe.threads} (available processors),
- * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000), {@code zcbe.queue} (128),
+ * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000; {@code 25,100,400*24} repeats
+ * the list), {@code zcbe.queue} (128),
  * {@code zcbe.maxLimit} (1000), {@code zcbe.rateLimit} (per-client requests/s, 0 = off),
  * {@code zcbe.maxRepeat} (1: most searches per request with {@code &repeat=N}), {@code zcbe.warmup}
  * (seconds of searches before listening, 0).
@@ -49,10 +50,18 @@ import java.util.concurrent.TimeUnit;
  * topics before it listens, and then follows them on one feed thread ({@link KafkaFeed}); searches
  * stay lock-free. {@code zcbe.kafka.wait} (seconds, 60): how long to wait for the topics.
  * Admin: {@code GET /v2/admin/status}, {@code GET /v2/admin/hotel?hotelId=N} (version served).
+ *
+ * <p>Sharding by destination: {@code zcbe.destinations} (e.g. {@code 0-17} or {@code 3,7,20-29};
+ * default every destination, see {@link DestinationFilter}) makes the node generate, or keep from
+ * the feed, only those destinations; a search for another destination gets {@code 421}. The
+ * {@code rateId} carries the hotel id (not the node-local catalog index), so a valuation can be
+ * routed to any replica of the hotel's shard ({@link Router}).
  */
 public final class SearchNode {
 
     final DatasetSpec spec;
+    /** Destinations this node serves ({@code zcbe.destinations}); {@link DestinationFilter#ALL} by default. */
+    final DestinationFilter destinations;
     final CatalogRef catalog;
     final SearchEngine engine;
     /** Published before every catalog swap that needs it, so it always covers the catalog read. */
@@ -76,7 +85,17 @@ public final class SearchNode {
     }
 
     SearchNode(DatasetSpec spec, Catalog initial) {
+        this(spec, initial, DestinationFilter.ALL);
+    }
+
+    /** Synthetic shard: only the hotels of {@code destinations}. */
+    SearchNode(DatasetSpec spec, DestinationFilter destinations) {
+        this(spec, destinations.synthetic(spec), destinations);
+    }
+
+    SearchNode(DatasetSpec spec, Catalog initial, DestinationFilter destinations) {
         this.spec = spec;
+        this.destinations = destinations;
         this.catalog = new CatalogRef(initial);
         this.engine = new SearchEngine(catalog);
         this.info = new StaticInfo(spec, initial);
@@ -86,9 +105,14 @@ public final class SearchNode {
 
     /** Node whose catalog is fed by events (starts empty and not ready). */
     static SearchNode fed(DatasetSpec spec) {
-        SearchNode node = new SearchNode(spec, new Catalog());
+        return fed(spec, DestinationFilter.ALL);
+    }
+
+    /** Fed node that keeps only the hotels of {@code destinations} (the feed drops the rest). */
+    static SearchNode fed(DatasetSpec spec, DestinationFilter destinations) {
+        SearchNode node = new SearchNode(spec, new Catalog(), destinations);
         node.ready = false;
-        node.feed = new CatalogFeed(node.catalog, (next, labels) -> node.info = node.info.of(next, labels));
+        node.feed = new CatalogFeed(node.catalog, (next, labels) -> node.info = node.info.of(next, labels), destinations);
         return node;
     }
 
@@ -96,22 +120,23 @@ public final class SearchNode {
         int port = Integer.getInteger("zcbe.port", 8080);
         int threads = Integer.getInteger("zcbe.threads", Runtime.getRuntime().availableProcessors());
         String sizes = System.getProperty("zcbe.hotels");
-        DatasetSpec spec = sizes == null ? DatasetSpec.benchmark() : DatasetSpec.benchmark(parse(sizes));
+        DatasetSpec spec = sizes == null ? DatasetSpec.benchmark() : DatasetSpec.benchmark(parseSizes(sizes));
+        DestinationFilter destinations = DestinationFilter.parse(System.getProperty("zcbe.destinations"));
         long t0 = System.nanoTime();
         String kafka = System.getProperty("zcbe.kafka");
         SearchNode node;
         if (kafka == null || kafka.isBlank()) {
-            node = new SearchNode(spec);
-            System.out.printf("catalog: %d hotels in %d destinations, built in %d ms%n",
-                    node.catalog.get().size(), spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
+            node = new SearchNode(spec, destinations);
+            System.out.printf("catalog: %d hotels, destinations %s of %d, built in %d ms%n",
+                    node.catalog.get().size(), destinations, spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
         } else {
-            node = fed(spec);
+            node = fed(spec, destinations);
             KafkaFeed kf = new KafkaFeed(kafka, node.feed);
             kf.bootstrap(java.time.Duration.ofSeconds(Integer.getInteger("zcbe.kafka.wait", 60)));
             kf.start();
             node.ready = true;
-            System.out.printf("catalog: %d hotels from %s, ready in %d ms%n",
-                    node.catalog.get().size(), kafka, (System.nanoTime() - t0) / 1_000_000);
+            System.out.printf("catalog: %d hotels (destinations %s) from %s, ready in %d ms%n",
+                    node.catalog.get().size(), destinations, kafka, (System.nanoTime() - t0) / 1_000_000);
         }
         int warmUp = Integer.getInteger("zcbe.warmup", 0);
         if (warmUp > 0) {
@@ -256,6 +281,9 @@ public final class SearchNode {
         SearchRequest req = w.request;
         Query q = w.query;
         int destination = q.intParam("destination");
+        if (!destinations.contains(destination)) {
+            throw new ApiException(421, "destination not served by this node");
+        }
         int checkIn = q.dateParam("checkin");
         int checkOut = q.dateParam("checkout");
         int bookingDay = q.has("bookingDate") ? q.dateParam("bookingDate") : (int) LocalDate.now().toEpochDay();
@@ -430,6 +458,9 @@ public final class SearchNode {
         StaticInfo info = this.info;
         JsonWriter j = w.json.reset().beginObject().name(F_DESTINATIONS).beginArray();
         for (int d = 0; d < info.destinationName.length; d++) {
+            if (!destinations.contains(d)) {
+                continue;
+            }
             j.beginObject()
                     .name(F_ID).value(d)
                     .name(F_NAME).rawValue(info.destinationName[d])
@@ -447,7 +478,8 @@ public final class SearchNode {
         Catalog cat = catalog.get();
         JsonWriter j = w.json.reset().beginObject()
                 .name(F_READY).value(ready)
-                .name(F_HOTELS_COUNT).value(cat.size());
+                .name(F_HOTELS_COUNT).value(cat.size())
+                .name(F_DESTINATIONS).asciiValue(destinations.toString());
         CatalogFeed f = feed;
         if (f != null) {
             long[] v = f.visibility.stats();
@@ -456,6 +488,7 @@ public final class SearchNode {
                     .name(F_INVENTORIES).value(f.inventoriesApplied)
                     .name(F_STALE).value(f.stale)
                     .name(F_REJECTED).value(f.rejected)
+                    .name(F_FILTERED).value(f.filtered)
                     .endObject()
                     .name(F_VISIBILITY).beginObject()
                     .name(F_COUNT).value(v[0])
@@ -523,7 +556,18 @@ public final class SearchNode {
         j.endArray();
     }
 
-    private static int[] parse(String csv) {
+    /** Destination sizes: {@code 10,100,1000}; a {@code *k} suffix repeats the list k times ({@code 25,100,400*24}). */
+    static int[] parseSizes(String csv) {
+        int star = csv.indexOf('*');
+        if (star >= 0) {
+            int[] one = parseSizes(csv.substring(0, star));
+            int times = Integer.parseInt(csv.substring(star + 1).trim());
+            int[] r = new int[one.length * times];
+            for (int k = 0; k < times; k++) {
+                System.arraycopy(one, 0, r, k * one.length, one.length);
+            }
+            return r;
+        }
         String[] p = csv.split(",");
         int[] r = new int[p.length];
         for (int i = 0; i < p.length; i++) {
@@ -640,6 +684,7 @@ public final class SearchNode {
     private static final byte[] F_INVENTORIES = JsonWriter.field("inventories");
     private static final byte[] F_STALE = JsonWriter.field("stale");
     private static final byte[] F_REJECTED = JsonWriter.field("rejected");
+    private static final byte[] F_FILTERED = JsonWriter.field("filtered");
     private static final byte[] F_VISIBILITY = JsonWriter.field("visibilityMicros");
     private static final byte[] F_COUNT = JsonWriter.field("count");
     private static final byte[] F_LAST_US = JsonWriter.field("last");

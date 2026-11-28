@@ -24,6 +24,13 @@ import java.util.Map;
  * inventory may arrive before the snapshot it belongs to. Such an inventory is parked until that
  * snapshot arrives; one based on an older snapshot is obsolete (the newer snapshot already
  * contains its inventory) and is dropped.
+ *
+ * <p>Shards: with a {@link DestinationFilter} the feed keeps only the hotels of those
+ * destinations. A snapshot of another destination is dropped and its hotel id remembered, so its
+ * inventories are dropped too instead of being parked forever (an inventory that arrives before
+ * the hotel's first snapshot is parked as usual and discarded when that snapshot is filtered).
+ * A hotel this shard holds that moves to a foreign destination is dropped from the feed; the
+ * catalog keeps its last state (it is never searched: its destination is not served here).
  */
 final class CatalogFeed {
 
@@ -35,6 +42,9 @@ final class CatalogFeed {
     final CatalogRef ref;
     final Visibility visibility = new Visibility();
     private final Listener listener;
+    private final DestinationFilter destinations;
+    /** Hotels seen in snapshots of destinations this shard does not serve. */
+    private final java.util.Set<Integer> foreign = new java.util.HashSet<>();
     private final Map<Integer, Long> snapshotVersions = new HashMap<>();
     private final Map<Integer, Parked> parked = new HashMap<>();
     private final Map<Integer, StaticInfo.Labels> labels = new HashMap<>();
@@ -44,10 +54,17 @@ final class CatalogFeed {
     long inventoriesApplied;
     long stale;
     long rejected;
+    /** Events dropped because their hotel belongs to a destination this shard does not serve. */
+    long filtered;
 
     CatalogFeed(CatalogRef ref, Listener listener) {
+        this(ref, listener, DestinationFilter.ALL);
+    }
+
+    CatalogFeed(CatalogRef ref, Listener listener, DestinationFilter destinations) {
         this.ref = ref;
         this.listener = listener;
+        this.destinations = destinations;
     }
 
     // ------------------------------------------------------------------ events
@@ -62,6 +79,15 @@ final class CatalogFeed {
             return;
         }
         int id = d.snapshot.hotelId();
+        if (!destinations.contains(d.snapshot.destinationId())) {
+            filtered++;
+            foreign.add(id);
+            parked.remove(id);
+            staged.remove(id);
+            labels.remove(id);
+            return;
+        }
+        foreign.remove(id);
         Staged cur = current(id);
         if (cur != null && cur.version >= d.hotelVersion) {
             stale++;
@@ -98,6 +124,10 @@ final class CatalogFeed {
 
     private void inventory(SnapshotCodec.Inventory inv, long base, long createdUs) {
         int id = inv.hotelId;
+        if (foreign.contains(id)) {
+            filtered++;
+            return;
+        }
         Staged cur = current(id);
         if (cur == null || cur.snapshotVersion < base) {
             Parked p = parked.get(id);

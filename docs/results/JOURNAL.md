@@ -1003,3 +1003,144 @@ full seed (1660 hotels, 10/50/100/500/1000):
   not the delete; a cx23 will be slower — the CronJob allows 15 min.
 - Rate limit, same run: 7 back-to-back `POST /v2/hotel/release` from one client with writes = 1/s,
   burst 5 → `404 ×5, 429 ×2`, as designed.
+
+## 2026-11-28 · Phase 7 · sharding by destination · hetzner-cx23 (cluster, one pod per node)
+Design: `docs/design/sharding.md`. Search node with `-Dzcbe.destinations` (generates, or keeps from
+the Kafka feed, only its destinations; 421 for the others; the `rateId` now carries the hotel id),
+a Java router (`io.mateu.zcbe.node.Router`, JDK `HttpServer` + `java.net.http` client, shard map
+file) and, from the same map, a generated nginx configuration. engine-core untouched. Tests:
+`DestinationFilterTest`, `RouterTest` (two shards, one with two replicas, behind the router:
+searches, valuations and `/v2/destinations` byte-identical to a node with the whole catalog).
+
+**Setup.** Namespace `zcbe-shard` on the cluster (`deploy/shard/zcbe-shard.yaml`): every pod on its
+own freshly provisioned cx23 (required anti-affinity; never with the demo pod), no CPU limits,
+memory 2 GiB per pod, Temurin 25.0.5.1, search node `-Xms1400m -Xmx1400m -XX:+AlwaysPreTouch`
+G1, 2 worker threads, queue 128 (same JVM flags for every share). Jars built with
+`mvn clean install -DskipTests -pl engine-core,engine-datagen,engine-bench,search-node`; the
+shaded `search-node.jar` and `benchmarks.jar` contain the same `SearchEngine.class` (SHA-1
+`4f4f2858a011`) as `engine-core/target/classes`, and the SHA-1 of the jar in every pod equals the
+local one. Load: vegeta 12.12.0 at a constant rate (open model) from a `loadgen` pod on its own
+node, scripts in `docs/results/shard/` (`targets.py`, `attack.sh`, `analyze.py`, `node.sh`,
+`run-b.sh`, `switch-map.sh`); raw results summarised in the pod and deleted (disk).
+
+**Catalogue.** `zcbe.hotels=25,100,400*24`: 72 destinations (sizes 25, 100, 400 repeated),
+**12,600 hotels**, ~800 MB of live heap after GC (~64 KB/hotel, measured on the M3) — far larger
+than the 16 MB L3 of the cx23 (lscpu). Shares are contiguous destination ranges (every share has
+the same mix of sizes): 1/2 = 0-35, 1/3 = 0-23, 1/4 = 0-17, 1/8 = 0-8, 1/24 = 0-2.
+Requests (`targets.py`): destination uniform over the node's (or the cluster's) destinations,
+check-in uniform over 2027, 3/7/14 nights, occupancy 2 / 2-8 / 3 / 2-5-9, bookingDate 2026-12-01,
+`limit=1` (every hotel is still evaluated; small responses so the client does not dominate).
+`MIX=jmh`: the JMH `RequestMix` instead (7 nights, 2 adults, booking lead 0-180 days, channels,
+markets, 10 % two rooms). "compute" = the node's own `computeNanos` (the engine call only);
+latency = vegeta, client side.
+
+**Machines.** cx23 again comes with different CPUs: shard-0 and shard-2 Intel Xeon Skylake,
+shard-1 AMD EPYC-Rome, router and loadgen EPYC-Rome. Experiment a ran entirely on shard-0
+(Skylake), so only the share changes.
+
+**a. One node with the whole catalogue vs one node with 1/N of it** (shard-0, Skylake; latency at
+500 req/s, 60 s after 30 s warm-up; compute p50 per destination size; µs/hotel = Σ compute /
+Σ hotels evaluated; max served = best 200/s of 15 s steps at 800–3200 req/s offered):
+
+| share (N) | hotels on the node | build | p50 / p99 ms | compute p50 µs (25 / 100 / 400 hotels) | µs/hotel | max served/s |
+|---|---:|---:|---|---|---:|---:|
+| 1 | 12,600 | 114 s | 2.54 / 14.0 | 178 / 593 / 3,014 | 8.43 | 1,327 |
+| 1/2 | 6,300 | 57 s | 2.38 / 12.6 | 178 / 577 / 2,851 | 7.93 | 1,324 |
+| 1/3 | 4,200 | 38 s | 2.40 / 13.9 | 179 / 584 / 2,943 | 8.03 | 1,278 |
+| 1/4 | 3,150 | 30 s | 2.56 / 13.3 | 183 / 597 / 3,142 | 8.55 | 1,152 |
+| 1/8 | 1,575 | 17 s | 2.53 / 13.5 | 178 / 594 / 3,044 | 8.28 | 1,256 |
+| 1/24 | 525 | 6.7 s | 2.36 / 11.2 | 148 / 504 / 2,624 | 7.16 | 1,405 |
+| one destination, 200 req/s | 25 / 100 / 400 | 1–6 s | 2.18 / 2.58 / 4.52 | 180 / 569 / 2,560 | 7.98 / 6.35 / 6.94 | — |
+
+Same with the JMH request mix (`MIX=jmh`): whole catalogue 8.64 µs/hotel, 1/24 7.06, one
+destination 7.87 / 6.39 / 6.87: the request mix is not the difference.
+
+**Anchors on the same node type** (Skylake cx23, idle, one thread):
+- JMH `SearchBenchmark.search`, 7 nights, 2A, `-Dzcbe.hotels=25,100,400`, `-f 1 -wi 3 -i 5`
+  (`docs/results/shard/jmh-hetzner-cx23-skylake.txt`): mean / p50 / p99 = 36.7 / 33.3 / 84.1 µs
+  (25 hotels, 1.47 µs/hotel), 131 / 121 / 306 µs (100, 1.31), 888 / 853 / 1,976 µs (400, 2.22).
+- `CacheProbe` (new, engine-bench; same search and RequestMix in process, whole 12,600-hotel
+  catalogue in the heap, shard-2, `docs/results/shard/cacheprobe-hetzner-cx23-skylake.txt`):
+
+| searched destinations | back to back: µs/hotel | 1 ms idle after each search | 4 ms idle |
+|---|---:|---:|---:|
+| one of 25 hotels (1.4 MB) | **1.52** (p50 35 µs) | 5.19 | 6.89 (p50 159 µs) |
+| one of 100 | 1.47 | — | 5.47 |
+| one of 400 (22 MB) | 2.53 | — | — |
+| 3 (1/24 share, 29 MB) | 2.90 | — | — |
+| all 72 (whole catalogue) | **3.36** | 5.69 | 6.42 |
+
+Reading (the article's claim "a node whose share fits in its cache answers every search in the
+fast regime"):
+- **In process, back to back, the cache effect is real but moderate**: from 1.5 µs/hotel (one small
+  destination, resident) to 3.4 µs/hotel when searches roam over the whole 690 MB catalogue
+  (×2.2). A 1/24 share (29 MB, still ~2× the L3) only gets to 2.9. "Fits in the cache" means
+  a few MB per node here, i.e. one or two destinations, not 1/2–1/4 of a catalogue.
+- **Behind HTTP at realistic load the fast regime is not reached by shrinking the share.** From
+  12,600 hotels down to 525, and even a node holding a single 25-hotel destination, cost 6–9
+  µs/hotel and the same ~1,300 searches/s per node. The in-process probe reproduces this with idle
+  gaps alone: one resident 25-hotel destination costs 6.9 µs/hotel if the thread idles 4 ms between
+  searches (a node at 500 req/s on 2 workers idles ~4 ms per thread). On the M3 the same probe
+  goes 0.38 → 2.8 µs/hotel with a 2 ms gap. What is lost while idle (caches refilled by other
+  work and tenants on shared vCPUs, branch predictors, clock/power state) costs more than the
+  working-set size. Near saturation the gap shrinks and cost falls only to ~6–7 µs/hotel (the
+  HTTP stack and the dispatcher share the two vCPUs).
+- So the HTTP-path figure is ~4–5× the JMH one on the same machine, whatever the share; the JMH
+  number is the "hot, resident" bound. Sharding does not buy per-hotel speed here; it buys
+  capacity (b) and memory/start-up time (build 114 s → 6.7 s).
+
+**b. Aggregate throughput behind a router** (`run-b.sh`; the same destination sequence sent
+directly to the right shard — client-side routing —, through the Java router, and through nginx
+with the configuration the Router writes from the same shard map; router pod on its own EPYC
+node; 30 s warm-up per path, latency 60 s, saturation steps 15 s):
+
+| N | shards (CPU) | latency rate | p50 / p99 ms direct | Java router | nginx | max served/s direct | Java router | nginx |
+|---|---|---:|---|---|---|---:|---:|---:|
+| 1 | Skylake | 500 | 2.58 / 13.3 | 3.52 / 14.1 | 3.24 / 13.2 | 1,311 | 1,315 | 1,339 |
+| 2 | Skylake + EPYC | 1,000 | 2.11 / 12.9 | 3.25 / 13.8 | 2.82 / 12.6 | 2,780 | 2,779 | 2,782 |
+| 3 | Skylake + EPYC + Skylake | 1,500 | 2.51 / 14.7 | 4.31 / 22.4 | 3.24 / 15.8 | 3,803 | 3,488 | 3,917 |
+
+- Throughput scales with N: 1,311 → 2,780 (×2.1) → 3,803 (×2.9). Not superlinear (a shows no
+  per-node gain from the smaller share); N=2 slightly above ×2 because shard-1 is an EPYC.
+  With uniform demand the slowest shard sets the aggregate (≈ N × its own capacity).
+- **Router overhead**: +0.9–1.8 ms p50 for the Java router (JDK `HttpClient`), +0.6–0.7 ms for
+  nginx; p99 equal within noise except the Java router at N=3 (22 vs 15 ms). The Java router
+  saturates its 2 EPYC vCPUs at ~3,500 forwarded req/s; nginx forwarded 3,917/s (the shards'
+  limit) with CPU to spare.
+- Past saturation nginx and the Java router both turned overload into client timeouts at 5,000
+  req/s offered (direct: the shards shed with 503 and keep serving 3,800/s). Not tuned.
+
+Not done (stopped to free cluster capacity, see below): **N=4** (needs 4 shards + router +
+load generator = 6 nodes; the NodePool CPU limit of 20 left 5 for this namespace) and
+**c. bootstrap from Kafka**. Bootstrap from the synthetic catalogue, from the start-up logs of
+experiment a (catalog build in parallel on 2 vCPUs, before the node listens): 12,600 hotels 114 s
+(Skylake), 6,300 57 s (Skylake) / 36 s (EPYC), 4,200 38–47 s (Skylake) / 26–27 s (EPYC),
+3,150 30 s, 1,575 17 s, 525 6.7 s: linear in the share (~9 ms/hotel Skylake, ~6 ms EPYC). From
+Kafka a shard would still read every record of the topics (keyed by hotel, not partitioned by
+destination) and drop the foreign ones, so its bootstrap would not shrink with the share; the
+`SyntheticPublisher` tool and a `kafka` pod in the manifest are ready for that measurement.
+
+**Failed attempts / incidents, for the record.**
+- First JMH launch used `-jar benchmarks.jar` (its main is `BenchMain`, "unknown section"); rerun
+  with `org.openjdk.jmh.Main`.
+- The first Java router had no admission control: at 3,600 req/s offered (N=2) it collapsed
+  (7,515 × 502 and 38,064 client timeouts, 487 ok/s) and recovered afterwards. Added
+  `zcbe.router.maxInFlight` (503 past 256 in flight); the N=2 and N=1 rows above are re-runs
+  with it. It does not protect the accept stage: at 4,200 req/s (N=3) the router still went to
+  timeouts (1,138 ok/s).
+- First nginx run at N=3 came right after that router collapse and was erratic (2,654 ok/s at
+  3,000 offered, timeouts at 3,600, 3,824 at 4,200); re-run 2 min later, clean
+  (3,000 / 3,578 / 3,917 ok/s): the table uses the re-run.
+- `router.sh` used `pkill -f Router`, which also matched the `kubectl exec` shell that generated
+  the nginx file (exit 143); the router was running anyway; fixed to the full class name.
+- YAML anchors across `---` documents are not allowed: the manifest repeats each pod spec.
+
+**Cleanup.** `kubectl delete namespace zcbe-shard` at the end (namespace Terminating at the time of
+writing); the five cx23 nodes it held (loadgen, router, shard-0/1/2) are left to the autoscaler.
+Raw per-run summaries: `docs/results/shard/results.jsonl` (one JSON line per vegeta run, labels
+`<experiment>-<config>@<rate>`).
+
+**Maintainability cost: low.** search-node: `DestinationFilter` (~110 lines), ~40 changed lines in
+`SearchNode`/`CatalogFeed`, `ShardMap` (~230 with the nginx writer), `Router` (~270),
+`SyntheticPublisher` (bench tool, ~110). engine-core untouched. One API-visible change: the
+`rateId` carries the hotel id (equal to the old index for the full synthetic catalogue).
