@@ -57,7 +57,7 @@ import java.util.concurrent.Callable;
 @Service
 @Scope("prototype")
 @Style(StyleConstants.CONTAINER)
-@Title("Tarifa")
+@Title("Tariff")
 public class TariffEditor implements PostHydrationHandler {
 
     @Hidden
@@ -94,114 +94,114 @@ public class TariffEditor implements PostHydrationHandler {
 
     @Tab("General")
     @ReadOnly
-    @Label("Estado")
+    @Label("Status")
     String status;
 
     @Tab("General")
     @ReadOnly
-    @Label("Código")
+    @Label("Code")
     String code;
 
     @Tab("General")
-    @Label("Nombre")
+    @Label("Name")
     String name;
 
     @Tab("General")
     @ReadOnly
-    @Label("Modo de precio")
+    @Label("Pricing mode")
     PricingMode pricingMode;
 
     @Tab("General")
-    @Label("Modelo comercial")
+    @Label("Commercial model")
     CommercialModel commercial;
 
     @Tab("General")
-    @Label("Comisión %")
+    @Label("Commission %")
     double commissionPct;
 
     @Tab("General")
-    @Label("Canales (\"*\" o \"0,1,2\")")
+    @Label("Channels (\"*\" or \"0,1,2\")")
     String channels;
 
     @Tab("General")
-    @Label("Mercados (\"*\" o \"0,1\")")
+    @Label("Markets (\"*\" or \"0,1\")")
     String markets;
 
     @Tab("General")
-    @Label("Venta desde")
+    @Label("Sell from")
     LocalDate sellFrom;
 
     @Tab("General")
-    @Label("Venta hasta (incluido)")
+    @Label("Sell to (inclusive)")
     LocalDate sellTo;
 
     // ------------------------------------------------------------------ seasons and prices
 
-    @Tab("Temporadas")
+    @Tab("Seasons")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Temporadas (los precios se editan en la pestaña Precios)")
+    @Label("Seasons (prices are edited in the Prices tab)")
     List<Season> seasons = new ArrayList<>();
 
-    @Tab("Precios")
+    @Tab("Prices")
     @Label("")
     Callable<Component> priceMatrix = this::priceMatrix;
 
     // ------------------------------------------------------------------ supplements
 
-    @Tab("Ocupación")
+    @Tab("Occupancy")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Niños por franja de edad")
+    @Label("Children by age band")
     List<ChildSupplement> children = new ArrayList<>();
 
-    @Tab("Ocupación")
+    @Tab("Occupancy")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
     @Hidden("state.pricingMode != 'PER_PERSON'")
-    @Label("Adultos (tarifas por persona)")
+    @Label("Adults (per-person tariffs)")
     List<AdultFactor> adultFactors = new ArrayList<>();
 
-    @Tab("Ocupación")
+    @Tab("Occupancy")
     @Hidden("state.pricingMode != 'PER_ROOM'")
-    @Label("Bebé: % del adulto extra (por habitación)")
+    @Label("Infant: % of the extra adult (per room)")
     double infantPct;
 
-    @Tab("Ocupación")
+    @Tab("Occupancy")
     @Hidden("state.pricingMode != 'PER_PERSON'")
-    @Label("Bebé: % del precio por persona")
+    @Label("Infant: % of the per-person price")
     double infantFactorPct;
 
-    @Tab("Suplementos")
+    @Tab("Supplements")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Suplementos obligatorios de esta tarifa")
+    @Label("Mandatory supplements of this tariff")
     List<Supplement> supplements = new ArrayList<>();
 
     // ------------------------------------------------------------------ conditions
 
-    @Tab("Restricciones")
+    @Tab("Restrictions")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Restricciones de esta tarifa")
+    @Label("Restrictions of this tariff")
     List<Restriction> restrictions = new ArrayList<>();
 
-    @Tab("Cancelación")
+    @Tab("Cancellation")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Gastos de cancelación")
+    @Label("Cancellation fees")
     List<Tier> cancellation = new ArrayList<>();
 
     @Tab("Markups")
     @InlineEditing
     @Stereotype(FieldStereotype.grid)
-    @Label("Markup por canal (tarifas netas)")
+    @Label("Markup by channel (net tariffs)")
     List<Markup> markups = new ArrayList<>();
 
-    @Tab("Del hotel")
+    @Tab("From the hotel")
     @ReadOnly
     @Stereotype(FieldStereotype.grid)
-    @Label("Reglas del hotel que también aplican a esta tarifa")
+    @Label("Hotel rules that also apply to this tariff")
     List<Inherited> inherited = new ArrayList<>();
 
     /**
@@ -217,7 +217,7 @@ public class TariffEditor implements PostHydrationHandler {
         if (!loaded && id != null) {
             fill(service().load(Long.parseLong(id)));
             LocalDateTime draft = service().draftSavedAt(Long.parseLong(id));
-            status = draft == null ? "Publicada" : "Borrador guardado " + draft;
+            status = draft == null ? "Published" : "Draft saved " + draft;
             loaded = true;
         }
         // seasons added in the grid get an id, so their prices can be keyed
@@ -237,36 +237,36 @@ public class TariffEditor implements PostHydrationHandler {
     // ------------------------------------------------------------------ actions
 
     @Toolbar(order = 1)
-    @Label("Guardar borrador")
+    @Label("Save draft")
     public Object saveDraft(HttpRequest httpRequest) {
-        status = "Borrador guardado " + service().saveDraft(toTariff());
-        return List.of(this, Message.success("Borrador guardado. El motor sigue con la tarifa publicada."));
+        status = "Draft saved " + service().saveDraft(toTariff());
+        return List.of(this, Message.success("Draft saved. The engine keeps the published tariff."));
     }
 
     @Toolbar(order = 2)
-    @Label("Validar")
+    @Label("Validate")
     public Object validate(HttpRequest httpRequest) {
         return List.of(this, message(service().validate(toTariff()), false));
     }
 
     @Toolbar(order = 3)
-    @Label("Publicar")
+    @Label("Publish")
     public Object publish(HttpRequest httpRequest) {
         Report report = service().publish(toTariff());
         if (report.ok()) {
-            status = "Publicada · versión " + report.version();
+            status = "Published · version " + report.version();
         }
         return List.of(this, message(report, true));
     }
 
     @Toolbar(order = 4)
-    @Label("Descartar borrador")
+    @Label("Discard draft")
     public Object discard(HttpRequest httpRequest) {
         service().discardDraft(Long.parseLong(id));
         loaded = false;
         prices = new LinkedHashMap<>();
         onHydrated(httpRequest);
-        return List.of(this, Message.success("Borrador descartado: vuelves a la tarifa publicada."));
+        return List.of(this, Message.success("Draft discarded: back to the published tariff."));
     }
 
     /** A price typed in the matrix: row {@code room|board|slot}, column = season id. */
@@ -287,7 +287,7 @@ public class TariffEditor implements PostHydrationHandler {
             }
             return this;
         } catch (RuntimeException e) {
-            return List.of(this, Message.error("\"" + value + "\" no es un importe."));
+            return List.of(this, Message.error("\"" + value + "\" is not an amount."));
         }
     }
 
@@ -299,7 +299,7 @@ public class TariffEditor implements PostHydrationHandler {
         List<MatrixColumn> columns = new ArrayList<>();
         for (Season s : ordered) {
             columns.add(new MatrixColumn(s.getId(), s.getName() == null ? s.getId() : s.getName(),
-                    s.getDateFrom() == null ? "sin fechas" : s.getDateFrom() + " · " + s.getDateTo(), null));
+                    s.getDateFrom() == null ? "no dates" : s.getDateFrom() + " · " + s.getDateTo(), null));
         }
         Tariff shape = shape();
         List<MatrixSection> sections = new ArrayList<>();
@@ -321,7 +321,7 @@ public class TariffEditor implements PostHydrationHandler {
         }
         return MatrixGrid.builder()
                 .id("prices")
-                .rowHeaderLabel("Precios en " + currency + " (vacío = no se vende)")
+                .rowHeaderLabel("Prices in " + currency + " (empty = not for sale)")
                 .columns(columns)
                 .sections(sections)
                 .editActionId("priceEdited")
@@ -415,10 +415,10 @@ public class TariffEditor implements PostHydrationHandler {
             return Message.error(String.join(" ", r.errors()));
         }
         String done = publish
-                ? "Publicada como versión " + r.version() + "."
-                : "La tarifa es válida.";
-        String text = done + " " + r.priceRows() + " filas de precio; snapshot del hotel " + (r.snapshotBytes() / 1024) + " KB."
-                + (r.warnings().isEmpty() ? "" : " Avisos: " + String.join(" ", r.warnings()));
+                ? "Published as version " + r.version() + "."
+                : "The tariff is valid.";
+        String text = done + " " + r.priceRows() + " price rows; hotel snapshot " + (r.snapshotBytes() / 1024) + " KB."
+                + (r.warnings().isEmpty() ? "" : " Warnings: " + String.join(" ", r.warnings()));
         return r.warnings().isEmpty() ? Message.success(text) : Message.warning(text);
     }
 }

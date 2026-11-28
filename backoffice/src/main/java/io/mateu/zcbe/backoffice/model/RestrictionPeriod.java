@@ -35,27 +35,27 @@ public class RestrictionPeriod implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Tarifa (\"*\" = todas)")
+    @Label("Rate plan (\"*\" = all)")
     String planCode;
 
     @NotEmpty
-    @Label("Habitación (\"*\" = todas)")
+    @Label("Room (\"*\" = all)")
     String roomCode;
 
     @NotNull
-    @Label("Desde")
+    @Label("From")
     LocalDate dateFrom;
 
     @NotNull
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate dateTo;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Restricción")
+    @Label("Restriction")
     RestrictionKind kind;
 
-    @Label("Valor (1/0, noches, días o máscara)")
+    @Label("Value (1/0, nights, days or mask)")
     long restrictionValue;
 
 

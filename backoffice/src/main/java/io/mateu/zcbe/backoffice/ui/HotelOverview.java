@@ -36,7 +36,7 @@ import java.util.concurrent.Callable;
 @Service
 @Scope("prototype")
 @Style(StyleConstants.CONTAINER)
-@Title("Ficha del hotel")
+@Title("Hotel overview")
 public class HotelOverview implements PostHydrationHandler {
 
     @Hidden
@@ -51,44 +51,44 @@ public class HotelOverview implements PostHydrationHandler {
     String name;
 
     @ReadOnly
-    @Label("Destino")
+    @Label("Destination")
     String destination;
 
     @ReadOnly
-    @Label("Categoría")
+    @Label("Category")
     String stars;
 
     @ReadOnly
-    @Label("Moneda")
+    @Label("Currency")
     String currency;
 
     @ReadOnly
-    @Label("Tasa turística")
+    @Label("Tourist tax")
     String touristTax;
 
     @ReadOnly
-    @Label("Versión del contrato publicada")
+    @Label("Published contract version")
     long contractVersion;
 
-    @Section("Contrato")
+    @Section("Contract")
     @KPI
-    @Label("Habitaciones")
+    @Label("Rooms")
     int rooms;
 
     @KPI
-    @Label("Tarifas")
+    @Label("Tariffs")
     int tariffs;
 
     @KPI
-    @Label("Ofertas")
+    @Label("Offers")
     int offers;
 
     @KPI
-    @Label("Borradores pendientes")
+    @Label("Pending drafts")
     int drafts;
 
     @KPI
-    @Label("Días de paro de hotel")
+    @Label("Hotel stop-sale days")
     int stopDays;
 
     /** One row per tariff: code, name, mode, commercial model, seasons, price from, status. */
@@ -101,15 +101,15 @@ public class HotelOverview implements PostHydrationHandler {
     @Hidden
     List<Map<String, String>> offerRows = new ArrayList<>();
 
-    @Section("Tarifas (pulsa una para editarla)")
+    @Section("Tariffs (click one to edit it)")
     @Label("")
     Callable<Component> tariffGrid = this::tariffGrid;
 
-    @Section("Habitaciones")
+    @Section("Rooms")
     @Label("")
     Callable<Component> roomGrid = this::roomGrid;
 
-    @Section("Ofertas")
+    @Section("Offers")
     @Label("")
     Callable<Component> offerGrid = this::offerGrid;
 
@@ -128,14 +128,14 @@ public class HotelOverview implements PostHydrationHandler {
         stars = "★".repeat(((Number) h.get("stars")).intValue());
         currency = (String) h.get("currency");
         int tax = ((Number) h.get("tax_cents")).intValue();
-        touristTax = tax == 0 ? "sin tasa" : TariffEditor.euros(tax) + " " + currency + " por persona y noche, desde "
-                + h.get("tax_min_age") + " años, máximo " + h.get("tax_max_nights") + " noches";
+        touristTax = tax == 0 ? "no tax" : TariffEditor.euros(tax) + " " + currency + " per person and night, from age "
+                + h.get("tax_min_age") + ", up to " + h.get("tax_max_nights") + " nights";
         contractVersion = ((Number) h.get("contract_version")).longValue();
 
         jdbc.query("select code, name, max_adults, max_children, included_adults from room_type where hotel_id = ? order by idx",
                 rs -> {
                     roomRows.add(Map.of("id", rs.getString(1), "name", rs.getString(2),
-                            "capacity", rs.getInt(3) + " adultos, " + rs.getInt(4) + " niños",
+                            "capacity", count(rs.getInt(3), "adult", "adults") + ", " + count(rs.getInt(4), "child", "children"),
                             "included", String.valueOf(rs.getInt(5))));
                 }, hotel);
         jdbc.query("select r.id, r.code, r.name, r.pricing_mode, r.commercial, r.channels,"
@@ -145,9 +145,9 @@ public class HotelOverview implements PostHydrationHandler {
                 + " from rate_plan r where r.hotel_id = ? order by r.idx", rs -> {
             int from = rs.getInt(8);
             tariffRows.add(Map.of("id", rs.getString(1), "code", rs.getString(2), "name", rs.getString(3),
-                    "mode", mode(rs.getString(4)), "commercial", rs.getString(5).equals("NET") ? "neta" : "comisionable",
+                    "mode", mode(rs.getString(4)), "commercial", rs.getString(5).equals("NET") ? "net" : "commissionable",
                     "channels", rs.getString(6), "seasons", String.valueOf(rs.getInt(7)),
-                    "from", from > 0 ? TariffEditor.euros(from) : "—", "status", rs.getInt(9) > 0 ? "borrador pendiente" : "publicada"));
+                    "from", from > 0 ? TariffEditor.euros(from) : "—", "status", rs.getInt(9) > 0 ? "draft pending" : "published"));
         }, hotel);
         jdbc.query("select type, effect, offer_value, plans, book_from, book_to, travel_from, travel_to from offer"
                 + " where hotel_id = ? order by priority, id", rs -> {
@@ -159,7 +159,7 @@ public class HotelOverview implements PostHydrationHandler {
         rooms = roomRows.size();
         tariffs = tariffRows.size();
         offers = offerRows.size();
-        drafts = (int) tariffRows.stream().filter(r -> r.get("status").startsWith("borrador")).count();
+        drafts = (int) tariffRows.stream().filter(r -> r.get("status").startsWith("draft")).count();
         Integer days = jdbc.queryForObject("select coalesce(sum(date_to - date_from + 1), 0) from stop_sales where hotel_id = ?",
                 Integer.class, hotel);
         stopDays = days == null ? 0 : days;
@@ -169,7 +169,7 @@ public class HotelOverview implements PostHydrationHandler {
     // ------------------------------------------------------------------ actions
 
     @Toolbar(order = 1)
-    @Label("Calendario de inventario")
+    @Label("Inventory calendar")
     public Object inventory(HttpRequest httpRequest) {
         return UICommand.navigateTo("/inventory/" + id);
     }
@@ -182,56 +182,60 @@ public class HotelOverview implements PostHydrationHandler {
     // ------------------------------------------------------------------ grids
 
     Component tariffGrid() {
-        List<MatrixColumn> columns = List.of(new MatrixColumn("name", "Nombre"), new MatrixColumn("mode", "Precio"),
-                new MatrixColumn("commercial", "Modelo"), new MatrixColumn("channels", "Canales"),
-                new MatrixColumn("seasons", "Temporadas"), new MatrixColumn("from", "Desde (" + currency + ")"), new MatrixColumn("status", "Estado"));
+        List<MatrixColumn> columns = List.of(new MatrixColumn("name", "Name"), new MatrixColumn("mode", "Pricing"),
+                new MatrixColumn("commercial", "Model"), new MatrixColumn("channels", "Channels"),
+                new MatrixColumn("seasons", "Seasons"), new MatrixColumn("from", "From (" + currency + ")"), new MatrixColumn("status", "Status"));
         List<MatrixRow> rows = new ArrayList<>();
         for (Map<String, String> t : tariffRows) {
-            boolean draft = t.get("status").startsWith("borrador");
+            boolean draft = t.get("status").startsWith("draft");
             rows.add(new MatrixRow(t.get("id"), t.get("code"), List.of(
                     new MatrixCell(t.get("name"), null, true), MatrixCell.of(t.get("mode")), MatrixCell.of(t.get("commercial")),
                     MatrixCell.of(t.get("channels")), MatrixCell.of(t.get("seasons")), MatrixCell.of(t.get("from")),
                     new MatrixCell(t.get("status"), draft ? "warning" : "success", false)), false, false));
         }
-        return MatrixGrid.builder().id("tariffs").rowHeaderLabel("Tarifa").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Tarifas", false, rows)))
+        return MatrixGrid.builder().id("tariffs").rowHeaderLabel("Tariff").columns(columns)
+                .sections(List.of(new MatrixSection("all", "Tariffs", false, rows)))
                 .cellActionId("openTariff").build();
     }
 
     Component roomGrid() {
-        List<MatrixColumn> columns = List.of(new MatrixColumn("name", "Nombre"), new MatrixColumn("capacity", "Capacidad"),
-                new MatrixColumn("included", "Adultos incluidos"));
+        List<MatrixColumn> columns = List.of(new MatrixColumn("name", "Name"), new MatrixColumn("capacity", "Capacity"),
+                new MatrixColumn("included", "Included adults"));
         List<MatrixRow> rows = new ArrayList<>();
         for (Map<String, String> r : roomRows) {
             rows.add(new MatrixRow(r.get("id"), r.get("id"), List.of(MatrixCell.of(r.get("name")),
                     MatrixCell.of(r.get("capacity")), MatrixCell.of(r.get("included"))), false, false));
         }
-        return MatrixGrid.builder().id("rooms").rowHeaderLabel("Código").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Habitaciones", false, rows))).build();
+        return MatrixGrid.builder().id("rooms").rowHeaderLabel("Code").columns(columns)
+                .sections(List.of(new MatrixSection("all", "Rooms", false, rows))).build();
     }
 
     Component offerGrid() {
-        List<MatrixColumn> columns = List.of(new MatrixColumn("effect", "Efecto"), new MatrixColumn("plans", "Tarifas"),
-                new MatrixColumn("booking", "Reserva"), new MatrixColumn("travel", "Estancia"));
+        List<MatrixColumn> columns = List.of(new MatrixColumn("effect", "Effect"), new MatrixColumn("plans", "Tariffs"),
+                new MatrixColumn("booking", "Booking"), new MatrixColumn("travel", "Stay"));
         List<MatrixRow> rows = new ArrayList<>();
         int i = 0;
         for (Map<String, String> o : offerRows) {
             rows.add(new MatrixRow("o" + (i++), o.get("type"), List.of(MatrixCell.of(o.get("effect")),
                     MatrixCell.of(o.get("plans")), MatrixCell.of(o.get("booking")), MatrixCell.of(o.get("travel"))), false, false));
         }
-        return MatrixGrid.builder().id("offers").rowHeaderLabel("Tipo").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Ofertas", false, rows))).build();
+        return MatrixGrid.builder().id("offers").rowHeaderLabel("Type").columns(columns)
+                .sections(List.of(new MatrixSection("all", "Offers", false, rows))).build();
     }
 
     private static String mode(String mode) {
         switch (mode) {
             case "PER_ROOM":
-                return "por habitación";
+                return "per room";
             case "PER_PERSON":
-                return "por persona";
+                return "per person";
             default:
-                return "tabla por ocupación";
+                return "occupancy table";
         }
+    }
+
+    private static String count(int n, String one, String many) {
+        return n + " " + (n == 1 ? one : many);
     }
 
     private static String range(Object from, Object to) {

@@ -32,41 +32,41 @@ public class RoomType implements Child {
     Long hotelId;
 
     @Min(0)
-    @Label("Orden")
+    @Label("Order")
     int idx;
 
     @NotEmpty
-    @Label("Código")
+    @Label("Code")
     String code;
 
     @NotEmpty
-    @Label("Nombre")
+    @Label("Name")
     String name;
 
-    @Label("Mín. adultos")
+    @Label("Min. adults")
     int minAdults;
 
-    @Label("Máx. adultos")
+    @Label("Max. adults")
     int maxAdults;
 
     @Min(0)
-    @Label("Máx. niños")
+    @Label("Max. children")
     int maxChildren;
 
     @Min(0)
-    @Label("Máx. bebés (cunas)")
+    @Label("Max. infants (cots)")
     int maxInfants;
 
-    @Label("Ocupación mínima")
+    @Label("Min. occupancy")
     int minOccupancy;
 
-    @Label("Ocupación máxima")
+    @Label("Max. occupancy")
     int maxOccupancy;
 
-    @Label("Adultos incluidos")
+    @Label("Included adults")
     int includedAdults;
 
-    @Label("Combinaciones permitidas (máscara, 0 = todas)")
+    @Label("Allowed combinations (mask, 0 = all)")
     long allowedOccupancies;
 
 

@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @UI("/hotels")
-@Title("Hoteles y contratos")
+@Title("Hotels and contracts")
 public class Hotels extends AutoCrud<Hotel> {
 
     private final HotelStore store;

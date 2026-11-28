@@ -84,14 +84,14 @@ public class Tariff {
     public String slotLabel(int slot) {
         switch (pricingMode) {
             case PER_ROOM:
-                return slot == 0 ? "habitación" : "adulto extra";
+                return slot == 0 ? "room" : "extra adult";
             case PER_PERSON:
-                return "por persona";
+                return "per person";
             default:
                 if (slot < 5) {
-                    return (slot + 1) + (slot == 0 ? " adulto" : " adultos");
+                    return (slot + 1) + (slot == 0 ? " adult" : " adults");
                 }
-                return slot == 5 ? "adulto extra" : "niño " + bandLabels.get(slot - 6);
+                return slot == 5 ? "extra adult" : "child " + bandLabels.get(slot - 6);
         }
     }
 
@@ -102,11 +102,11 @@ public class Tariff {
         @ReadOnly
         @Label("Id")
         String id;
-        @Label("Temporada")
+        @Label("Season")
         String name;
-        @Label("Desde")
+        @Label("From")
         LocalDate dateFrom;
-        @Label("Hasta (incluido)")
+        @Label("To (inclusive)")
         LocalDate dateTo;
     }
 
@@ -115,13 +115,13 @@ public class Tariff {
     @AllArgsConstructor
     public static class ChildSupplement {
         @ReadOnly
-        @Label("Franja (años)")
+        @Label("Band (years)")
         String band;
-        @Label("Por habitación: % del adulto extra")
+        @Label("Per room: % of extra adult")
         double extraAdultPct;
-        @Label("Por persona: 1.er niño %")
+        @Label("Per person: 1st child %")
         double firstChildPct;
-        @Label("Por persona: resto %")
+        @Label("Per person: other children %")
         double otherChildPct;
     }
 
@@ -130,9 +130,9 @@ public class Tariff {
     @AllArgsConstructor
     public static class AdultFactor {
         @ReadOnly
-        @Label("Adulto")
+        @Label("Adult")
         String position;
-        @Label("% del precio por persona")
+        @Label("% of the per-person price")
         double pct;
     }
 
@@ -141,25 +141,25 @@ public class Tariff {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Supplement {
-        @Label("Habitaciones (\"*\" o \"DBL,TPL\")")
+        @Label("Rooms (\"*\" or \"DBL,TPL\")")
         String rooms;
-        @Label("Regímenes (\"*\" o \"MP,PC\")")
+        @Label("Boards (\"*\" or \"MP,PC\")")
         String boards;
-        @Label("Desde")
+        @Label("From")
         LocalDate dateFrom;
-        @Label("Hasta")
+        @Label("To")
         LocalDate dateTo;
-        @Label("Cuándo")
+        @Label("When")
         PostingRhythm rhythm;
-        @Label("Días (bits, lunes = 1)")
+        @Label("Days (bits, Monday = 1)")
         int weekdays;
-        @Label("€ por habitación")
+        @Label("€ per room")
         double perRoom;
-        @Label("€ por adulto")
+        @Label("€ per adult")
         double perAdult;
-        @Label("€ por niño")
+        @Label("€ per child")
         double perChild;
-        @Label("€ por estancia")
+        @Label("€ per stay")
         double flat;
     }
 
@@ -167,15 +167,15 @@ public class Tariff {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Restriction {
-        @Label("Habitación (\"*\" = todas)")
+        @Label("Room (\"*\" = all)")
         String room;
-        @Label("Desde")
+        @Label("From")
         LocalDate dateFrom;
-        @Label("Hasta")
+        @Label("To")
         LocalDate dateTo;
-        @Label("Restricción")
+        @Label("Restriction")
         RestrictionKind kind;
-        @Label("Valor")
+        @Label("Value")
         long value;
     }
 
@@ -183,15 +183,15 @@ public class Tariff {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Tier {
-        @Label("Plazo desde")
+        @Label("Deadline from")
         DeadlineFrom deadlineFrom;
-        @Label("Días")
+        @Label("Days")
         int days;
-        @Label("Fecha (si es absoluta)")
+        @Label("Date (if absolute)")
         LocalDate deadlineDate;
-        @Label("Penalización")
+        @Label("Penalty")
         CancellationBasis basis;
-        @Label("Valor (noches, pb o céntimos)")
+        @Label("Value (nights, bp or cents)")
         int value;
     }
 
@@ -199,11 +199,11 @@ public class Tariff {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Markup {
-        @Label("Canal (\"*\" = todos)")
+        @Label("Channel (\"*\" = all)")
         String channel;
         @Label("%")
         double pct;
-        @Label("€ fijos")
+        @Label("Fixed €")
         double fixed;
     }
 
@@ -212,10 +212,10 @@ public class Tariff {
     @AllArgsConstructor
     public static class Inherited {
         @ReadOnly
-        @Label("Tipo")
+        @Label("Type")
         String kind;
         @ReadOnly
-        @Label("Detalle")
+        @Label("Detail")
         String detail;
     }
 }

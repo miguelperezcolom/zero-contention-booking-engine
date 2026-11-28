@@ -36,60 +36,60 @@ public class RatePlan implements Child {
     Long hotelId;
 
     @Min(0)
-    @Label("Orden")
+    @Label("Order")
     int idx;
 
     @NotEmpty
-    @Label("Código")
+    @Label("Code")
     String code;
 
     @NotEmpty
-    @Label("Nombre")
+    @Label("Name")
     String name;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Modo de precio")
+    @Label("Pricing mode")
     PricingMode pricingMode;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Modelo comercial")
+    @Label("Commercial model")
     CommercialModel commercial;
 
     @NotEmpty
-    @Label("Canales (\"*\" o \"0,1,2\")")
+    @Label("Channels (\"*\" or \"0,1,2\")")
     String channels;
 
     @NotEmpty
-    @Label("Mercados (\"*\" o \"0,1\")")
+    @Label("Markets (\"*\" or \"0,1\")")
     String markets;
 
-    @Label("Venta desde")
+    @Label("Sell from")
     LocalDate sellFrom;
 
-    @Label("Venta hasta (incluido)")
+    @Label("Sell to (inclusive)")
     LocalDate sellTo;
 
     @Min(0)
-    @Label("Comisión (pb)")
+    @Label("Commission (bp)")
     int commissionBp;
 
-    @Label("% adulto extra por franja (pb, \"5000,7000\")")
+    @Label("% of extra adult by band (bp, \"5000,7000\")")
     String childPct;
 
     @Min(0)
-    @Label("% bebé (pb)")
+    @Label("Infant % (bp)")
     int infantPct;
 
-    @Label("Factores adulto: individual,1º,2º,3º,4º (pb)")
+    @Label("Adult factors: single,1st,2nd,3rd,4th (bp)")
     String adultFactors;
 
-    @Label("Factores niño por franja: 1º/otros;… (pb)")
+    @Label("Child factors by band: 1st/others;… (bp)")
     String childFactors;
 
     @Min(0)
-    @Label("Factor bebé (pb)")
+    @Label("Infant factor (bp)")
     int infantFactor;
 
 

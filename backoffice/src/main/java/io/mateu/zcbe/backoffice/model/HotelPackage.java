@@ -35,46 +35,46 @@ public class HotelPackage implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Tarifas (\"*\" o \"FLEX,NRF\")")
+    @Label("Rate plans (\"*\" or \"FLEX,NRF\")")
     String plans;
 
     @NotEmpty
-    @Label("Habitaciones (\"*\" o códigos)")
+    @Label("Rooms (\"*\" or codes)")
     String rooms;
 
     @NotEmpty
-    @Label("Regímenes (\"*\" o \"MP,PC\")")
+    @Label("Boards (\"*\" or \"MP,PC\")")
     String boards;
 
-    @Label("Desde (vacío = sin límite)")
+    @Label("From (empty = no limit)")
     LocalDate dateFrom;
 
-    @Label("Hasta (incluido, vacío = sin límite)")
+    @Label("To (inclusive, empty = no limit)")
     LocalDate dateTo;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Ritmo")
+    @Label("Rhythm")
     PostingRhythm rhythm;
 
     @Min(0)
-    @Label("Días (máscara, lunes = 1)")
+    @Label("Days (mask, Monday = 1)")
     int weekdays;
 
     @Min(0)
-    @Label("Por habitación y noche (cént.)")
+    @Label("Per room and night (cents)")
     int perRoom;
 
     @Min(0)
-    @Label("Por adulto y noche (cént.)")
+    @Label("Per adult and night (cents)")
     int perAdult;
 
     @Min(0)
-    @Label("Por niño y noche (cént.)")
+    @Label("Per child and night (cents)")
     int perChild;
 
     @Min(0)
-    @Label("Fijo por estancia (cént.)")
+    @Label("Fixed per stay (cents)")
     int flat;
 
 

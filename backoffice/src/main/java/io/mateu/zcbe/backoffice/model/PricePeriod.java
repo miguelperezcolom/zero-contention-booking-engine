@@ -34,27 +34,27 @@ public class PricePeriod implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Tarifa")
+    @Label("Rate plan")
     String planCode;
 
     @NotEmpty
-    @Label("Habitación (\"*\" = todas)")
+    @Label("Room (\"*\" = all)")
     String roomCode;
 
     @NotEmpty
-    @Label("Régimen (\"*\" = todos)")
+    @Label("Board (\"*\" = all)")
     String board;
 
     @NotNull
-    @Label("Desde")
+    @Label("From")
     LocalDate dateFrom;
 
     @NotNull
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate dateTo;
 
     @NotEmpty
-    @Label("Precios (cént.: por habitación \"tarifa,extra\"; por persona \"pp\"; tabla \"1p,2p,3p,4p,5p,extra,niño…\")")
+    @Label("Prices (cents: per room \"rate,extra\"; per person \"pp\"; table \"1p,2p,3p,4p,5p,extra,child…\")")
     String slots;
 
 

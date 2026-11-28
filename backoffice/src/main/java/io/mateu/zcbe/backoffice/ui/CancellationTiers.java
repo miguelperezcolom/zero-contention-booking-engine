@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/cancellation")
-@Title("Condiciones de cancelación")
+@Title("Cancellation terms")
 public class CancellationTiers extends ContractCrud<CancellationTier> {
 
     private final CancellationTierRepository repository;

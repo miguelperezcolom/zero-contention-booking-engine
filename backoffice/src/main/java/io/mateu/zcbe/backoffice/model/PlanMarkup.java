@@ -32,19 +32,19 @@ public class PlanMarkup implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Tarifa")
+    @Label("Rate plan")
     String planCode;
 
     @NotEmpty
-    @Label("Canal (\"*\" = todos)")
+    @Label("Channel (\"*\" = all)")
     String channel;
 
     @Min(0)
-    @Label("Markup (pb)")
+    @Label("Markup (bp)")
     int bp;
 
     @Min(0)
-    @Label("Fijo por habitación y estancia (cént.)")
+    @Label("Fixed per room and stay (cents)")
     int fixedCents;
 
 

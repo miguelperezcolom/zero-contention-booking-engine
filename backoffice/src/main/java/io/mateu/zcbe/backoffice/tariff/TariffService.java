@@ -51,7 +51,7 @@ import java.util.TreeMap;
 @Service
 public class TariffService {
 
-    private static final String[] MONTHS = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+    private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -133,7 +133,7 @@ public class TariffService {
                 bytes = SnapshotCodec.encode(snapshot, version).length;
             } catch (RuntimeException e) {
                 status.setRollbackOnly();
-                return new Report(false, List.of("El motor rechaza la tarifa: " + e.getMessage()), warnings, 0, 0, rows);
+                return new Report(false, List.of("The engine rejects the tariff: " + e.getMessage()), warnings, 0, 0, rows);
             }
             if (publish) {
                 jdbc.update("update hotel set contract_version = ? where id = ?", version, t.getHotelId());
@@ -149,30 +149,30 @@ public class TariffService {
 
     void check(Tariff t, List<String> errors, List<String> warnings) {
         if (t.getName() == null || t.getName().isBlank()) {
-            errors.add("La tarifa necesita un nombre.");
+            errors.add("The tariff needs a name.");
         }
         if (t.getSellFrom() != null && t.getSellTo() != null && t.getSellFrom().isAfter(t.getSellTo())) {
-            errors.add("La ventana de venta termina antes de empezar.");
+            errors.add("The sales window ends before it starts.");
         }
         List<Season> seasons = sortedSeasons(t);
         if (seasons.isEmpty()) {
-            errors.add("La tarifa no tiene temporadas.");
+            errors.add("The tariff has no seasons.");
         }
         for (int i = 0; i < seasons.size(); i++) {
             Season s = seasons.get(i);
             String n = s.getName() == null || s.getName().isBlank() ? s.getId() : s.getName();
             if (s.getDateFrom() == null || s.getDateTo() == null) {
-                errors.add("Temporada " + n + ": faltan fechas.");
+                errors.add("Season " + n + ": dates are missing.");
                 continue;
             }
             if (s.getDateFrom().isAfter(s.getDateTo())) {
-                errors.add("Temporada " + n + ": termina antes de empezar.");
+                errors.add("Season " + n + ": ends before it starts.");
             }
             if (i > 0 && seasons.get(i - 1).getDateTo() != null && !s.getDateFrom().isAfter(seasons.get(i - 1).getDateTo())) {
-                errors.add("Las temporadas " + seasons.get(i - 1).getName() + " y " + n + " se solapan.");
+                errors.add("Seasons " + seasons.get(i - 1).getName() + " and " + n + " overlap.");
             }
             if (i > 0 && seasons.get(i - 1).getDateTo() != null && s.getDateFrom().isAfter(seasons.get(i - 1).getDateTo().plusDays(1))) {
-                warnings.add("Hueco sin precio entre " + seasons.get(i - 1).getName() + " y " + n + ".");
+                warnings.add("Gap without prices between " + seasons.get(i - 1).getName() + " and " + n + ".");
             }
             boolean any = false;
             for (Map.Entry<String, Integer> e : t.getPrices().entrySet()) {
@@ -182,32 +182,32 @@ public class TariffService {
                 }
             }
             if (!any) {
-                warnings.add("Temporada " + n + " sin ningún precio: no se venderá.");
+                warnings.add("Season " + n + " has no prices: it will not be sold.");
             }
         }
         for (Map.Entry<String, Integer> e : t.getPrices().entrySet()) {
             if (e.getValue() != null && (e.getValue() < 0 || e.getValue() > Limits.MAX_PRICE_CENTS)) {
-                errors.add("Precio fuera de rango en " + e.getKey().replace('|', ' ') + ".");
+                errors.add("Price out of range at " + e.getKey().replace('|', ' ') + ".");
             }
         }
         for (Restriction r : t.getRestrictions()) {
             if (r.getKind() == null || r.getDateFrom() == null || r.getDateTo() == null || r.getDateFrom().isAfter(r.getDateTo())) {
-                errors.add("Restricción incompleta o con fechas al revés.");
+                errors.add("Restriction incomplete or with dates reversed.");
             }
         }
         for (Tier c : t.getCancellation()) {
             if (c.getBasis() == null || c.getDeadlineFrom() == null) {
-                errors.add("Tramo de cancelación incompleto.");
+                errors.add("Cancellation tier incomplete.");
             } else if (c.getDeadlineFrom() == DeadlineFrom.ABSOLUTE && c.getDeadlineDate() == null) {
-                errors.add("Tramo de cancelación con plazo absoluto sin fecha.");
+                errors.add("Cancellation tier with an absolute deadline but no date.");
             }
         }
         if (!t.getMarkups().isEmpty() && t.getCommercial() == CommercialModel.COMMISSIONABLE) {
-            warnings.add("Los markups solo se aplican a tarifas netas; esta es comisionable.");
+            warnings.add("Markups only apply to net tariffs; this one is commissionable.");
         }
         for (Supplement s : t.getSupplements()) {
             if (s.getRhythm() == null) {
-                errors.add("Suplemento sin indicar cuándo se cobra.");
+                errors.add("Supplement without saying when it is charged.");
             }
         }
     }
@@ -258,7 +258,7 @@ public class TariffService {
         }
         String af = (String) plan.get("adult_factors");
         int[] adultFactors = af == null ? new int[]{10000, 10000, 10000, 10000, 10000} : ContractRepository.ints(af);
-        String[] positions = {"uso individual", "1.º", "2.º", "3.º", "4.º y siguientes"};
+        String[] positions = {"single use", "1st", "2nd", "3rd", "4th and next"};
         for (int i = 0; i < positions.length; i++) {
             t.getAdultFactors().add(new AdultFactor(positions[i], pct(i < adultFactors.length ? adultFactors[i] : 10000)));
         }
@@ -304,8 +304,8 @@ public class TariffService {
             if (code.equals(rs.getString(1))) {
                 t.getRestrictions().add(r);
             } else {
-                t.getInherited().add(new Inherited("Restricción", r.getKind() + " = " + r.getValue() + " · habitación "
-                        + r.getRoom() + " · " + r.getDateFrom() + " a " + r.getDateTo()));
+                t.getInherited().add(new Inherited("Restriction", r.getKind() + " = " + r.getValue() + " · room "
+                        + r.getRoom() + " · " + r.getDateFrom() + " to " + r.getDateTo()));
             }
         }, hotelId, code);
         jdbc.query("select plan_code, deadline_from, days, deadline_date, basis, tier_value from cancellation_tier"
@@ -315,8 +315,8 @@ public class TariffService {
             if (code.equals(rs.getString(1))) {
                 t.getCancellation().add(c);
             } else {
-                t.getInherited().add(new Inherited("Cancelación", c.getBasis() + " " + c.getValue() + " · "
-                        + c.getDays() + " días desde " + c.getDeadlineFrom()));
+                t.getInherited().add(new Inherited("Cancellation", c.getBasis() + " " + c.getValue() + " · "
+                        + c.getDays() + " days from " + c.getDeadlineFrom()));
             }
         }, hotelId, code);
         jdbc.query("select plan_code, channel, bp, fixed_cents from plan_markup where hotel_id = ? and plan_code in (?, '*') order by id", rs -> {
@@ -324,7 +324,7 @@ public class TariffService {
             if (code.equals(rs.getString(1))) {
                 t.getMarkups().add(m);
             } else {
-                t.getInherited().add(new Inherited("Markup", m.getPct() + " % + " + m.getFixed() + " € · canal " + m.getChannel()));
+                t.getInherited().add(new Inherited("Markup", m.getPct() + " % + " + m.getFixed() + " € · channel " + m.getChannel()));
             }
         }, hotelId, code);
         jdbc.query("select plans, rooms, boards, date_from, date_to, rhythm, weekdays, per_room, per_adult, per_child, flat"
@@ -336,14 +336,14 @@ public class TariffService {
             if (code.equals(plans)) {
                 t.getSupplements().add(s);
             } else if (appliesTo(plans, code)) {
-                t.getInherited().add(new Inherited("Suplemento", describe(s) + " · tarifas " + plans));
+                t.getInherited().add(new Inherited("Supplement", describe(s) + " · tariffs " + plans));
             }
         }, hotelId);
         jdbc.query("select type, effect, offer_value, plans, book_from, book_to, travel_from, travel_to from offer"
                 + " where hotel_id = ? order by priority, id", rs -> {
             if (appliesTo(rs.getString(4), code)) {
-                t.getInherited().add(new Inherited("Oferta", rs.getString(1) + " · " + rs.getString(2) + " " + rs.getInt(3)
-                        + " · reserva " + range(rs.getDate(5), rs.getDate(6)) + " · estancia " + range(rs.getDate(7), rs.getDate(8))));
+                t.getInherited().add(new Inherited("Offer", rs.getString(1) + " · " + rs.getString(2) + " " + rs.getInt(3)
+                        + " · booking " + range(rs.getDate(5), rs.getDate(6)) + " · stay " + range(rs.getDate(7), rs.getDate(8))));
             }
         }, hotelId);
         return t;
@@ -447,11 +447,7 @@ public class TariffService {
         if (!wholeMonths) {
             return from.getDayOfMonth() + " " + a + " – " + to.getDayOfMonth() + " " + b;
         }
-        return a.equals(b) && from.getYear() == to.getYear() ? cap(a) : cap(a) + "–" + b;
-    }
-
-    private static String cap(String s) {
-        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+        return a.equals(b) && from.getYear() == to.getYear() ? a : a + "–" + b;
     }
 
     private static int first(int[] v) {
@@ -472,12 +468,12 @@ public class TariffService {
     }
 
     private static String describe(Supplement s) {
-        return s.getRhythm() + " · " + s.getPerAdult() + " €/adulto · regímenes " + s.getBoards() + " · "
+        return s.getRhythm() + " · " + s.getPerAdult() + " €/adult · boards " + s.getBoards() + " · "
                 + range(s.getDateFrom(), s.getDateTo());
     }
 
     private static String range(Object from, Object to) {
-        return (from == null ? "…" : from.toString()) + " a " + (to == null ? "…" : to.toString());
+        return (from == null ? "…" : from.toString()) + " to " + (to == null ? "…" : to.toString());
     }
 
     private static String blankToAll(String s) {

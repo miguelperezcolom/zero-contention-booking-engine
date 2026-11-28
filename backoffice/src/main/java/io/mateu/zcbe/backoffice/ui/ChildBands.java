@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/child-bands")
-@Title("Franjas de edad")
+@Title("Child age bands")
 public class ChildBands extends ContractCrud<ChildBand> {
 
     private final ChildBandRepository repository;

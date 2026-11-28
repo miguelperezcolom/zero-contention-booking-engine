@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/restrictions")
-@Title("Restricciones")
+@Title("Restrictions")
 public class RestrictionPeriods extends ContractCrud<RestrictionPeriod> {
 
     private final RestrictionPeriodRepository repository;

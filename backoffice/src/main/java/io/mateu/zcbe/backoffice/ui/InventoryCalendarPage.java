@@ -45,7 +45,7 @@ import java.util.concurrent.Callable;
 @Scope("prototype")
 public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplier, OptionsSupplier {
 
-    private static final Locale ES = Locale.forLanguageTag("es");
+    private static final Locale EN = Locale.ENGLISH;
     private static final String NO_CHANGE = "-";
 
     final InventoryCalendar calendar;
@@ -64,27 +64,27 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
     @Hidden
     String month;
 
-    @Section("Calendario")
+    @Section("Calendar")
     @Label("")
     Callable<Component> grid = this::grid;
 
-    @Section("Cambio por rango")
-    @Label("Habitación")
+    @Section("Change a date range")
+    @Label("Room")
     String bulkRoom = "*";
 
-    @Label("Desde")
+    @Label("From")
     LocalDate bulkFrom;
 
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate bulkTo;
 
-    @Label("Nuevo cupo")
+    @Label("New allotment")
     Integer bulkUnits;
 
-    @Label("Modo de venta")
+    @Label("Sales mode")
     String bulkMode = NO_CHANGE;
 
-    @Label("Paro de ventas")
+    @Label("Stop sales")
     String bulkStop = NO_CHANGE;
 
     public InventoryCalendarPage(InventoryCalendar calendar, HotelRepository hotels) {
@@ -107,27 +107,27 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
 
     @Override
     public String title() {
-        return "Inventario · " + (hotelName == null ? "hotel " + id : hotelName);
+        return "Inventory · " + (hotelName == null ? "hotel " + id : hotelName);
     }
 
     // ================================================================ toolbar
 
     @Toolbar(order = 1)
-    @Label("‹ Mes anterior")
+    @Label("‹ Previous month")
     public Object previousMonth() {
         month = month().minusMonths(1).toString();
         return this;
     }
 
     @Toolbar(order = 2)
-    @Label("Mes siguiente ›")
+    @Label("Next month ›")
     public Object nextMonth() {
         month = month().plusMonths(1).toString();
         return this;
     }
 
     @Toolbar(order = 3)
-    @Label("Contrato")
+    @Label("Contract")
     public URI contract() {
         return URI.create("/contracts/" + id);
     }
@@ -137,12 +137,12 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
     Component grid() {
         YearMonth ym = month();
         var view = calendar.view(hotelId(), ym.atDay(1), ym.atEndOfMonth());
-        String group = ym.getMonth().getDisplayName(TextStyle.FULL_STANDALONE, ES) + " " + ym.getYear();
+        String group = ym.getMonth().getDisplayName(TextStyle.FULL_STANDALONE, EN) + " " + ym.getYear();
         List<MatrixColumn> columns = new ArrayList<>();
         for (int d = 0; d < view.days(); d++) {
             LocalDate day = ym.atDay(d + 1);
             boolean weekend = day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY;
-            String label = day.getDayOfWeek().getDisplayName(TextStyle.SHORT, ES).substring(0, 2) + " " + day.getDayOfMonth();
+            String label = day.getDayOfWeek().getDisplayName(TextStyle.SHORT, EN).substring(0, 2) + " " + day.getDayOfMonth();
             columns.add(new MatrixColumn(day.toString(), label, group, weekend ? "neutral" : null));
         }
         List<MatrixSection> sections = new ArrayList<>();
@@ -151,7 +151,7 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
             hotelStop.add(stopCell(view.hotelStop()[d]));
         }
         sections.add(new MatrixSection("hotel", "Hotel", false,
-                List.of(new MatrixRow("hotelstop", "Paro de hotel", hotelStop, false, false))));
+                List.of(new MatrixRow("hotelstop", "Hotel stop sale", hotelStop, false, false))));
         for (int r = 0; r < view.roomCodes().size(); r++) {
             String code = view.roomCodes().get(r);
             List<MatrixCell> units = new ArrayList<>();
@@ -167,13 +167,13 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
                 stops.add(stopCell(view.roomStop()[r][d]));
             }
             sections.add(new MatrixSection("room:" + code, code + " · " + view.roomNames().get(r), false, List.of(
-                    new MatrixRow("allot:" + code, "Cupo", units, true, true),
-                    new MatrixRow("mode:" + code, "Modo", modes, false, false),
-                    new MatrixRow("stop:" + code, "Paro", stops, false, false))));
+                    new MatrixRow("allot:" + code, "Allotment", units, true, true),
+                    new MatrixRow("mode:" + code, "Mode", modes, false, false),
+                    new MatrixRow("stop:" + code, "Stop sale", stops, false, false))));
         }
         return MatrixGrid.builder()
                 .id("inventory")
-                .rowHeaderLabel("Habitación")
+                .rowHeaderLabel("Room")
                 .columns(columns)
                 .sections(sections)
                 .editActionId("cellEdited")
@@ -188,21 +188,21 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
         String row = String.valueOf(p.get("_rowId"));
         LocalDate day = LocalDate.parse(String.valueOf(p.get("_columnId")));
         if (!row.startsWith("allot:")) {
-            return List.of(this, Message.warning("Esta fila no se edita escribiendo"));
+            return List.of(this, Message.warning("This row is not edited by typing"));
         }
         String room = row.substring("allot:".length());
         int units;
         try {
             units = Integer.parseInt(String.valueOf(p.get("_value")).trim());
         } catch (NumberFormatException e) {
-            return List.of(this, Message.error("El cupo debe ser un número entero"));
+            return List.of(this, Message.error("The allotment must be a whole number"));
         }
         try {
             calendar.setAllotment(hotelId(), room, day, day, units);
         } catch (IllegalArgumentException e) {
             return List.of(this, Message.error(e.getMessage()));
         }
-        return List.of(this, Message.success("Cupo de " + room + " el " + day + ": " + units));
+        return List.of(this, Message.success("Allotment of " + room + " on " + day + ": " + units));
     }
 
     /** A mode or stop cell was clicked: cycle the mode, toggle the stop. */
@@ -216,20 +216,20 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
         if (row.equals("hotelstop")) {
             boolean stop = !view.hotelStop()[0];
             calendar.setHotelStop(hotelId, day, day, stop);
-            return List.of(this, Message.success((stop ? "Hotel parado" : "Hotel abierto") + " el " + day));
+            return List.of(this, Message.success((stop ? "Hotel stopped" : "Hotel open") + " on " + day));
         }
         if (row.startsWith("mode:")) {
             String room = row.substring("mode:".length());
             InventoryMode current = view.mode()[view.room(room)][0];
             InventoryMode next = InventoryMode.values()[(current.ordinal() + 1) % InventoryMode.values().length];
             calendar.setMode(hotelId, room, day, day, next);
-            return List.of(this, Message.success(room + " el " + day + ": " + modeName(next)));
+            return List.of(this, Message.success(room + " on " + day + ": " + modeName(next)));
         }
         if (row.startsWith("stop:")) {
             String room = row.substring("stop:".length());
             boolean stop = !view.roomStop()[view.room(room)][0];
             calendar.setRoomStop(hotelId, room, day, day, stop);
-            return List.of(this, Message.success(room + (stop ? " parada" : " abierta") + " el " + day));
+            return List.of(this, Message.success(room + (stop ? " stopped" : " open") + " on " + day));
         }
         return this;
     }
@@ -237,16 +237,16 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
     // ================================================================ range form
 
     @Button
-    @Label("Aplicar al rango")
+    @Label("Apply to range")
     public Object applyRange() {
         if (bulkFrom == null || bulkTo == null || bulkTo.isBefore(bulkFrom)) {
-            return List.of(this, Message.error("Indica un rango de fechas válido"));
+            return List.of(this, Message.error("Enter a valid date range"));
         }
         boolean units = bulkUnits != null;
         boolean mode = bulkMode != null && !NO_CHANGE.equals(bulkMode);
         boolean stop = bulkStop != null && !NO_CHANGE.equals(bulkStop);
         if (!units && !mode && !stop) {
-            return List.of(this, Message.warning("No hay nada que cambiar: indica cupo, modo o paro"));
+            return List.of(this, Message.warning("Nothing to change: enter an allotment, a mode or a stop sale"));
         }
         long hotelId = hotelId();
         String room = bulkRoom == null || bulkRoom.isBlank() ? "*" : bulkRoom;
@@ -263,16 +263,16 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
                     case "OPEN" -> calendar.setRoomStop(hotelId, room, bulkFrom, bulkTo, false);
                     case "HOTEL_STOP" -> calendar.setHotelStop(hotelId, bulkFrom, bulkTo, true);
                     case "HOTEL_OPEN" -> calendar.setHotelStop(hotelId, bulkFrom, bulkTo, false);
-                    default -> throw new IllegalArgumentException("paro desconocido: " + bulkStop);
+                    default -> throw new IllegalArgumentException("unknown stop sale: " + bulkStop);
                 }
             }
         } catch (IllegalArgumentException e) {
             return List.of(this, Message.error(e.getMessage()));
         }
         month = YearMonth.from(bulkFrom).toString();
-        String who = stop && bulkStop.startsWith("HOTEL") && !units && !mode ? "el hotel"
-                : "*".equals(room) ? "todas las habitaciones" : room;
-        return List.of(this, Message.success("Aplicado a " + who + " del " + bulkFrom + " al " + bulkTo));
+        String who = stop && bulkStop.startsWith("HOTEL") && !units && !mode ? "the hotel"
+                : "*".equals(room) ? "all rooms" : room;
+        return List.of(this, Message.success("Applied to " + who + " from " + bulkFrom + " to " + bulkTo));
     }
 
     @Override
@@ -284,21 +284,21 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
     public List<Option> options(String fieldName, HttpRequest httpRequest) {
         return switch (fieldName) {
             case "bulkRoom" -> {
-                List<Option> rooms = new ArrayList<>(List.of(new Option("*", "Todas las habitaciones")));
+                List<Option> rooms = new ArrayList<>(List.of(new Option("*", "All rooms")));
                 if (id != null) {
                     calendar.rooms(hotelId()).forEach(r -> rooms.add(new Option(r.code(), r.code() + " · " + r.name())));
                 }
                 yield rooms;
             }
-            case "bulkMode" -> List.of(new Option(NO_CHANGE, "Sin cambios"),
+            case "bulkMode" -> List.of(new Option(NO_CHANGE, "No change"),
                     new Option(InventoryMode.ALLOTMENT.name(), modeName(InventoryMode.ALLOTMENT)),
                     new Option(InventoryMode.FREE_SALE.name(), modeName(InventoryMode.FREE_SALE)),
                     new Option(InventoryMode.ON_REQUEST.name(), modeName(InventoryMode.ON_REQUEST)));
-            case "bulkStop" -> List.of(new Option(NO_CHANGE, "Sin cambios"),
-                    new Option("STOP", "Parar la habitación"),
-                    new Option("OPEN", "Abrir la habitación"),
-                    new Option("HOTEL_STOP", "Parar el hotel"),
-                    new Option("HOTEL_OPEN", "Abrir el hotel"));
+            case "bulkStop" -> List.of(new Option(NO_CHANGE, "No change"),
+                    new Option("STOP", "Stop the room"),
+                    new Option("OPEN", "Open the room"),
+                    new Option("HOTEL_STOP", "Stop the hotel"),
+                    new Option("HOTEL_OPEN", "Open the hotel"));
             default -> List.of();
         };
     }
@@ -321,14 +321,14 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
     }
 
     private static MatrixCell stopCell(boolean stopped) {
-        return new MatrixCell(stopped ? "PARO" : "–", stopped ? "danger" : null, true);
+        return new MatrixCell(stopped ? "STOP" : "–", stopped ? "danger" : null, true);
     }
 
     private static String modeLabel(InventoryMode mode) {
         return switch (mode) {
-            case ALLOTMENT -> "Cupo";
+            case ALLOTMENT -> "Allot.";
             case FREE_SALE -> "FS";
-            case ON_REQUEST -> "BP";
+            case ON_REQUEST -> "OR";
         };
     }
 
@@ -342,9 +342,9 @@ public class InventoryCalendarPage implements PostHydrationHandler, TitleSupplie
 
     private static String modeName(InventoryMode mode) {
         return switch (mode) {
-            case ALLOTMENT -> "Cupo";
+            case ALLOTMENT -> "Allotment";
             case FREE_SALE -> "Free sale";
-            case ON_REQUEST -> "Bajo petición";
+            case ON_REQUEST -> "On request";
         };
     }
 }

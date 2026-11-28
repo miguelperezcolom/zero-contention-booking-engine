@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/rate-plans")
-@Title("Tarifas")
+@Title("Rate plans")
 @RowRoute("/tariffs/${row.id}")
 public class RatePlans extends ContractCrud<RatePlan> {
 

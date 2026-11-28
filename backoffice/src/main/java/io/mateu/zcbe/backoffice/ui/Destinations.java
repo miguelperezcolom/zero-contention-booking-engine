@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @UI("/destinations")
-@Title("Destinos")
+@Title("Destinations")
 public class Destinations extends AutoCrud<Destination> {
 
     private final DestinationStore store;

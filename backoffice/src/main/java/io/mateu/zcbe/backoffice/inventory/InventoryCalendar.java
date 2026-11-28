@@ -92,7 +92,7 @@ public class InventoryCalendar {
 
     @Transactional(readOnly = true)
     public View view(long hotelId, LocalDate from, LocalDate to) {
-        require(!to.isBefore(from), "el rango de fechas está invertido");
+        require(!to.isBefore(from), "the date range is reversed");
         List<String> codes = new ArrayList<>();
         List<String> names = new ArrayList<>();
         jdbc.query("select code, name from room_type where hotel_id = ? order by idx", rs -> {
@@ -136,7 +136,7 @@ public class InventoryCalendar {
     /** Sets the allotment of a room ({@code '*'} = every room) on {@code [from, to]}. */
     @Transactional
     public void setAllotment(long hotelId, String room, LocalDate from, LocalDate to, int units) {
-        require(units >= 0 && units <= Limits.MAX_ALLOTMENT, "el cupo debe estar entre 0 y " + Limits.MAX_ALLOTMENT);
+        require(units >= 0 && units <= Limits.MAX_ALLOTMENT, "the allotment must be between 0 and " + Limits.MAX_ALLOTMENT);
         for (String code : targets(hotelId, room)) {
             rewriteOverriding("allotment_period", "units", hotelId, code, from, to, units);
         }
@@ -339,13 +339,13 @@ public class InventoryCalendar {
         if (room == null || room.isBlank() || ALL.equals(room)) {
             return all;
         }
-        require(all.contains(room), "habitación desconocida: " + room);
+        require(all.contains(room), "unknown room: " + room);
         return List.of(room);
     }
 
     private static void checkRange(LocalDate from, LocalDate to) {
-        require(from != null && to != null, "indica las fechas desde y hasta");
-        require(!to.isBefore(from), "la fecha hasta es anterior a la fecha desde");
+        require(from != null && to != null, "enter the from and to dates");
+        require(!to.isBefore(from), "the to date is before the from date");
     }
 
     private static void require(boolean condition, String message) {

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/inventory-modes")
-@Title("Free sale y bajo petición")
+@Title("Free sale and on request")
 public class InventoryModePeriods extends ContractCrud<InventoryModePeriod> {
 
     private final InventoryModePeriodRepository repository;

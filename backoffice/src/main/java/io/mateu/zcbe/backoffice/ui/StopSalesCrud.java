@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/stop-sales")
-@Title("Paros de hotel")
+@Title("Hotel stop sales")
 public class StopSalesCrud extends ContractCrud<StopSales> {
 
     private final StopSalesRepository repository;

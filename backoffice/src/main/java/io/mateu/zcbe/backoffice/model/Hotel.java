@@ -32,7 +32,7 @@ public class Hotel implements Named {
     Long id;
 
     @NotEmpty
-    @Label("Nombre")
+    @Label("Name")
     String name;
 
     @Hidden
@@ -41,34 +41,34 @@ public class Hotel implements Named {
     /** Lookup bound to {@link #destinationId} by the store (ids travel as text in the UI). */
     @Transient
     @NotEmpty
-    @Label("Destino")
+    @Label("Destination")
     @Lookup(search = DestinationOptions.class, label = DestinationLabels.class)
     String destination;
 
     @Min(1)
     @Max(5)
-    @Label("Estrellas")
+    @Label("Stars")
     int stars;
 
     @NotEmpty
-    @Label("Moneda")
+    @Label("Currency")
     String currency = "EUR";
 
     @Min(-1)
     @Max(5)
-    @Label("Edad máxima de bebé (-1 = sin bebés)")
+    @Label("Max. infant age (-1 = no infants)")
     int infantMaxAge = 1;
 
     @Min(0)
-    @Label("Tasa turística por persona y noche (cént.)")
+    @Label("Tourist tax per person and night (cents)")
     int taxCents;
 
     @Min(0)
-    @Label("Tasa: edad mínima")
+    @Label("Tax: min. age")
     int taxMinAge;
 
     @Min(0)
-    @Label("Tasa: máximo de noches (0 = todas)")
+    @Label("Tax: max. nights (0 = all)")
     int taxMaxNights;
 
     @Override

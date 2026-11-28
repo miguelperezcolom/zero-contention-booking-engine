@@ -37,73 +37,73 @@ public class Offer implements Child {
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Tipo")
+    @Label("Type")
     OfferType type;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Efecto")
+    @Label("Effect")
     OfferEffect effect;
 
     @Min(0)
-    @Label("Valor (pb o cént.)")
+    @Label("Value (bp or cents)")
     int offerValue;
 
     @Min(0)
-    @Label("Noches gratis: quédate")
+    @Label("Free nights: stay")
     int stayNights;
 
     @Min(0)
-    @Label("Noches gratis: paga")
+    @Label("Free nights: pay")
     int payNights;
 
     @Label("Combinable")
     boolean combinable;
 
-    @Label("Prioridad")
+    @Label("Priority")
     int priority;
 
     @NotEmpty
-    @Label("Tarifas")
+    @Label("Rate plans")
     String plans;
 
     @NotEmpty
-    @Label("Habitaciones")
+    @Label("Rooms")
     String rooms;
 
     @NotEmpty
-    @Label("Regímenes")
+    @Label("Boards")
     String boards;
 
     @NotEmpty
-    @Label("Canales")
+    @Label("Channels")
     String channels;
 
-    @Label("Reservas desde")
+    @Label("Booking from")
     LocalDate bookFrom;
 
-    @Label("Reservas hasta")
+    @Label("Booking to")
     LocalDate bookTo;
 
-    @Label("Estancias desde")
+    @Label("Stay from")
     LocalDate travelFrom;
 
-    @Label("Estancias hasta")
+    @Label("Stay to")
     LocalDate travelTo;
 
     @Min(0)
-    @Label("Mín. noches")
+    @Label("Min. nights")
     int minNights;
 
     @Min(0)
-    @Label("Máx. noches (0 = sin límite)")
+    @Label("Max. nights (0 = no limit)")
     int maxNights;
 
     @Min(0)
-    @Label("Antelación mínima (días)")
+    @Label("Min. lead time (days)")
     int minAdvance;
 
-    @Label("Antelación máxima (días, -1 = sin límite)")
+    @Label("Max. lead time (days, -1 = no limit)")
     int maxAdvance;
 
 

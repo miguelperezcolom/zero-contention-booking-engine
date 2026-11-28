@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/prices")
-@Title("Precios")
+@Title("Prices")
 public class PricePeriods extends ContractCrud<PricePeriod> {
 
     private final PricePeriodRepository repository;

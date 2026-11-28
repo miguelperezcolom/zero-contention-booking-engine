@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/offers")
-@Title("Ofertas")
+@Title("Offers")
 public class Offers extends ContractCrud<Offer> {
 
     private final OfferRepository repository;

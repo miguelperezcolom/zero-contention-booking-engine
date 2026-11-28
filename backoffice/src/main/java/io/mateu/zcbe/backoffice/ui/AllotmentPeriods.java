@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/allotments")
-@Title("Cupos")
+@Title("Allotments")
 public class AllotmentPeriods extends ContractCrud<AllotmentPeriod> {
 
     private final AllotmentPeriodRepository repository;

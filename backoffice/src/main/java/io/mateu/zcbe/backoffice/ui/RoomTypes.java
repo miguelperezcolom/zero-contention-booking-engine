@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Scope("prototype")
 @UI("/room-types")
-@Title("Tipos de habitación")
+@Title("Room types")
 public class RoomTypes extends ContractCrud<RoomType> {
 
     private final RoomTypeRepository repository;

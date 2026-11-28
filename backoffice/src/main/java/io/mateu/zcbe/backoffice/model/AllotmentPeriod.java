@@ -34,19 +34,19 @@ public class AllotmentPeriod implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Habitación")
+    @Label("Room")
     String roomCode;
 
     @NotNull
-    @Label("Desde")
+    @Label("From")
     LocalDate dateFrom;
 
     @NotNull
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate dateTo;
 
     @Min(0)
-    @Label("Cupo")
+    @Label("Allotment")
     int units;
 
 

@@ -34,11 +34,11 @@ public class StopSales implements Child {
     Long hotelId;
 
     @NotNull
-    @Label("Desde")
+    @Label("From")
     LocalDate dateFrom;
 
     @NotNull
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate dateTo;
 
 

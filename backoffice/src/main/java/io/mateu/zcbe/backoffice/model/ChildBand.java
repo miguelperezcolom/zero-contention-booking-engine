@@ -32,11 +32,11 @@ public class ChildBand implements Child {
     Long hotelId;
 
     @Min(0)
-    @Label("Desde edad")
+    @Label("From age")
     int fromAge;
 
     @Min(0)
-    @Label("Hasta edad")
+    @Label("To age")
     int toAge;
 
 

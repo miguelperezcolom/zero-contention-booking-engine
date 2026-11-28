@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 /** Hotels whose row opens the hotel's inventory calendar. */
 @Service
 @UI("/inventory")
-@Title("Calendario de inventario")
+@Title("Inventory calendar")
 @RowRoute("/inventory/${row.id}")
 @NotCreatable
 @NotDeletable

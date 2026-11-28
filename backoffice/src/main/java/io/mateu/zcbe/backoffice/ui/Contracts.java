@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 /** Hotels whose row opens the hotel's contract page. */
 @Service
 @UI("/contracts")
-@Title("Contratos")
+@Title("Contracts")
 @RowRoute("/contracts/${row.id}")
 public class Contracts extends AutoCrud<Hotel> {
 

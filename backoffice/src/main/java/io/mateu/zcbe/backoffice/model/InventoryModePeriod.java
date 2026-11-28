@@ -35,20 +35,20 @@ public class InventoryModePeriod implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Habitación (\"*\" = todas)")
+    @Label("Room (\"*\" = all)")
     String roomCode;
 
     @NotNull
-    @Label("Desde")
+    @Label("From")
     LocalDate dateFrom;
 
     @NotNull
-    @Label("Hasta (incluido)")
+    @Label("To (inclusive)")
     LocalDate dateTo;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Modo")
+    @Label("Mode")
     InventoryMode mode;
 
 

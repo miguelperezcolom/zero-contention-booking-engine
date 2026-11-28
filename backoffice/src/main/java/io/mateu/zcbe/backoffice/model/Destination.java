@@ -26,13 +26,13 @@ public class Destination implements Named {
     Long id;
 
     @NotEmpty
-    @Label("Nombre")
+    @Label("Name")
     String name;
 
     @NotNull
     @Filterable
     @Enumerated(EnumType.STRING)
-    @Label("Tipo")
+    @Label("Type")
     DestinationProfile profile;
 
     @Override

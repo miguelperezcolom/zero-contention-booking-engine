@@ -36,28 +36,28 @@ public class CancellationTier implements Child {
     Long hotelId;
 
     @NotEmpty
-    @Label("Tarifa")
+    @Label("Rate plan")
     String planCode;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Plazo respecto a")
+    @Label("Deadline relative to")
     DeadlineFrom deadlineFrom;
 
     @Min(0)
-    @Label("Días")
+    @Label("Days")
     int days;
 
-    @Label("Fecha (si absoluto)")
+    @Label("Date (if absolute)")
     LocalDate deadlineDate;
 
     @NotNull
     @Enumerated(EnumType.STRING)
-    @Label("Penalización")
+    @Label("Penalty")
     CancellationBasis basis;
 
     @Min(0)
-    @Label("Valor (noches, pb o cént.)")
+    @Label("Value (nights, bp or cents)")
     int tierValue;
 
 

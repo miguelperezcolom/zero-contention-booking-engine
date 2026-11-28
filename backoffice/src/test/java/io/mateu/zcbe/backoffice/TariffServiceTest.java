@@ -111,7 +111,7 @@ class TariffServiceTest {
         t.getSeasons().get(1).setDateFrom(t.getSeasons().get(0).getDateFrom());   // overlaps the first season
         Report r = tariffs.publish(t);
         assertFalse(r.ok());
-        assertTrue(r.errors().stream().anyMatch(e -> e.contains("se solapan")), r.errors().toString());
+        assertTrue(r.errors().stream().anyMatch(e -> e.contains("overlap")), r.errors().toString());
         assertEquals(before, hash(hotel));
         assertEquals(v, version(hotel));
     }
