@@ -1,0 +1,30 @@
+# Releases a pre-booking hold when it expires (phase 5). Started by the backoffice right after a
+# prebook commits (business key = hold id); the TIMER waits until the hold's expiry instant, then the
+# backoffice worker releases the held units if the hold was not booked meanwhile (idempotent).
+id: zcbe-hold-expiry
+name: ZCBE hold expiry
+version: 1
+status: ACTIVE
+steps:
+  - id: start
+    type: START
+    name: Hold created
+
+  - id: wait-expiry
+    type: TIMER
+    name: Wait until the hold expires
+    untilVariable: expiresAt
+    preconditionStepId: start
+
+  - id: expire-hold
+    type: ACTION
+    name: Release the hold if still held
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 5
+    preconditionStepId: wait-expiry
+
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: expire-hold

@@ -1,0 +1,60 @@
+# Booking saga (phase 5), business key = booking reference. TEST bookings only: the charge is
+# simulated and the confirmation is stored, never sent.
+#   confirm-hold      hold -> sold (compensation: release-booking gives the units back)
+#   charge            simulated payment (compensation: refund, simulated)
+#   send-confirmation stores the confirmation text
+# A failure after retries rolls back the completed compensable steps in reverse order.
+id: zcbe-booking
+name: ZCBE booking (test)
+version: 1
+status: ACTIVE
+steps:
+  - id: start
+    type: START
+    name: Booking requested
+
+  - id: confirm-hold
+    type: ACTION
+    name: Confirm the hold (held -> sold)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 2
+    compensable: true
+    compensationStepId: release-booking
+    preconditionStepId: start
+
+  - id: charge
+    type: ACTION
+    name: Charge (simulated)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    compensable: true
+    compensationStepId: refund
+    preconditionStepId: confirm-hold
+
+  - id: send-confirmation
+    type: ACTION
+    name: Store the confirmation (simulated send)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 2
+    preconditionStepId: charge
+
+  - id: end
+    type: END
+    name: Booked
+    preconditionStepId: send-confirmation
+
+  - id: release-booking
+    type: ACTION
+    name: Release units, cancel the booking
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 5
+
+  - id: refund
+    type: ACTION
+    name: Refund (simulated)
+    topic: zcbe.booking-tasks
+    timeout: PT1M
+    retries: 5

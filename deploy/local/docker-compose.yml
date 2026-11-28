@@ -1,7 +1,17 @@
 # Local source of truth for the backoffice: docker compose -f deploy/local/docker-compose.yml up -d
-#   postgres  localhost:5433  write model
-#   kafka     localhost:9094  events to the search nodes (single node, KRaft, no ZooKeeper)
+#   postgres      localhost:5433  write model
+#   kafka         localhost:9094  events to the search nodes (single node, KRaft, no ZooKeeper)
+#   orchestrator  localhost:8105  EventConductor (phase 5 booking saga + hold-expiry timers), UI at /
+#   workflow-db   (internal)      EventConductor's own database
 # Port 9094 on the host (not 9092) so it does not clash with another local broker.
+#
+# Host ports can be moved to run a second stack next to this one, e.g.
+#   ZCBE_PG_PORT=5434 ZCBE_KAFKA_PORT=9095 ZCBE_EC_PORT=8115 docker compose -p zcbe-p5 -f deploy/local/docker-compose.yml up -d
+# (the project name gives that stack its own volumes).
+#
+# EventConductor publishes amd64 images only: on Apple Silicon Docker Desktop runs it under
+# emulation (Rosetta), which is slower to start (~1-2 min) but fine for the demo.
+# Its workers (the ACTION steps on topic zcbe.booking-tasks) run inside the backoffice.
 services:
   postgres:
     image: postgres:17
@@ -10,7 +20,7 @@ services:
       POSTGRES_USER: zcbe
       POSTGRES_PASSWORD: zcbe
     ports:
-      - "5433:5432"
+      - "${ZCBE_PG_PORT:-5433}:5432"
     volumes:
       - zcbe-pg:/var/lib/postgresql/data
 
@@ -20,7 +30,7 @@ services:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${ZCBE_KAFKA_PORT:-9094}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -33,7 +43,7 @@ services:
       # snapshots are tens of KB; allow up to 16 MB per message
       KAFKA_MESSAGE_MAX_BYTES: 16777216
     ports:
-      - "9094:9094"
+      - "${ZCBE_KAFKA_PORT:-9094}:9094"
     volumes:
       - zcbe-kafka:/var/lib/kafka/data
     healthcheck:
@@ -43,8 +53,10 @@ services:
       retries: 20
 
   # Creates the topics once the broker is up (the backoffice relay also creates them if missing).
-  # Both compacted, key = hotel id: the value is the hotel's whole state (a ZCBS snapshot, a ZCBI
-  # inventory), so the latest record per hotel is all a starting search node needs.
+  # zcbe.snapshots / zcbe.inventory: compacted, key = hotel id: the value is the hotel's whole state
+  # (a ZCBS snapshot, a ZCBI inventory), so the latest record per hotel is all a starting search node needs.
+  # The broker does not auto-create topics, so EventConductor's topics are created here too
+  # (upstream/downstream/outbox/... and zcbe.booking-tasks, where the backoffice's workers listen).
   kafka-topics:
     image: apache/kafka:4.1.1
     depends_on:
@@ -57,8 +69,61 @@ services:
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t \
             --partitions 1 --replication-factor 1 --config cleanup.policy=compact --config max.message.bytes=16777216
         done
+        for t in outbox upstream downstream dead-letter process-index http-calls llm-calls event-publications agent-calls zcbe.booking-tasks; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t \
+            --partitions 3 --replication-factor 1
+        done
     restart: "no"
+
+  workflow-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: workflow
+      POSTGRES_USER: workflow
+      POSTGRES_PASSWORD: workflow
+    volumes:
+      - zcbe-workflow-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workflow -d workflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # EventConductor orchestrator (kafka + jpa mode). Definitions are read from the backoffice's
+  # resources (backoffice/src/main/resources/eventconductor/workflows), mounted read-only.
+  # UI: http://localhost:8105 (admin / zcbe-local). REST API: X-Api-Key: zcbe-local.
+  orchestrator:
+    image: miguelperezcolom/orchestrator-standalone-app:2.42.1
+    platform: linux/amd64
+    restart: on-failure
+    depends_on:
+      workflow-db:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: 8080
+      WORKFLOW_MODE: kafka
+      WORKFLOW_PERSISTENCE: jpa
+      DB_URL: jdbc:postgresql://workflow-db:5432/workflow
+      DB_USERNAME: workflow
+      DB_PASSWORD: workflow
+      KAFKA_BROKERS: kafka:9092
+      DDL_AUTO: none
+      FLYWAY_ENABLED: "true"
+      SECURITY_PASSWORD: zcbe-local
+      WORKFLOW_MESSAGEAPI_APIKEY: zcbe-local
+      WORKFLOW_DEFINITIONS_DIRS: /definitions/workflows
+      # timers and the outbox relay: poll fast, a hold must be released close to its expiry
+      WORKFLOW_OUTBOX_POLL_INTERVAL_MS: "50"
+      WORKFLOW_OUTBOX_RETENTION: "1h"
+      JAVA_TOOL_OPTIONS: "-Xmx768m"
+    ports:
+      - "${ZCBE_EC_PORT:-8105}:8080"
+    volumes:
+      - ../../backoffice/src/main/resources/eventconductor/workflows:/definitions/workflows:ro
 
 volumes:
   zcbe-pg:
   zcbe-kafka:
+  zcbe-workflow-pg:
