@@ -35,7 +35,7 @@ export interface ValuationRS {
   selling: Money; tax: Money; total: Money; cancellation: CancellationTier[];
 }
 
-export interface SearchParams { destination: string; checkin: string; checkout: string; occupancy: string; rooms: string; channel: string; }
+export interface SearchParams { destination: string; checkin: string; checkout: string; occupancy: string; rooms: string; channel: string; limit?: string; offset?: string; }
 
 export const CHANNELS = [
   { id: '0', name: 'Web' },

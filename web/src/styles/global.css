@@ -54,7 +54,9 @@ a { color: var(--brand); }
 .toolbar h2 { margin: 0; font-size: 20px; }
 .toolbar select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); }
 
-.results { display: grid; gap: 14px; margin-bottom: 60px; }
+.results { display: grid; gap: 14px; margin-bottom: 24px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 60px; }
+.pager .disabled { opacity: .4; pointer-events: none; }
 .hotel { display: grid; grid-template-columns: 220px 1fr auto; gap: 18px; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
 .hotel .pic { min-height: 150px; }
 .hotel .body { padding: 16px 0; }

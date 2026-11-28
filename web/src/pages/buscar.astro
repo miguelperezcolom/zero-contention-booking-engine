@@ -9,17 +9,12 @@ import SearchForm from '../components/SearchForm.astro';
     <div id="speed" class="speed" hidden></div>
     <div class="toolbar">
       <h2 id="summary">Buscando…</h2>
-      <label>Ordenar por
-        <select id="sort">
-          <option value="price">Precio</option>
-          <option value="stars">Categoría</option>
-          <option value="name">Nombre</option>
-        </select>
-      </label>
+      <span class="option">Del más barato al más caro</span>
     </div>
     <div class="results" id="results">
       <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
     </div>
+    <nav class="pager" id="pager" hidden aria-label="Páginas de resultados"></nav>
   </div>
 
   <dialog id="breakdown">
@@ -49,7 +44,10 @@ import SearchForm from '../components/SearchForm.astro';
     const results = document.getElementById('results')!;
     const summary = document.getElementById('summary')!;
     const speed = document.getElementById('speed')!;
-    const sort = document.getElementById('sort') as HTMLSelectElement;
+    const pager = document.getElementById('pager')!;
+    // the engine evaluates every hotel of the destination and returns one page, cheapest first
+    const PAGE = 20;
+    const page = Math.max(1, Number(params.get('page') ?? '1') || 1);
     let hotels: AvailableHotel[] = [];
 
     function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
@@ -60,12 +58,8 @@ import SearchForm from '../components/SearchForm.astro';
     }
 
     function render() {
-      const sorted = [...hotels].sort((a, b) =>
-        sort.value === 'stars' ? b.stars - a.stars || a.bestDeal.total.cents - b.bestDeal.total.cents
-          : sort.value === 'name' ? a.hotelName.localeCompare(b.hotelName, 'es')
-          : a.bestDeal.total.cents - b.bestDeal.total.cents);
-      results.replaceChildren(...sorted.map(card));
-      if (!sorted.length) {
+      results.replaceChildren(...hotels.map(card));
+      if (!hotels.length) {
         results.replaceChildren(el('div', 'empty', 'No hay hoteles disponibles para esas fechas y ocupación. Prueba con otras fechas.'));
       }
     }
@@ -145,7 +139,25 @@ import SearchForm from '../components/SearchForm.astro';
 
     document.getElementById('bd-close')!.addEventListener('click', () =>
       (document.getElementById('breakdown') as HTMLDialogElement).close());
-    sort.addEventListener('change', render);
+    function pageUrl(n: number) {
+      const q = new URLSearchParams(location.search);
+      q.set('page', String(n));
+      return `${location.pathname}?${q.toString()}`;
+    }
+
+    function renderPager(available: number) {
+      const pages = Math.max(1, Math.ceil(available / PAGE));
+      pager.hidden = pages <= 1;
+      const link = (label: string, n: number, enabled: boolean) => {
+        if (!enabled) return el('span', 'btn ghost disabled', label);
+        const a = el('a', 'btn ghost', label) as HTMLAnchorElement;
+        a.href = pageUrl(n);
+        return a;
+      };
+      pager.replaceChildren(link('‹ Anterior', page - 1, page > 1),
+        el('span', 'option', `Página ${Math.min(page, pages)} de ${pages}`),
+        link('Siguiente ›', page + 1, page < pages));
+    }
 
     function showSpeed(rs: AvailableRS, roundTripMs: number) {
       const micros = rs.meta.computeNanos / 1000;
@@ -161,12 +173,16 @@ import SearchForm from '../components/SearchForm.astro';
       results.replaceChildren();
     } else {
       const t0 = performance.now();
-      api.available(search)
+      api.available({ ...search, limit: String(PAGE), offset: String((page - 1) * PAGE) })
         .then((rs) => {
           showSpeed(rs, performance.now() - t0);
           hotels = rs.hotels;
-          summary.textContent = `${rs.meta.hotelsAvailable} de ${rs.meta.hotelsEvaluated} hoteles disponibles · ${nights} noches`;
+          const first = rs.meta.offset + 1;
+          const last = rs.meta.offset + rs.meta.returned;
+          summary.textContent = `${rs.meta.hotelsAvailable} de ${rs.meta.hotelsEvaluated} hoteles disponibles · ${nights} noches`
+            + (rs.meta.returned ? ` · mostrando ${first}–${last}` : '');
           render();
+          renderPager(rs.meta.hotelsAvailable);
         })
         .catch((e: Error) => {
           summary.textContent = 'Sin resultados';
