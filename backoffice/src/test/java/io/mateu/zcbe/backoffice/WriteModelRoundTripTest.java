@@ -10,6 +10,7 @@ import io.mateu.zcbe.projection.HotelProjector;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.TestPropertySource;
 
 import java.util.List;
 
@@ -21,6 +22,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * say the same thing.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+// its own in-memory database, seeded for this class only: the other test classes publish, book and edit
+// contracts, and Spring keeps their (paused) contexts, and so the shared database, alive
+@TestPropertySource(properties = "spring.datasource.url=jdbc:h2:mem:roundtrip;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH")
 class WriteModelRoundTripTest {
 
     @Autowired

@@ -49,7 +49,9 @@ public class SagaStarter implements SmartLifecycle {
     private final EventConductorClient client;
     private final long retryMs;
     private final boolean holdTimers;
-    private final ExecutorService starts = Executors.newFixedThreadPool(8, Thread.ofVirtual().name("saga-start-", 0).factory());
+    // created in start(), not here: a SmartLifecycle can be stopped and started again (Spring pauses idle
+    // test contexts this way), and a terminated pool would then reject every saga start
+    private volatile ExecutorService starts;
     private ScheduledExecutorService timer;
     private volatile boolean running;
 
@@ -150,6 +152,7 @@ public class SagaStarter implements SmartLifecycle {
 
     @Override
     public void start() {
+        starts = Executors.newFixedThreadPool(8, Thread.ofVirtual().name("saga-start-", 0).factory());
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("saga-starter").factory());
         timer.scheduleWithFixedDelay(this::tick, retryMs, retryMs, TimeUnit.MILLISECONDS);
         running = true;
@@ -167,7 +170,9 @@ public class SagaStarter implements SmartLifecycle {
         if (timer != null) {
             timer.shutdownNow();
         }
-        starts.shutdownNow();
+        if (starts != null) {
+            starts.shutdownNow();
+        }
     }
 
     @Override
