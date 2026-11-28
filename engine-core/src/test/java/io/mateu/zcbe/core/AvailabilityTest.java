@@ -58,7 +58,7 @@ class AvailabilityTest {
     void boardNotForSaleOnOneNightIsSkipped() {
         HotelSnapshot h = hotel(1)
                 .price(FLEX, DBL, SA, CHECK_IN + 1, CHECK_IN + 2, 0, 3_000)
-                .price(FLEX, FAM, SA, CHECK_IN + 1, CHECK_IN + 2, -1, 3_000)
+                .price(FLEX, FAM, SA, CHECK_IN + 1, CHECK_IN + 2, 0, 3_000)
                 .build();
         SearchResult r = search(h, request(3, 2));
         assertEquals(DBL, r.room(0));

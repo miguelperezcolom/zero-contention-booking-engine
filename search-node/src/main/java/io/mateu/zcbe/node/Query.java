@@ -57,7 +57,11 @@ final class Query {
 
     int intParam(String name) {
         String v = require(name);
-        return Integer.parseInt(v);
+        try {
+            return Integer.parseInt(v);
+        } catch (NumberFormatException e) {
+            throw new SearchNode.ApiException(400, name + " must be an integer");
+        }
     }
 
     /** ISO date yyyy-mm-dd as epoch day. */
@@ -66,9 +70,16 @@ final class Query {
         if (v.length() != 10 || v.charAt(4) != '-' || v.charAt(7) != '-') {
             throw new SearchNode.ApiException(400, name + " must be yyyy-mm-dd");
         }
-        int y = Integer.parseInt(v, 0, 4, 10);
-        int m = Integer.parseInt(v, 5, 7, 10);
-        int d = Integer.parseInt(v, 8, 10, 10);
+        int y;
+        int m;
+        int d;
+        try {
+            y = Integer.parseInt(v, 0, 4, 10);
+            m = Integer.parseInt(v, 5, 7, 10);
+            d = Integer.parseInt(v, 8, 10, 10);
+        } catch (NumberFormatException e) {
+            throw new SearchNode.ApiException(400, name + " must be yyyy-mm-dd");
+        }
         if (m < 1 || m > 12 || d < 1 || d > 31) {
             throw new SearchNode.ApiException(400, name + " is not a valid date");
         }
@@ -101,6 +112,9 @@ final class Query {
             char c = i < v.length() ? v.charAt(i) : '-';
             if (c >= '0' && c <= '9') {
                 acc = (acc < 0 ? 0 : acc * 10) + (c - '0');
+                if (acc > 999) {                 // adults and ages are small: a long number is an error, not a wrap
+                    throw new SearchNode.ApiException(400, "occupancy must be adults[-childAge]*");
+                }
             } else if (c == '-') {
                 if (acc < 0 || n == occupancy.length) {
                     throw new SearchNode.ApiException(400, "occupancy must be adults[-childAge]*");

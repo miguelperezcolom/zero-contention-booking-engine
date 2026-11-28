@@ -512,8 +512,9 @@ final class Rules {
     // ================================================================ money
 
     /** Units of 10^-4 cent to cents, half up (non-negative). */
+    /** 10⁻⁴ cent units to cents, rounding half up (also below zero, where plain division would round toward zero). */
     static long toCents(long units) {
-        return (units + Money.BP / 2) / Money.BP;
+        return Math.floorDiv(units + Money.BP / 2, Money.BP);
     }
 
     /** Selling price before taxes, in cents, for a net total in cents. */

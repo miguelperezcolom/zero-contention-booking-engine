@@ -233,10 +233,10 @@ public final class SearchNode {
             long total = r.totalCents(i);
             min = Math.min(min, total);
             max = Math.max(max, total);
-            order[i] = (total << 20) | i;               // sort by total, then by position
+            order[i] = (Math.max(0, total) << 20) | i;  // sort by total, then by position (totals are never negative)
         }
         Arrays.sort(order, 0, found);
-        int to = Math.min(found, offset + limit);
+        int to = (int) Math.min(found, (long) offset + limit);   // no int overflow with a huge offset
         JsonWriter j = w.json.reset().beginObject().name(F_HOTELS).beginArray();
         for (int k = offset; k < to; k++) {
             int i = (int) (order[k] & 0xFFFFF);

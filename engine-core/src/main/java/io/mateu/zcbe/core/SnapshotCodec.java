@@ -10,9 +10,14 @@ import java.nio.charset.StandardCharsets;
  * the declaration order of the snapshot's fields.
  *
  * <pre>
- *   snapshot  := "ZCBS" u16 version u64 hotelVersion fields...
- *   inventory := "ZCBI" u16 version u32 hotelId u64 hotelVersion short[] allotment long[] bits
- *   array     := u32 length, elements
+ *   snapshot  := "ZCBS" i32 version i64 hotelVersion fields...
+ *   inventory := "ZCBI" i32 version i32 hotelId i64 hotelVersion short[] allotment long[] bits
+ *   array     := i32 length (never negative), elements
+ * </pre>
+ *
+ * Decoding is strict: truncated input, trailing bytes and any offset, index or value the search
+ * would read out of range are rejected with {@link IllegalArgumentException} ({@code HotelSnapshot.validate}).
+ * <pre>
  * </pre>
  */
 public final class SnapshotCodec {
@@ -44,8 +49,15 @@ public final class SnapshotCodec {
         if (version != FORMAT_VERSION) {
             throw new IllegalArgumentException("unsupported snapshot format " + version);
         }
-        long hotelVersion = in.readLong();
-        return new Decoded(new HotelSnapshot(in), hotelVersion);
+        try {
+            long hotelVersion = in.readLong();
+            HotelSnapshot snapshot = new HotelSnapshot(in);
+            in.requireEnd();
+            snapshot.validate();
+            return new Decoded(snapshot, hotelVersion);
+        } catch (java.nio.BufferUnderflowException e) {
+            throw new IllegalArgumentException("truncated snapshot");
+        }
     }
 
     /** A decoded snapshot and the version of the hotel it represents. */
@@ -96,9 +108,20 @@ public final class SnapshotCodec {
         if (version != FORMAT_VERSION) {
             throw new IllegalArgumentException("unsupported inventory format " + version);
         }
-        int hotelId = in.readInt();
-        long hotelVersion = in.readLong();
-        return new Inventory(hotelId, hotelVersion, in.readShorts(), in.readLongs());
+        try {
+            int hotelId = in.readInt();
+            long hotelVersion = in.readLong();
+            Inventory inventory = new Inventory(hotelId, hotelVersion, in.readShorts(), in.readLongs());
+            in.requireEnd();
+            for (short units : inventory.allotment) {
+                if (units < 0) {
+                    throw new IllegalArgumentException("corrupt inventory of hotel " + hotelId + ": negative allotment");
+                }
+            }
+            return inventory;
+        } catch (java.nio.BufferUnderflowException e) {
+            throw new IllegalArgumentException("truncated inventory");
+        }
     }
 
     // ------------------------------------------------------------------ primitives
@@ -187,6 +210,12 @@ public final class SnapshotCodec {
 
         int readInt() {
             return buf.getInt();
+        }
+
+        void requireEnd() {
+            if (buf.hasRemaining()) {
+                throw new IllegalArgumentException(buf.remaining() + " trailing bytes");
+            }
         }
 
         long readLong() {

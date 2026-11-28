@@ -354,7 +354,7 @@ public final class HotelSnapshotBuilder {
         int s = slotsOf(PricingMode.values()[planMode[plan]]);
         require(slots.length >= 1 && slots.length <= s, "expected up to " + s + " slots for this plan");
         for (int v : slots) {
-            require(v <= Limits.MAX_PRICE_CENTS, "price above MAX_PRICE_CENTS");
+            require(v >= 0 && v <= Limits.MAX_PRICE_CENTS, "price must be between 0 and MAX_PRICE_CENTS (0 = not for sale)");
         }
         int a = day(from);
         int e = dayEnd(from, to);
@@ -363,7 +363,7 @@ public final class HotelSnapshotBuilder {
             for (int d = a; d < e; d++) {
                 int base = ((r * days + d) * boards + board) * s;
                 for (int k = 0; k < s; k++) {
-                    pr[base + k] = k < slots.length ? Math.max(slots[k], 0) : 0;
+                    pr[base + k] = k < slots.length ? slots[k] : 0;
                 }
             }
         });

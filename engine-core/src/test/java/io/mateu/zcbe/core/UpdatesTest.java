@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Phase 4 building blocks: wire format, inventory copy-on-write and versioned catalog swaps. */
 class UpdatesTest {
 
-    private static HotelSnapshot rich() {
+    static HotelSnapshot rich() {
         return hotel(1, DEST, 2)
                 .plan(1, PricingMode.PER_PERSON, CommercialModel.COMMISSIONABLE)
                 .price(1, ALL, AD, FIRST_DAY, LAST_DAY_EXCL, 5_500)

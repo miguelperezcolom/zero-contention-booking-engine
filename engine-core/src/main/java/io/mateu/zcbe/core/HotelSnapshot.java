@@ -972,4 +972,140 @@ public final class HotelSnapshot {
         }
         return h;
     }
+
+    // ================================================================ validation of decoded snapshots
+
+    /**
+     * Checks every offset, index and value range the search reads, so that a corrupt or hostile
+     * snapshot is rejected when it is decoded instead of failing (or pricing wrongly) inside a search.
+     * Built snapshots satisfy it by construction; {@link SnapshotCodec#decode} calls it. The same
+     * checks guard the C port's decoder (ports/c/src/codec.c).
+     *
+     * @throws IllegalArgumentException naming the first check that fails
+     */
+    void validate() {
+        check(destinationId >= 0 && destinationId < Limits.MAX_DESTINATION_ID, "destination id");
+        check(days >= 1 && days <= 1 << 14, "days");
+        check(rooms >= 1 && rooms <= Limits.MAX_ROOM_TYPES, "rooms");
+        check(boards >= 1 && boards <= Board.values().length, "boards");
+        check(plans >= 1 && plans <= Limits.MAX_PLANS, "plans");
+        check(words == (days + 63) / 64, "words");
+        check(bandFromAge.length == bandToAge.length && bandFromAge.length <= Limits.MAX_BANDS, "age bands");
+
+        final long r = rooms;
+        final long p = plans;
+        final long d = days;
+        final long w = words;
+        final long n = hdr.length;
+        check(planBase == r * ROOM_STRIDE && rsBase == planBase + p * PLAN_STRIDE, "hdr layout");
+        check(restrictionSets >= 1 && restrictionSets <= Short.MAX_VALUE
+                && region(n, rsBase, (long) restrictionSets * RS_STRIDE), "restriction sets");
+        for (int k = 0; k < rooms; k++) {
+            int o = k * ROOM_STRIDE;
+            int maxAdults = hdr[o + RM_MAX_ADULTS];
+            check(in(maxAdults, 1, Limits.MAX_ADULTS) && in(hdr[o + RM_MIN_ADULTS], 1, maxAdults), "room adults");
+            check(in(hdr[o + RM_MAX_CHILDREN], 0, Limits.MAX_CHILDREN) && in(hdr[o + RM_MAX_INFANTS], 0, Limits.MAX_CHILDREN),
+                    "room children");
+            check(in(hdr[o + RM_MAX_OCC], hdr[o + RM_MIN_ADULTS], (long) maxAdults + hdr[o + RM_MAX_CHILDREN])
+                    && in(hdr[o + RM_MIN_OCC], 1, hdr[o + RM_MAX_OCC]), "room occupancy");
+            check(in(hdr[o + RM_INCLUDED], 1, maxAdults), "room included adults");
+        }
+        check(boundBlocks == (days + HotelSnapshotBuilder.BOUND_BLOCK - 1) / HotelSnapshotBuilder.BOUND_BLOCK, "bound blocks");
+        check(region(n, planOrderBase, p) && valuesIn(planOrderBase, plans, 0, plans - 1), "plan order");
+        for (int k = 0; k < plans; k++) {
+            int o = planBase + k * PLAN_STRIDE;
+            int mode = hdr[o + PL_MODE];
+            check(in(mode, 0, PricingMode.values().length - 1)
+                    && hdr[o + PL_SLOTS] == HotelSnapshotBuilder.slotsOf(PricingMode.values()[mode]), "plan mode");
+            check(in(hdr[o + PL_INFANT_PCT], 0, Money.BP) && in(hdr[o + PL_INFANT_FACTOR], 0, Money.BP), "plan infants");
+            check(valuesIn(o + PL_CHILD_PCT, Limits.MAX_BANDS, 0, Money.BP), "plan child %");
+            check(valuesIn(o + PL_ADULT_FACTOR, 5, 0, 3 * Money.BP), "plan adult factors");
+            check(valuesIn(o + PL_CHILD_FACTOR, 2 * Limits.MAX_BANDS, 0, Money.BP), "plan child factors");
+            long width = (long) boards * hdr[o + PL_SLOTS];
+            int tariffs = hdr[o + PL_TARIFF_COUNT];
+            check(in(tariffs, 1, Short.MAX_VALUE) && region(n, hdr[o + PL_TARIFFS], tariffs * width)
+                    && valuesIn(hdr[o + PL_TARIFFS], (int) (tariffs * width), -Limits.MAX_PRICE_CENTS, Limits.MAX_PRICE_CENTS),
+                    "plan tariffs");
+            long bounds = r * boards * boundBlocks;
+            check(region(n, hdr[o + PL_BLOCK_MIN], bounds), "plan bounds");
+            for (int b = 0; b < bounds; b++) {
+                int v = hdr[hdr[o + PL_BLOCK_MIN] + b];
+                check(v == HotelSnapshotBuilder.NOT_SELLABLE || in(v, 1, Limits.MAX_PRICE_CENTS), "plan bound value");
+            }
+            check(region(n, hdr[o + PL_ROOM_ORDER], r) && valuesIn(hdr[o + PL_ROOM_ORDER], rooms, 0, rooms - 1), "room order");
+            check(region(n, hdr[o + PL_BOARD_ORDER], boards) && valuesIn(hdr[o + PL_BOARD_ORDER], boards, 0, boards - 1),
+                    "board order");
+        }
+        check(cal.length == p * r * d * 2, "cal length");
+        for (int k = 0; k < plans; k++) {
+            int tariffs = hdr[planBase + k * PLAN_STRIDE + PL_TARIFF_COUNT];
+            for (long i = k * r * d, end = (k + 1) * r * d; i < end; i++) {
+                check(in(cal[(int) (2 * i)], 0, tariffs - 1) && in(cal[(int) (2 * i + 1)], 0, restrictionSets - 1), "cal index");
+            }
+        }
+        check(maskPlanChannels == r && maskPlanMarkets == r + p && maskClosedChannels == r + 2 * p
+                && masks.length == r + 2 * p + restrictionSets, "masks layout");
+        check(markupBp.length == p * Limits.MAX_CHANNELS && markupFixed.length == p * Limits.MAX_CHANNELS, "markups");
+        for (int k = 0; k < markupBp.length; k++) {
+            check(in(markupBp[k], 0, Money.BP) && in(markupFixed[k], 0, Limits.MAX_PRICE_CENTS), "markup value");
+        }
+        check(allotment.length == r * d && bits.length == w + 3 * r * w, "inventory length");
+        check(bitsRoomStop == w && bitsFreeSale == w + r * w && bitsOnRequest == w + 2 * r * w, "bits layout");
+        int np = pkgPlans.length;
+        check(np <= Limits.MAX_PACKAGES && pkgRooms.length == np && pkgBoards.length == np && pkgFrom.length == np
+                && pkgTo.length == np && pkgRhythm.length == np && pkgWeekdays.length == np && pkgPerRoom.length == np
+                && pkgPerAdult.length == np && pkgPerChild.length == np && pkgFlat.length == np, "packages");
+        for (int k = 0; k < np; k++) {
+            check(in(pkgRhythm[k], 0, PostingRhythm.values().length - 1) && in(pkgPerRoom[k], 0, Limits.MAX_PRICE_CENTS)
+                    && in(pkgPerAdult[k], 0, Limits.MAX_PRICE_CENTS) && in(pkgPerChild[k], 0, Limits.MAX_PRICE_CENTS)
+                    && in(pkgFlat[k], 0, Limits.MAX_PRICE_CENTS), "package value");
+        }
+        int no = offType.length;
+        check(no <= Limits.MAX_OFFERS && offEffect.length == no && offCombinable.length == no && offPlans.length == no
+                && offRooms.length == no && offBoards.length == no && offChannels.length == no && offBookFrom.length == no
+                && offBookTo.length == no && offTravelFrom.length == no && offTravelTo.length == no
+                && offMinNights.length == no && offMaxNights.length == no && offMinAdvance.length == no
+                && offMaxAdvance.length == no && offValue.length == no && offStay.length == no && offPay.length == no, "offers");
+        for (int k = 0; k < no; k++) {
+            check(in(offType[k], 0, OfferType.values().length - 1) && in(offEffect[k], 0, OfferEffect.values().length - 1),
+                    "offer kind");
+            if (offEffect[k] == OfferEffect.PERCENT.ordinal()) {
+                check(in(offValue[k], 0, Money.BP), "offer percent");
+            } else if (offEffect[k] == OfferEffect.FREE_NIGHTS.ordinal()) {
+                check(in(offStay[k], 1, Limits.MAX_NIGHTS) && in(offPay[k], 0, offStay[k]), "offer free nights");
+            } else {
+                check(in(offValue[k], 0, Limits.MAX_PRICE_CENTS), "offer amount");
+            }
+        }
+        int nc = cxFrom.length;
+        check(cxPlanStart.length == p + 1 && cxDays.length == nc && cxDate.length == nc && cxBasis.length == nc
+                && cxValue.length == nc, "cancellation");
+        for (int k = 0; k <= plans; k++) {
+            check(in(cxPlanStart[k], k == 0 ? 0 : cxPlanStart[k - 1], nc), "cancellation index");
+        }
+        check(in(taxCents, 0, 100_000) && in(taxMinAge, 0, 18) && in(taxMaxNights, 0, 127), "tourist tax");
+    }
+
+    private boolean valuesIn(long from, long count, long min, long max) {
+        for (long i = from; i < from + count; i++) {
+            if (!in(hdr[(int) i], min, max)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean region(long length, long from, long count) {
+        return from >= 0 && count >= 0 && from + count <= length;
+    }
+
+    private static boolean in(long v, long min, long max) {
+        return v >= min && v <= max;
+    }
+
+    private void check(boolean ok, String what) {
+        if (!ok) {
+            throw new IllegalArgumentException("corrupt snapshot of hotel " + hotelId + ": " + what);
+        }
+    }
 }

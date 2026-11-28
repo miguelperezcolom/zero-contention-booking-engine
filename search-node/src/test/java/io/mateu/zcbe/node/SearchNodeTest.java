@@ -77,6 +77,17 @@ class SearchNodeTest {
     }
 
     @Test
+    void hostileParametersAreClientErrorsNotCrashes() throws Exception {
+        String base = "/v2/hotel/available?destination=1&checkin=2027-07-10&checkout=2027-07-17&bookingDate=2027-03-01";
+        assertEquals(400, get(base + "&occupancy=2-4294967298").statusCode(), "a long number must not wrap into an age");
+        assertEquals(400, get(base + "&occupancy=2&limit=abc").statusCode());
+        assertEquals(400, get(base.replace("2027-07-10", "20x7-07-10") + "&occupancy=2").statusCode());
+        HttpResponse<String> far = get(base + "&occupancy=2&offset=2147483647&limit=50");
+        assertEquals(200, far.statusCode(), far.body());
+        assertTrue(far.body().contains("\"returned\":0"), far.body());
+    }
+
+    @Test
     void pagesAreTheCheapestHotelsInOrder() throws Exception {
         String q = "/v2/hotel/available?destination=1&checkin=2027-07-10&checkout=2027-07-17&occupancy=2&bookingDate=2027-03-01";
         HttpResponse<String> all = get(q + "&limit=1000");
