@@ -13,14 +13,25 @@ and 1000 hotels) and builds it at start-up (~30 s on a cx23).
 
 ## Limits and protection
 
-- Pod: requests 500m CPU / 1 GiB, limits 1 CPU / 1 GiB; heap `-Xmx512m` (catalog ~220 MB).
+- Pod: requests 500m CPU / 1 GiB, limits 1 CPU / 1 GiB; heap 512 MB, pre-touched on transparent huge
+  pages (catalog ~220 MB).
+- 5 s of warm-up searches before the node listens (`-Dzcbe.warmup`), so the first visitor does not
+  pay for the JIT.
 - 2 worker threads behind a bounded queue of 64: past saturation the node answers 503 at once.
-- `limit` capped at 100 hotels per page (`-Dzcbe.maxLimit`).
+- `limit` capped at 100 hotels per page (`-Dzcbe.maxLimit`); `repeat` capped at 5 (`-Dzcbe.maxRepeat`).
 - 20 requests/s per client (`-Dzcbe.rateLimit`, 429). The client is Netlify's
   `X-Nf-Client-Connection-Ip`, else `X-Forwarded-For`; forgeable by direct callers, so it only stops
   casual abuse.
 - Never shares a machine with a benchmark pod (`app: zcbe-bench` anti-affinity).
 - No extra load balancer: the cluster's ingress (with its own LB) and a Let's Encrypt certificate.
+
+## Reading `computeNanos`
+
+`meta.computeNanos` times only the search, but a lone request on this shared-vCPU machine runs with
+cold CPU caches and is several times slower than the back-to-back figure JMH reports for the same
+hardware. `&repeat=5` adds `meta.warmComputeNanos` (median of 4 more runs of the same search), which is
+the number to compare with JMH. Also note that Hetzner does not fix the CPU of the cx23 type (Intel
+Skylake or AMD EPYC, the EPYC about twice as fast here): compare with a benchmark run on the same node.
 
 ## Redeploy the node
 

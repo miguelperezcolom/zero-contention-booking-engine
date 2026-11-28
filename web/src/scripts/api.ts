@@ -24,7 +24,7 @@ export interface AvailableHotel { hotelId: number; hotelName: string; stars: num
 export interface AvailableRS {
   hotels: AvailableHotel[];
   minPrice?: Money; maxPrice?: Money;
-  meta: { hotelsEvaluated: number; hotelsAvailable: number; offset: number; returned: number; computeNanos: number };
+  meta: { hotelsEvaluated: number; hotelsAvailable: number; offset: number; returned: number; computeNanos: number; repeat?: number; warmComputeNanos?: number };
 }
 
 export interface NightLine { date: string; base: Money; extraAdultsAmount: Money; children: Money; offer: Money; packages: Money; nightTotal: Money; }

@@ -29,6 +29,7 @@ plan is to move it to the easytravelapi repository once settled.
 | `checkin`, `checkout` | `2027-07-10`, `2027-07-17` | 1..60 nights |
 | `occupancy` | `2-5-9` | one room: adults, then child ages |
 | `bookingDate` | `2027-03-01` | optional, defaults to today; drives release and early booking |
+| `repeat` | `5` | optional, node extension for measuring (capped by `zcbe.maxRepeat`, default 1): runs the same search N times; `meta.computeNanos` is the first run, `meta.warmComputeNanos` the median of the others (hot CPU caches) |
 
 ```json
 {"hotels":[{"hotelId":123,"hotelName":"Hotel Brisa Dorada","stars":4,

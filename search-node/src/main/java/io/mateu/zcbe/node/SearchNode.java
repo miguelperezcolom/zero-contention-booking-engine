@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
  * <pre>
  *   GET /v2/destinations
  *   GET /v2/hotel/available?destination=2&checkin=2027-03-01&checkout=2027-03-08&occupancy=2-5-9
- *       [&rooms=1][&channel=0][&market=0][&bookingDate=..]
+ *       [&rooms=1][&channel=0][&market=0][&bookingDate=..][&limit=50][&offset=0][&repeat=1]
  *   GET /v2/hotel/valuation?rateId=...
  * </pre>
  * Occupancy is one room: number of adults, then child ages, separated by '-'.
@@ -40,7 +40,9 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>System properties: {@code zcbe.port} (8080), {@code zcbe.threads} (available processors),
  * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000), {@code zcbe.queue} (128),
- * {@code zcbe.maxLimit} (1000), {@code zcbe.rateLimit} (per-client requests/s, 0 = off).
+ * {@code zcbe.maxLimit} (1000), {@code zcbe.rateLimit} (per-client requests/s, 0 = off),
+ * {@code zcbe.maxRepeat} (1: most searches per request with {@code &repeat=N}), {@code zcbe.warmup}
+ * (seconds of searches before listening, 0).
  *
  * <p>Catalog source: by default the synthetic catalog of {@code zcbe.hotels}. With
  * {@code zcbe.kafka=host:port} the node starts empty, bootstraps from the backoffice's compacted
@@ -60,6 +62,12 @@ public final class SearchNode {
     private final ThreadLocal<Worker> workers;
     /** Largest page a client may ask for ({@code zcbe.maxLimit}, default 1000). */
     private final int maxLimit = Integer.getInteger("zcbe.maxLimit", 1000);
+    /**
+     * Most searches one request may run with {@code repeat} ({@code zcbe.maxRepeat}, default 1 = off).
+     * The first run is {@code meta.computeNanos}, the cost a lone request pays with cold CPU caches; the
+     * median of the others is {@code meta.warmComputeNanos}, the back-to-back cost a JMH loop measures.
+     */
+    private final int maxRepeat = Integer.getInteger("zcbe.maxRepeat", 1);
     /** Per-client requests per second, 0 = off ({@code zcbe.rateLimit}); see {@link RateLimiter}. */
     private final RateLimiter rateLimiter = new RateLimiter(Integer.getInteger("zcbe.rateLimit", 0));
 
@@ -105,9 +113,53 @@ public final class SearchNode {
             System.out.printf("catalog: %d hotels from %s, ready in %d ms%n",
                     node.catalog.get().size(), kafka, (System.nanoTime() - t0) / 1_000_000);
         }
+        int warmUp = Integer.getInteger("zcbe.warmup", 0);
+        if (warmUp > 0) {
+            long t1 = System.nanoTime();
+            long searches = node.warmUp(warmUp * 1_000_000_000L);
+            System.out.printf("warm-up: %d searches in %d ms%n", searches, (System.nanoTime() - t1) / 1_000_000);
+        }
         HttpServer server = node.start(port, threads);
         System.out.printf("search node listening on http://localhost:%d (%d worker threads)%n",
                 server.getAddress().getPort(), threads);
+    }
+
+    /**
+     * Runs realistic searches over every destination for about {@code nanos} before the node listens
+     * ({@code zcbe.warmup}, seconds), so the JIT has compiled the search before the first user arrives.
+     *
+     * @return searches run
+     */
+    long warmUp(long nanos) {
+        Catalog cat = catalog.get();
+        SearchResult out = new SearchResult(Math.max(1, cat.maxHotelsPerDestination()));
+        int[] nights = {3, 7, 14};
+        io.mateu.zcbe.datagen.Occupancy[] occupancies = io.mateu.zcbe.datagen.Occupancy.values();
+        java.util.List<SearchRequest[]> batches = new java.util.ArrayList<>();
+        for (int d = 0; d < spec.destinations(); d++) {
+            if (cat.hotelsIn(d) == 0) {
+                continue;
+            }
+            for (int n : nights) {
+                for (io.mateu.zcbe.datagen.Occupancy o : occupancies) {
+                    batches.add(io.mateu.zcbe.datagen.RequestMix.generate(spec, d, n, o, 64));
+                }
+            }
+        }
+        long searches = 0;
+        long end = System.nanoTime() + nanos;
+        while (!batches.isEmpty() && System.nanoTime() < end) {
+            for (SearchRequest[] batch : batches) {
+                for (SearchRequest r : batch) {
+                    engine.search(r, out);
+                    searches++;
+                }
+                if (System.nanoTime() >= end) {
+                    break;
+                }
+            }
+        }
+        return searches;
     }
 
     /**
@@ -219,6 +271,19 @@ public final class SearchNode {
         long t0 = System.nanoTime();
         int found = engine.search(req, w.result);
         long computeNanos = System.nanoTime() - t0;
+        int repeat = q.has("repeat") ? Math.max(1, Math.min(maxRepeat, q.intParam("repeat"))) : 1;
+        long warmNanos = 0;
+        if (repeat > 1) {
+            // same request again, back to back: the data and code it touches are now in the CPU caches
+            long[] t = w.repeatNanos(repeat - 1);
+            for (int k = 0; k < repeat - 1; k++) {
+                long s = System.nanoTime();
+                engine.search(req, w.result);
+                t[k] = System.nanoTime() - s;
+            }
+            Arrays.sort(t, 0, repeat - 1);
+            warmNanos = t[(repeat - 2) / 2];
+        }
 
         SearchResult r = w.result;
         Catalog cat = catalog.get();
@@ -275,9 +340,11 @@ public final class SearchNode {
                 .name(F_HOTELS_AVAILABLE).value(found)
                 .name(F_OFFSET).value(offset)
                 .name(F_RETURNED).value(Math.max(0, to - offset))
-                .name(F_COMPUTE_NANOS).value(computeNanos)
-                .endObject()
-                .endObject();
+                .name(F_COMPUTE_NANOS).value(computeNanos);
+        if (repeat > 1) {
+            j.name(F_REPEAT).value(repeat).name(F_WARM_COMPUTE_NANOS).value(warmNanos);
+        }
+        j.endObject().endObject();
     }
 
     private void valuation(Worker w) {
@@ -473,6 +540,14 @@ public final class SearchNode {
         final StringBuilder text = new StringBuilder(64);
         SearchResult result;
         long[] order;
+        private long[] repeatNanos = new long[0];
+
+        long[] repeatNanos(int n) {
+            if (repeatNanos.length < n) {
+                repeatNanos = new long[n];
+            }
+            return repeatNanos;
+        }
 
         Worker(int capacity) {
             result = new SearchResult(capacity);
@@ -517,6 +592,8 @@ public final class SearchNode {
     private static final byte[] F_HOTELS_EVALUATED = JsonWriter.field("hotelsEvaluated");
     private static final byte[] F_HOTELS_AVAILABLE = JsonWriter.field("hotelsAvailable");
     private static final byte[] F_COMPUTE_NANOS = JsonWriter.field("computeNanos");
+    private static final byte[] F_REPEAT = JsonWriter.field("repeat");
+    private static final byte[] F_WARM_COMPUTE_NANOS = JsonWriter.field("warmComputeNanos");
     private static final byte[] F_CENTS = JsonWriter.field("cents");
     private static final byte[] F_AMOUNT = JsonWriter.field("amount");
     private static final byte[] F_CURRENCY = JsonWriter.field("currency");
