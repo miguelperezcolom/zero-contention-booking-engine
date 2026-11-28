@@ -99,6 +99,94 @@ class CatalogFeedTest {
         assertEquals(2, feed.rejected);
     }
 
+    /** Hotel {@code id} of SPEC placed in {@code destination} (a move when it differs from its own). */
+    private static HotelSnapshot hotelIn(int id, int destination) {
+        return SyntheticCatalog.hotel(SPEC, id, destination);
+    }
+
+    @Test
+    void tombstoneBeforeTheNewSnapshotRemovesTheHotelUntilItArrives() {
+        SearchNode node = SearchNode.fed(SPEC);
+        CatalogFeed feed = node.feed;
+        for (int id = 0; id < 7; id++) {
+            feed.snapshot(SnapshotCodec.encode(hotel(id), 3), labels("Hotel Test " + id), 0);
+        }
+        feed.flush(false);
+        // hotel 1 moves from destination 0 to 1: tombstone at 4 in the old partition, snapshot at 5 in the new one
+        feed.tombstone(1, 4);
+        assertEquals(1, feed.flush(true));
+        Catalog c = node.catalog.get();
+        assertEquals(-1, c.indexOf(1), "removed");
+        assertEquals(2, c.hotelsIn(0));
+        assertEquals(6, c.size());
+        assertEquals("\"Hotel Test 5\"", new String(node.info.hotelName(c.indexOf(5))), "names follow the new indexes");
+        // late events older than the tombstone are stale, not parked
+        feed.inventory(SnapshotCodec.encodeInventory(hotel(1), 4), 3, 0);
+        feed.snapshot(SnapshotCodec.encode(hotel(1), 3), null, 0);
+        assertEquals(0, feed.parkedCount());
+        assertEquals(0, feed.flush(true));
+
+        feed.snapshot(SnapshotCodec.encode(hotelIn(1, 1), 5), labels("Hotel Moved"), 0);
+        assertEquals(1, feed.flush(true));
+        c = node.catalog.get();
+        assertEquals(5, c.hotelsIn(1));
+        assertEquals(1, c.hotel(c.indexOf(1)).destinationId());
+        assertEquals("\"Hotel Moved\"", new String(node.info.hotelName(c.indexOf(1))));
+        assertEquals(1, feed.tombstones);
+        assertEquals(1, feed.removedCount);
+    }
+
+    @Test
+    void tombstoneAfterTheNewSnapshotIsIgnored() {
+        SearchNode node = SearchNode.fed(SPEC);
+        CatalogFeed feed = node.feed;
+        for (int id = 0; id < 7; id++) {
+            feed.snapshot(SnapshotCodec.encode(hotel(id), 3), null, 0);
+        }
+        feed.flush(false);
+        feed.snapshot(SnapshotCodec.encode(hotelIn(1, 1), 5), null, 0);   // the new partition came first
+        feed.tombstone(1, 4);
+        feed.flush(true);
+        Catalog c = node.catalog.get();
+        assertEquals(7, c.size());
+        assertEquals(1, c.hotel(c.indexOf(1)).destinationId());
+        assertEquals(0, feed.removedCount);
+        // in the same batch, either order: a tombstone then a newer snapshot keeps the hotel
+        feed.tombstone(2, 6);
+        feed.snapshot(SnapshotCodec.encode(hotelIn(2, 1), 7), null, 0);
+        feed.flush(true);
+        c = node.catalog.get();
+        assertEquals(7, c.size());
+        assertEquals(7, c.version(c.indexOf(2)));
+        // a tombstone of a hotel the node never had, or without a version header (Long.MAX_VALUE), on an empty slot
+        feed.tombstone(99, 1);
+        assertEquals(0, feed.flush(true));
+        feed.tombstone(6, Long.MAX_VALUE);
+        assertEquals(1, feed.flush(true));
+        assertEquals(-1, node.catalog.get().indexOf(6));
+    }
+
+    @Test
+    void aShardDropsAHotelThatMovesToAForeignDestination() {
+        SearchNode node = SearchNode.fed(SPEC, DestinationFilter.parse("0"));
+        CatalogFeed feed = node.feed;
+        for (int id = 0; id < 7; id++) {
+            feed.snapshot(SnapshotCodec.encode(hotel(id), 3), null, 0);
+        }
+        feed.flush(false);
+        assertEquals(3, node.catalog.get().size());
+        // an old snapshot of the hotel in the foreign destination (late, other partition): stale, the hotel stays
+        feed.snapshot(SnapshotCodec.encode(hotelIn(2, 1), 2), null, 0);
+        assertEquals(0, feed.flush(true));
+        // its newer snapshot names destination 1, not served here: removed (the node read it because 0 and 1 share a partition)
+        feed.snapshot(SnapshotCodec.encode(hotelIn(2, 1), 4), null, 0);
+        assertEquals(1, feed.flush(true));
+        assertEquals(-1, node.catalog.get().indexOf(2));
+        assertEquals(2, node.catalog.get().hotelsIn(0));
+        feed.inventory(SnapshotCodec.encodeInventory(hotelIn(2, 1), 5), 4, 0);
+        assertEquals(0, feed.parkedCount(), "its inventories are dropped");
+    }
+
     @Test
     void aFedNodeServesWhatTheFeedApplied() throws Exception {
         SearchNode node = SearchNode.fed(SPEC);

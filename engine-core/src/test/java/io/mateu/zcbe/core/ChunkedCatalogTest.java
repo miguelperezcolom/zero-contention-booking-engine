@@ -147,4 +147,21 @@ class ChunkedCatalogTest {
             assertSame(expected[i], c.hotel(i));
         }
     }
+
+    @Test
+    void withoutRemovesHotelsAndKeepsTheOrderOfTheRest() {
+        Catalog c = catalog();
+        assertSame(c, c.without(99), "unknown id: same catalog");
+        Catalog d = c.without(11, 13, 99);
+        assertEquals(4, d.size());
+        assertEquals(-1, d.indexOf(11));
+        assertEquals(-1, d.indexOf(13));
+        assertEquals(1, d.hotelsIn(OTHER));
+        assertEquals(0, d.hotelsIn(0));
+        assertArrayEquals(new int[]{10, 12, 14, 15},
+                new int[]{d.hotel(0).hotelId, d.hotel(1).hotelId, d.hotel(2).hotelId, d.hotel(3).hotelId});
+        assertArrayEquals(new int[]{14}, hotelIds(searchIn(d, OTHER)));
+        assertEquals(0, c.without(10, 11, 12, 13, 14, 15).size());
+        assertEquals(6, c.size(), "the original is untouched");
+    }
 }

@@ -19,9 +19,16 @@ import java.util.List;
 @Component
 public class Outbox {
 
-    /** One pending event. */
+    /**
+     * One pending event. {@code destinationId}: the hotel's destination when the event was written
+     * (it picks the partition); {@code payload} null = a tombstone for that destination's partition.
+     */
     public record Row(long id, String topic, long hotelId, long eventVersion, long baseVersion, long contractVersion,
-                      String labelName, Integer labelStars, String labelPlans, byte[] payload, long createdUs) {
+                      String labelName, Integer labelStars, String labelPlans, byte[] payload, long createdUs,
+                      long destinationId) {
+        public boolean tombstone() {
+            return payload == null;
+        }
     }
 
     /** Delivers a batch; returns normally only when every row is durably accepted. */
@@ -41,11 +48,15 @@ public class Outbox {
     public int drain(Sender sender, int limit) {
         Integer n = tx.execute(status -> {
             List<Row> rows = jdbc.query("select id, topic, hotel_id, event_version, base_version, contract_version,"
-                            + " label_name, label_stars, label_plans, payload, created_us from event_outbox"
+                            + " label_name, label_stars, label_plans, payload, created_us,"
+                            // rows from before V5 have no destination: the hotel's (a scalar subquery, so only
+                            // the outbox rows are locked)
+                            + " coalesce(destination_id, (select h.destination_id from hotel h where h.id = event_outbox.hotel_id), 0)"
+                            + " from event_outbox"
                             + " where sent_at is null order by id limit ? for update skip locked",
                     (rs, i) -> new Row(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
                             rs.getLong(6), rs.getString(7), (Integer) rs.getObject(8), rs.getString(9), rs.getBytes(10),
-                            rs.getLong(11)), limit);
+                            rs.getLong(11), rs.getLong(12)), limit);
             if (rows.isEmpty()) {
                 return 0;
             }
