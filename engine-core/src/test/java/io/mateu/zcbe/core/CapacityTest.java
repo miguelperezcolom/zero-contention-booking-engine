@@ -46,10 +46,10 @@ class CapacityTest {
 
     @Test
     void hotelWithoutChildBandsTreatsEveryChildAsAdult() {
-        HotelSnapshot noBands = new HotelSnapshotBuilder(9, DEST, FIRST_DAY, DAYS, 1, 1)
+        HotelSnapshot noBands = new HotelSnapshotBuilder(9, DEST, FIRST_DAY, DAYS, 1, 1, 1)
                 .room(0, 3, 2, 3, 2)
-                .rate(0, 0, FIRST_DAY, LAST_DAY_EXCL, 10_000)
-                .extraAdult(0, 0, FIRST_DAY, LAST_DAY_EXCL, 2_000)
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .price(0, 0, 0, FIRST_DAY, LAST_DAY_EXCL, 10_000, 2_000)
                 .allotment(0, FIRST_DAY, LAST_DAY_EXCL, 1)
                 .build();
         assertEquals(12_000, search(noBands, request(1, 2, 1)).totalCents(0));

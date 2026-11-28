@@ -19,7 +19,7 @@ public final class DatasetStats {
     public final long hotelsWithOption;
     public final long nightsPriced;
     public final long centsPriced;
-    /** Discarded rooms by first failing rule, indexed by {@link DiscardReason#ordinal()}. */
+    /** Discarded (plan, room) options by first failing rule, indexed by {@link DiscardReason#ordinal()}. */
     public final long[] roomDiscards;
 
     private DatasetStats(int searches, long hotelsSearched, long hotelsWithOption, long nightsPriced, long centsPriced, long[] roomDiscards) {
@@ -43,7 +43,7 @@ public final class DatasetStats {
             int found = engine.search(req, out);
             withOption += found;
             for (int i = 0; i < found; i++) {
-                cents += out.totalCents(i);
+                cents += out.sellingCents(i) / req.rooms();
                 nights += req.nights();
             }
             for (int hi = 0; hi < catalog.size(); hi++) {
@@ -51,8 +51,10 @@ public final class DatasetStats {
                     continue;
                 }
                 searched++;
-                for (int room = 0; room < catalog.hotel(hi).rooms(); room++) {
-                    discards[Diagnostics.room(catalog, hi, room, req).ordinal()]++;
+                for (int plan = 0; plan < catalog.hotel(hi).plans(); plan++) {
+                    for (int room = 0; room < catalog.hotel(hi).rooms(); room++) {
+                        discards[Diagnostics.option(catalog, hi, plan, room, req).ordinal()]++;
+                    }
                 }
             }
         }

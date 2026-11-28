@@ -1,0 +1,42 @@
+# Benchmark pod on a dedicated, freshly provisioned Hetzner cx23 (2 shared vCPU, 4 GB).
+#
+# - nodeSelector pins the instance type; the memory request does not fit on nodes that already
+#   run other workloads, so the autoscaler provisions a new node just for this pod.
+# - No CPU limit: CFS throttling would distort latency percentiles. The node runs nothing else
+#   but the cluster daemonsets.
+#
+#   kubectl apply -f deploy/bench/hetzner-cx23.yaml
+#   kubectl -n zcbe-bench cp engine-bench/target/benchmarks.jar bench:/work/benchmarks.jar
+#   kubectl -n zcbe-bench exec bench -- sh -c 'cd /work && nohup java -Xmx256m -Dzcbe.heap=1g \
+#       -Dzcbe.threads=1,2 -Dzcbe.label=hetzner-cx23 -Dzcbe.out=results -jar benchmarks.jar full > run.log 2>&1 &'
+#   kubectl -n zcbe-bench cp bench:/work/results ./docs/results/
+#   kubectl delete namespace zcbe-bench      # the node is reclaimed by the autoscaler
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zcbe-bench
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bench
+  namespace: zcbe-bench
+  labels:
+    app: zcbe-bench
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: bench
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:
+          cpu: "1200m"
+          memory: "2Gi"
+        limits:
+          memory: "2Gi"

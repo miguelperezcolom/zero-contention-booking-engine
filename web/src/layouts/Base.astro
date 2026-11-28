@@ -1,0 +1,36 @@
+---
+import '../styles/global.css';
+interface Props { title: string; }
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title} · ZCBE Hotels (demo)</title>
+    <meta name="description" content="Cadena hotelera ficticia: demo del motor de reservas sin contención." />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap">
+        <a class="brand" href="/">
+          <img src="/favicon.svg" width="28" height="28" alt="" />
+          ZCBE Hotels <small>· demo</small>
+        </a>
+        <nav>
+          <a href="/">Buscar</a>
+          <a href="https://github.com/" rel="noopener">Código</a>
+        </nav>
+      </div>
+    </header>
+    <slot />
+    <footer>
+      <div class="wrap">
+        Marca y hoteles ficticios. Los precios y la disponibilidad salen de un catálogo sintético
+        evaluado en memoria por el motor de reservas sin contención.
+      </div>
+    </footer>
+  </body>
+</html>

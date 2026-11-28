@@ -1,0 +1,33 @@
+---
+import Base from '../layouts/Base.astro';
+import SearchForm from '../components/SearchForm.astro';
+---
+<Base title="Inicio">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Tu próxima escapada, sin esperas</h1>
+      <p>Playa, ciudad o nieve. Cada búsqueda evalúa en el momento todos los hoteles del destino,
+        con su cupo, reglas y ofertas, y te enseña la opción más barata de cada uno.</p>
+    </div>
+  </section>
+  <div class="wrap">
+    <div class="search-card"><SearchForm /></div>
+    <section class="features">
+      <div class="feature">
+        <h3>Precio exacto</h3>
+        <p>Tarifas por noche, suplementos de adulto extra, niños por edad y la mejor oferta
+          aplicable. Calculado en céntimos, redondeado una sola vez.</p>
+      </div>
+      <div class="feature">
+        <h3>Disponibilidad real</h3>
+        <p>Cupo, estancia mínima, release, cierre a la llegada y stop sales se comprueban
+          noche a noche antes de mostrarte un precio.</p>
+      </div>
+      <div class="feature">
+        <h3>En microsegundos</h3>
+        <p>Todo el catálogo vive en memoria: sin base de datos ni red en la búsqueda.
+          Cada resultado te dice cuánto tardó el cálculo.</p>
+      </div>
+    </section>
+  </div>
+</Base>

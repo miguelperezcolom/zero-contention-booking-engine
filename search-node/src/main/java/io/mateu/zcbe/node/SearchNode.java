@@ -1,0 +1,417 @@
+package io.mateu.zcbe.node;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.mateu.zcbe.core.Catalog;
+import io.mateu.zcbe.core.CatalogRef;
+import io.mateu.zcbe.core.HotelSnapshot;
+import io.mateu.zcbe.core.HotelSnapshotBuilder;
+import io.mateu.zcbe.core.Limits;
+import io.mateu.zcbe.core.SearchEngine;
+import io.mateu.zcbe.core.SearchRequest;
+import io.mateu.zcbe.core.SearchResult;
+import io.mateu.zcbe.core.ValuationGrid;
+import io.mateu.zcbe.core.Valuator;
+import io.mateu.zcbe.datagen.DatasetSpec;
+import io.mateu.zcbe.datagen.SyntheticCatalog;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.time.LocalDate;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Search node: the whole read model in this JVM, served over HTTP with the JDK's built-in server
+ * (no framework; the baseline the phase 6 server is measured against).
+ *
+ * <p>API: draft of easytravelapi v2 (see docs/api/easytravelapi-v2.md):
+ * <pre>
+ *   GET /v2/destinations
+ *   GET /v2/hotel/available?destination=2&checkin=2027-03-01&checkout=2027-03-08&occupancy=2-5-9
+ *       [&rooms=1][&channel=0][&market=0][&bookingDate=..]
+ *   GET /v2/hotel/valuation?rateId=...
+ * </pre>
+ * Occupancy is one room: number of adults, then child ages, separated by '-'.
+ * Money: integer cents plus a decimal for display; never floating point.
+ *
+ * <p>System properties: {@code zcbe.port} (8080), {@code zcbe.threads} (available processors),
+ * {@code zcbe.hotels} (destination sizes, default 10,50,100,500,1000).
+ */
+public final class SearchNode {
+
+    final DatasetSpec spec;
+    final CatalogRef catalog;
+    final SearchEngine engine;
+    final StaticInfo info;
+    private final ThreadLocal<Worker> workers;
+
+    SearchNode(DatasetSpec spec) {
+        this.spec = spec;
+        Catalog c = SyntheticCatalog.generate(spec);
+        this.catalog = new CatalogRef(c);
+        this.engine = new SearchEngine(catalog);
+        this.info = new StaticInfo(spec, c);
+        int capacity = c.maxHotelsPerDestination();
+        this.workers = ThreadLocal.withInitial(() -> new Worker(capacity));
+    }
+
+    public static void main(String[] args) throws IOException {
+        int port = Integer.getInteger("zcbe.port", 8080);
+        int threads = Integer.getInteger("zcbe.threads", Runtime.getRuntime().availableProcessors());
+        String sizes = System.getProperty("zcbe.hotels");
+        DatasetSpec spec = sizes == null ? DatasetSpec.benchmark() : DatasetSpec.benchmark(parse(sizes));
+        long t0 = System.nanoTime();
+        SearchNode node = new SearchNode(spec);
+        System.out.printf("catalog: %d hotels in %d destinations, built in %d ms%n",
+                node.catalog.get().size(), spec.destinations(), (System.nanoTime() - t0) / 1_000_000);
+        HttpServer server = node.start(port, threads);
+        System.out.printf("search node listening on http://localhost:%d (%d worker threads)%n",
+                server.getAddress().getPort(), threads);
+    }
+
+    HttpServer start(int port, int threads) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(port), 1024);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        server.setExecutor(pool);
+        server.createContext("/v2/hotel/available", ex -> handle(ex, Route.AVAILABLE));
+        server.createContext("/v2/hotel/valuation", ex -> handle(ex, Route.VALUATION));
+        server.createContext("/v2/destinations", ex -> handle(ex, Route.DESTINATIONS));
+        server.start();
+        return server;
+    }
+
+    enum Route { AVAILABLE, VALUATION, DESTINATIONS }
+
+    private void handle(HttpExchange ex, Route route) throws IOException {
+        Worker w = workers.get();
+        int status = 200;
+        try {
+            if ("OPTIONS".equals(ex.getRequestMethod())) {
+                cors(ex);
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
+                return;
+            }
+            if (!"GET".equals(ex.getRequestMethod())) {
+                throw new ApiException(405, "only GET");
+            }
+            w.query.parse(ex.getRequestURI().getRawQuery());
+            switch (route) {
+                case AVAILABLE -> available(w);
+                case VALUATION -> valuation(w);
+                case DESTINATIONS -> destinations(w);
+            }
+        } catch (ApiException e) {
+            status = e.status;
+            w.json.reset().beginObject().name(F_ERROR).asciiValue(e.getMessage()).endObject();
+        } catch (RuntimeException e) {
+            status = 400;
+            w.json.reset().beginObject().name(F_ERROR).asciiValue("bad request").endObject();
+        }
+        cors(ex);
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.sendResponseHeaders(status, w.json.length());
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(w.json.buffer(), 0, w.json.length());
+        }
+    }
+
+    private static void cors(HttpExchange ex) {
+        ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    }
+
+    // ------------------------------------------------------------------ endpoints
+
+    private void available(Worker w) {
+        SearchRequest req = w.request;
+        Query q = w.query;
+        int destination = q.intParam("destination");
+        int checkIn = q.dateParam("checkin");
+        int checkOut = q.dateParam("checkout");
+        int bookingDay = q.has("bookingDate") ? q.dateParam("bookingDate") : (int) LocalDate.now().toEpochDay();
+        int nights = checkOut - checkIn;
+        if (nights < 1 || nights > Limits.MAX_NIGHTS) {
+            throw new ApiException(400, "checkout must be 1.." + Limits.MAX_NIGHTS + " nights after checkin");
+        }
+        occupancy(q, req.set(destination, checkIn, nights, bookingDay, q.occupancyAdults()));
+        req.rooms(q.has("rooms") ? q.intParam("rooms") : 1);
+        req.channel(q.has("channel") ? q.intParam("channel") : 0, q.has("market") ? q.intParam("market") : 0);
+
+        long t0 = System.nanoTime();
+        int found = engine.search(req, w.result);
+        long computeNanos = System.nanoTime() - t0;
+
+        SearchResult r = w.result;
+        Catalog cat = catalog.get();
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        JsonWriter j = w.json.reset().beginObject().name(F_HOTELS).beginArray();
+        for (int i = 0; i < found; i++) {
+            int hi = r.hotelIndex(i);
+            HotelSnapshot h = cat.hotel(hi);
+            long total = r.totalCents(i);
+            min = Math.min(min, total);
+            max = Math.max(max, total);
+            j.beginObject()
+                    .name(F_HOTEL_ID).value(r.hotelId(i))
+                    .name(F_HOTEL_NAME).rawValue(info.hotelName[hi])
+                    .name(F_STARS).value(info.stars[hi])
+                    .name(F_BEST_DEAL).beginObject()
+                    .name(F_RATE_ID);
+            rateId(j, w, hi, r.plan(i), r.room(i), r.board(i), req);
+            j.name(F_PLAN_ID).value(r.plan(i))
+                    .name(F_PLAN_NAME).rawValue(info.planName[hi][r.plan(i)])
+                    .name(F_ROOM_ID).rawValue(info.roomCode[r.room(i) % info.roomCode.length])
+                    .name(F_ROOM_NAME).rawValue(info.roomName[r.room(i) % info.roomName.length])
+                    .name(F_BOARD_ID).rawValue(info.boardCode[r.board(i)])
+                    .name(F_BOARD_NAME).rawValue(info.boardName[r.board(i)]);
+            money(j, F_NET, r.netCents(i));
+            money(j, F_SELLING, r.sellingCents(i));
+            money(j, F_TAX, r.taxCents(i));
+            money(j, F_TOTAL, total);
+            j.name(F_REFUNDABLE).value(r.refundable(i))
+                    .name(F_ON_REQUEST).value(r.onRequest(i));
+            offers(j, h, r.offers(i));
+            j.endObject().endObject();
+        }
+        j.endArray();
+        if (found > 0) {
+            money(j, F_MIN_PRICE, min);
+            money(j, F_MAX_PRICE, max);
+        }
+        j.name(F_META).beginObject()
+                .name(F_HOTELS_EVALUATED).value(cat.hotelsIn(destination))
+                .name(F_HOTELS_AVAILABLE).value(found)
+                .name(F_COMPUTE_NANOS).value(computeNanos)
+                .endObject()
+                .endObject();
+    }
+
+    private void valuation(Worker w) {
+        // rateId = h<hotel>.p<plan>.r<room>.b<board>.<checkin>.<nights>.<booking>.<rooms>.<channel>.<market>.<adults>[.<age>]*
+        String id = w.query.get("rateId");
+        if (id == null) {
+            throw new ApiException(400, "rateId required");
+        }
+        String[] p = id.split("\\.");
+        if (p.length < 11 || p[0].charAt(0) != 'h' || p[1].charAt(0) != 'p' || p[2].charAt(0) != 'r' || p[3].charAt(0) != 'b') {
+            throw new ApiException(400, "malformed rateId");
+        }
+        int hotelIndex = Integer.parseInt(p[0].substring(1));
+        int plan = Integer.parseInt(p[1].substring(1));
+        int room = Integer.parseInt(p[2].substring(1));
+        int board = Integer.parseInt(p[3].substring(1));
+        Catalog cat = catalog.get();
+        if (hotelIndex < 0 || hotelIndex >= cat.size()) {
+            throw new ApiException(404, "unknown hotel");
+        }
+        SearchRequest req = w.request.set(cat.hotel(hotelIndex).destinationId(), Integer.parseInt(p[4]),
+                Integer.parseInt(p[5]), Integer.parseInt(p[6]), Integer.parseInt(p[10]));
+        req.rooms(Integer.parseInt(p[7])).channel(Integer.parseInt(p[8]), Integer.parseInt(p[9]));
+        for (int k = 11; k < p.length; k++) {
+            req.addChild(Integer.parseInt(p[k]));
+        }
+        ValuationGrid g = w.grid;
+        if (!Valuator.valuate(cat, hotelIndex, plan, room, board, req, g)) {
+            throw new ApiException(409, "option no longer available");
+        }
+        HotelSnapshot h = cat.hotel(hotelIndex);
+        JsonWriter j = w.json.reset().beginObject()
+                .name(F_RATE_ID).asciiValue(id)
+                .name(F_HOTEL_ID).value(h.hotelId())
+                .name(F_HOTEL_NAME).rawValue(info.hotelName[hotelIndex])
+                .name(F_PLAN_ID).value(plan)
+                .name(F_PLAN_NAME).rawValue(info.planName[hotelIndex][plan])
+                .name(F_ROOM_ID).rawValue(info.roomCode[room % info.roomCode.length])
+                .name(F_ROOM_NAME).rawValue(info.roomName[room % info.roomName.length])
+                .name(F_BOARD_ID).rawValue(info.boardCode[board])
+                .name(F_BOARD_NAME).rawValue(info.boardName[board])
+                .name(F_ROOMS).value(g.rooms())
+                .name(F_EXTRA_ADULTS).value(g.extraAdultCount())
+                .name(F_REFUNDABLE).value(g.refundable())
+                .name(F_ON_REQUEST).value(g.onRequest());
+        offers(j, h, g.offers());
+        j.name(F_NIGHTS).beginArray();
+        for (int n = 0; n < g.nights(); n++) {
+            j.beginObject().name(F_DATE).dateValue(g.day(n));
+            money(j, F_BASE, ValuationGrid.cents(g.baseUnits(n)));
+            money(j, F_EXTRA_ADULTS_AMOUNT, ValuationGrid.cents(g.extraAdultsUnits(n)));
+            money(j, F_CHILDREN, ValuationGrid.cents(g.childrenUnits(n)));
+            money(j, F_OFFER, ValuationGrid.cents(g.offerUnits(n)));
+            money(j, F_PACKAGES, ValuationGrid.cents(g.packagesUnits(n)));
+            money(j, F_NIGHT_TOTAL, ValuationGrid.cents(g.nightUnits(n)));
+            j.endObject();
+        }
+        j.endArray();
+        money(j, F_STAY_OFFER, ValuationGrid.cents(g.stayOfferUnits()));
+        money(j, F_STAY_PACKAGES, ValuationGrid.cents(g.stayPackagesUnits()));
+        money(j, F_NET, g.netCents());
+        money(j, F_MARKUP, g.markupCents());
+        money(j, F_SELLING, g.sellingCents());
+        money(j, F_TAX, g.taxCents());
+        money(j, F_TOTAL, g.totalCents());
+        j.name(F_CANCELLATION).beginArray();
+        for (int t = 0; t < h.cancellationTiers(plan); t++) {
+            HotelSnapshotBuilder.CancellationTier tier = h.cancellationTier(plan, t);
+            j.beginObject()
+                    .name(F_DEADLINE_FROM).asciiValue(tier.from().name())
+                    .name(F_DAYS).value(tier.days())
+                    .name(F_BASIS).asciiValue(tier.basis().name())
+                    .name(F_VALUE).value(tier.value())
+                    .endObject();
+        }
+        j.endArray().endObject();
+    }
+
+    private void destinations(Worker w) {
+        Catalog cat = catalog.get();
+        JsonWriter j = w.json.reset().beginObject().name(F_DESTINATIONS).beginArray();
+        for (int d = 0; d < spec.destinations(); d++) {
+            j.beginObject()
+                    .name(F_ID).value(d)
+                    .name(F_NAME).rawValue(info.destinationName[d])
+                    .name(F_HOTELS_COUNT).value(cat.hotelsIn(d))
+                    .endObject();
+        }
+        j.endArray()
+                .name(F_FIRST_DATE).dateValue(spec.firstDay())
+                .name(F_LAST_DATE).dateValue(spec.firstDay() + spec.days() - 1)
+                .endObject();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static void occupancy(Query q, SearchRequest req) {
+        int children = q.occupancyChildren();
+        for (int c = 0; c < children; c++) {
+            req.addChild(q.occupancyChildAge(c));
+        }
+    }
+
+    private static void rateId(JsonWriter j, Worker w, int hotelIndex, int plan, int room, int board, SearchRequest req) {
+        StringBuilder sb = w.text;
+        sb.setLength(0);
+        sb.append('h').append(hotelIndex).append(".p").append(plan).append(".r").append(room).append(".b").append(board)
+                .append('.').append(req.checkIn()).append('.').append(req.nights())
+                .append('.').append(req.bookingDay()).append('.').append(req.rooms())
+                .append('.').append(req.channel()).append('.').append(req.market())
+                .append('.').append(req.adults());
+        for (int c = 0; c < req.childCount(); c++) {
+            sb.append('.').append(req.childAge(c));
+        }
+        j.asciiValue(sb);
+    }
+
+    private static void money(JsonWriter j, byte[] field, long cents) {
+        j.name(field).beginObject()
+                .name(F_CENTS).value(cents)
+                .name(F_AMOUNT).centsAsDecimal(cents)
+                .name(F_CURRENCY).rawValue(EUR)
+                .endObject();
+    }
+
+    private static void offers(JsonWriter j, HotelSnapshot h, long mask) {
+        j.name(F_OFFERS).beginArray();
+        for (long m = mask; m != 0; m &= m - 1) {
+            int o = Long.numberOfTrailingZeros(m);
+            j.beginObject()
+                    .name(F_TYPE).asciiValue(h.offerType(o).name())
+                    .name(F_EFFECT).asciiValue(h.offerEffect(o).name())
+                    .name(F_VALUE).value(h.offerValue(o))
+                    .endObject();
+        }
+        j.endArray();
+    }
+
+    private static int[] parse(String csv) {
+        String[] p = csv.split(",");
+        int[] r = new int[p.length];
+        for (int i = 0; i < p.length; i++) {
+            r[i] = Integer.parseInt(p[i].trim());
+        }
+        return r;
+    }
+
+    /** Per-thread reusable state: request, result, grid, JSON buffer, query parser. */
+    static final class Worker {
+        final SearchRequest request = new SearchRequest();
+        final SearchResult result;
+        final ValuationGrid grid = new ValuationGrid();
+        final JsonWriter json = new JsonWriter();
+        final Query query = new Query();
+        final StringBuilder text = new StringBuilder(64);
+
+        Worker(int capacity) {
+            result = new SearchResult(capacity);
+        }
+    }
+
+    static final class ApiException extends RuntimeException {
+        final int status;
+
+        ApiException(int status, String message) {
+            super(message, null, false, false);
+            this.status = status;
+        }
+    }
+
+    private static final byte[] EUR = JsonWriter.string("EUR");
+    private static final byte[] F_ERROR = JsonWriter.field("error");
+    private static final byte[] F_HOTELS = JsonWriter.field("hotels");
+    private static final byte[] F_HOTEL_ID = JsonWriter.field("hotelId");
+    private static final byte[] F_HOTEL_NAME = JsonWriter.field("hotelName");
+    private static final byte[] F_STARS = JsonWriter.field("stars");
+    private static final byte[] F_BEST_DEAL = JsonWriter.field("bestDeal");
+    private static final byte[] F_RATE_ID = JsonWriter.field("rateId");
+    private static final byte[] F_ROOM_ID = JsonWriter.field("roomId");
+    private static final byte[] F_ROOM_NAME = JsonWriter.field("roomName");
+    private static final byte[] F_BOARD_ID = JsonWriter.field("boardId");
+    private static final byte[] F_BOARD_NAME = JsonWriter.field("boardName");
+    private static final byte[] F_TOTAL = JsonWriter.field("total");
+    private static final byte[] F_MIN_PRICE = JsonWriter.field("minPrice");
+    private static final byte[] F_MAX_PRICE = JsonWriter.field("maxPrice");
+    private static final byte[] F_META = JsonWriter.field("meta");
+    private static final byte[] F_HOTELS_EVALUATED = JsonWriter.field("hotelsEvaluated");
+    private static final byte[] F_HOTELS_AVAILABLE = JsonWriter.field("hotelsAvailable");
+    private static final byte[] F_COMPUTE_NANOS = JsonWriter.field("computeNanos");
+    private static final byte[] F_CENTS = JsonWriter.field("cents");
+    private static final byte[] F_AMOUNT = JsonWriter.field("amount");
+    private static final byte[] F_CURRENCY = JsonWriter.field("currency");
+    private static final byte[] F_OFFER = JsonWriter.field("offer");
+    private static final byte[] F_TYPE = JsonWriter.field("type");
+    private static final byte[] F_EXTRA_ADULTS = JsonWriter.field("extraAdults");
+    private static final byte[] F_NIGHTS = JsonWriter.field("nights");
+    private static final byte[] F_DATE = JsonWriter.field("date");
+    private static final byte[] F_BASE = JsonWriter.field("base");
+    private static final byte[] F_EXTRA_ADULTS_AMOUNT = JsonWriter.field("extraAdultsAmount");
+    private static final byte[] F_CHILDREN = JsonWriter.field("children");
+    private static final byte[] F_NIGHT_TOTAL = JsonWriter.field("nightTotal");
+    private static final byte[] F_DESTINATIONS = JsonWriter.field("destinations");
+    private static final byte[] F_ID = JsonWriter.field("id");
+    private static final byte[] F_NAME = JsonWriter.field("name");
+    private static final byte[] F_HOTELS_COUNT = JsonWriter.field("hotels");
+    private static final byte[] F_FIRST_DATE = JsonWriter.field("firstDate");
+    private static final byte[] F_LAST_DATE = JsonWriter.field("lastDate");
+    private static final byte[] F_PLAN_ID = JsonWriter.field("planId");
+    private static final byte[] F_PLAN_NAME = JsonWriter.field("planName");
+    private static final byte[] F_NET = JsonWriter.field("net");
+    private static final byte[] F_SELLING = JsonWriter.field("selling");
+    private static final byte[] F_TAX = JsonWriter.field("tax");
+    private static final byte[] F_MARKUP = JsonWriter.field("markup");
+    private static final byte[] F_REFUNDABLE = JsonWriter.field("refundable");
+    private static final byte[] F_ON_REQUEST = JsonWriter.field("onRequest");
+    private static final byte[] F_OFFERS = JsonWriter.field("offers");
+    private static final byte[] F_EFFECT = JsonWriter.field("effect");
+    private static final byte[] F_VALUE = JsonWriter.field("value");
+    private static final byte[] F_ROOMS = JsonWriter.field("rooms");
+    private static final byte[] F_PACKAGES = JsonWriter.field("packages");
+    private static final byte[] F_STAY_OFFER = JsonWriter.field("stayOffer");
+    private static final byte[] F_STAY_PACKAGES = JsonWriter.field("stayPackages");
+    private static final byte[] F_CANCELLATION = JsonWriter.field("cancellation");
+    private static final byte[] F_DEADLINE_FROM = JsonWriter.field("deadlineFrom");
+    private static final byte[] F_DAYS = JsonWriter.field("days");
+    private static final byte[] F_BASIS = JsonWriter.field("basis");
+}

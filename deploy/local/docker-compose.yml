@@ -1,0 +1,14 @@
+# Local source of truth for the backoffice: docker compose -f deploy/local/docker-compose.yml up -d
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: zcbe
+      POSTGRES_USER: zcbe
+      POSTGRES_PASSWORD: zcbe
+    ports:
+      - "5432:5432"
+    volumes:
+      - zcbe-pg:/var/lib/postgresql/data
+volumes:
+  zcbe-pg:

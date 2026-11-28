@@ -15,7 +15,9 @@ class AvailabilityTest {
         assertEquals(DBL, r.room(0));
         assertEquals(SA, r.board(0));
         assertEquals(30_000, r.totalCents(0));
-        assertEquals(-1, r.offer(0));
+        assertEquals(30_000, r.netCents(0));
+        assertEquals(0, r.offers(0));
+        assertEquals(FLEX, r.plan(0));
     }
 
     @Test
@@ -55,8 +57,8 @@ class AvailabilityTest {
     @Test
     void boardNotForSaleOnOneNightIsSkipped() {
         HotelSnapshot h = hotel(1)
-                .rate(DBL, SA, CHECK_IN + 1, CHECK_IN + 2, 0)
-                .rate(FAM, SA, CHECK_IN + 1, CHECK_IN + 2, -1)
+                .price(FLEX, DBL, SA, CHECK_IN + 1, CHECK_IN + 2, 0, 3_000)
+                .price(FLEX, FAM, SA, CHECK_IN + 1, CHECK_IN + 2, -1, 3_000)
                 .build();
         SearchResult r = search(h, request(3, 2));
         assertEquals(DBL, r.room(0));
@@ -68,8 +70,8 @@ class AvailabilityTest {
     void noBoardForSaleMeansNoOption() {
         HotelSnapshotBuilder b = hotel(1);
         for (int board = 0; board < 4; board++) {
-            b.rate(DBL, board, CHECK_IN, CHECK_IN + 1, 0);
-            b.rate(FAM, board, CHECK_IN + 2, CHECK_IN + 3, 0);
+            b.price(FLEX, DBL, board, CHECK_IN, CHECK_IN + 1, 0);
+            b.price(FLEX, FAM, board, CHECK_IN + 2, CHECK_IN + 3, 0);
         }
         assertEquals(0, search(b.build(), request(3, 2)).size());
     }

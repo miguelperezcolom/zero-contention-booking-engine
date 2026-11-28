@@ -1,8 +1,8 @@
 package io.mateu.zcbe.core;
 
 /**
- * Builds the {@link ValuationGrid} of one option. Uses the same rules and arithmetic as the
- * search, so the grid total always equals the search total. Never runs for discarded options.
+ * Builds the {@link ValuationGrid} of one option with the same rules as the search, so the net,
+ * selling price and tax always equal the search's. Never runs for discarded options.
  */
 public final class Valuator {
 
@@ -11,65 +11,148 @@ public final class Valuator {
 
     /** Valuates option {@code i} of a search result, against the same catalog the search used. */
     public static boolean valuate(SearchRequest req, SearchResult result, int i, ValuationGrid out) {
-        return valuate(result.catalog, result.hotelIndex(i), result.room(i), result.board(i), req, out);
+        return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.room(i), result.board(i), req, out);
     }
 
     /**
-     * Valuates a given hotel, room and board for the request.
+     * Valuates a given hotel, plan, room and board for the request.
      *
      * @return false if the option is not available (the grid is then left empty)
      */
-    public static boolean valuate(Catalog catalog, int hotelIndex, int room, int board,
+    public static boolean valuate(Catalog catalog, int hotelIndex, int plan, int room, int board,
                                   SearchRequest req, ValuationGrid out) {
         out.nights = 0;
-        out.exactTotal = 0;
         final HotelSnapshot h = catalog.hotels[hotelIndex];
-        final int checkIn = req.checkIn;
         final int nights = req.nights;
-        final int lead = checkIn - req.bookingDay;
-        if (lead < 0 || room < 0 || room >= h.rooms || board < 0 || board >= h.boards) {
+        final int lead = req.checkIn - req.bookingDay;
+        if (lead < 0 || plan < 0 || plan >= h.plans || room < 0 || room >= h.rooms || board < 0 || board >= h.boards) {
             return false;
         }
-        final int d0 = Rules.openDayIndex(h, checkIn, nights);
+        final int d0 = Rules.openDayIndex(h, req.checkIn, nights);
         if (d0 < 0) {
             return false;
         }
-        Rules.occupancy(h, req);
-        if (!Rules.roomAvailable(h, room, d0, nights, lead, req.effAdults, req.effChildren)) {
+        Rules.classify(h, req);
+        if (!Rules.occupancyFits(h, room, req.effAdults, req.effChildren, req.effInfants)) {
             return false;
         }
-        final int base = (room * h.boards + board) * h.days + d0;
+        final int inventory = Rules.inventory(h, room, d0, nights, req.roomsRequested);
+        if (inventory == Rules.UNAVAILABLE || !Rules.planSellable(h, plan, req)
+                || !Rules.restrictionsOk(h, plan, room, d0, nights, lead, req.channel)) {
+            return false;
+        }
+        final int main = Rules.weights(h, plan, room, req);
+        if (main < 0) {
+            return false;
+        }
+        final long[] w = req.weights;
+        final int slots = h.planSlots[plan];
+        final int units = req.roomsRequested;
+
+        // split the weights into base / extra adults / children, per pricing mode
+        long extraW0 = 0;
+        long extraW1 = 0;
+        int extraAdults = 0;
+        long adultW0 = w[0];
+        int mode = h.planMode[plan];
+        if (mode == 0) {
+            extraAdults = Math.max(0, req.effAdults - h.includedAdults[room]);
+            extraW1 = (long) extraAdults * Money.BP;
+        } else if (mode == 1) {
+            adultW0 = 0;
+            if (req.effAdults == 1) {
+                adultW0 = h.adultFactor[plan * 5];
+            } else {
+                for (int a = 1; a <= req.effAdults; a++) {
+                    adultW0 += h.adultFactor[plan * 5 + Math.min(a, 4)];
+                }
+            }
+        } else {
+            extraAdults = Math.max(0, req.effAdults - 5);
+        }
+
+        long accommodation = 0;
         for (int n = 0; n < nights; n++) {
-            if (h.rate[base + n] <= 0) {
+            final int t = h.tariffIndex[(plan * h.rooms + room) * h.days + d0 + n];
+            final int v = h.tariffOffset[plan] + (t * h.boards + board) * slots;
+            if (h.tariffValues[v + main] <= 0) {
+                out.nights = 0;
                 return false;
             }
+            long b = 0;
+            long e = 0;
+            long c = 0;
+            if (mode == 0) {
+                b = w[0] * h.tariffValues[v];
+                e = extraW1 * h.tariffValues[v + 1];
+                c = (w[1] - extraW1) * h.tariffValues[v + 1];
+            } else if (mode == 1) {
+                b = adultW0 * h.tariffValues[v];
+                c = (w[0] - adultW0) * h.tariffValues[v];
+            } else {
+                b = w[main] * h.tariffValues[v + main];
+                e = w[5] * h.tariffValues[v + 5];
+                for (int k = 6; k < slots; k++) {
+                    c += w[k] * h.tariffValues[v + k];
+                }
+            }
+            req.nightUnits[n] = b + e + c;
+            accommodation += b + e + c;
+            out.day[n] = req.checkIn + n;
+            out.base[n] = b * units;
+            out.extraAdults[n] = e * units;
+            out.children[n] = c * units;
         }
-        final int extraAdults = Math.max(0, req.effAdults - h.includedAdults[room]);
-        final int offer = Rules.bestOffer(h, checkIn, nights, lead);
-        final long bp = offer < 0 ? 0 : h.offerBp[offer];
-        long total = 0;
+
+        Rules.prepareOffers(h, req, lead);
+        Rules.preparePackages(h, req);
+        long afterOffers = accommodation;
+        long mask = 0;
+        long stay = 0;
+        if (req.eligibleCount > 0) {
+            afterOffers = Rules.applyOffers(h, req, plan, room, board, accommodation, true);
+            mask = req.offerMask;
+            stay = req.stayDiscount;
+        }
         for (int n = 0; n < nights; n++) {
-            final long rate = h.rate[base + n];
-            final long extra = h.extraAdult[base + n];
-            // raw units (1e-4 cent) per concept, then scaled to 1e-8 cent
-            final long rawBase = rate * Money.BP;
-            final long rawAdults = extra * extraAdults * Money.BP;
-            final long rawChildren = extra * req.childBp;
-            final long rawNight = rawBase + rawAdults + rawChildren;
-            out.day[n] = checkIn + n;
-            out.base[n] = rawBase * Money.BP;
-            out.extraAdults[n] = rawAdults * Money.BP;
-            out.children[n] = rawChildren * Money.BP;
-            out.offer[n] = -rawNight * bp;
-            total += rawNight * (Money.BP - bp);
+            out.offer[n] = req.eligibleCount > 0 ? (req.bestNights[n] - req.nightUnits[n]) * units : 0;
+            long pk = 0;
+            for (int k = 0; k < h.pkgPlans.length; k++) {
+                if (Rules.packageApplies(h, k, plan, room, board) && Rules.packageOnNight(h, k, req.checkIn + n, n, nights)) {
+                    pk += h.pkgPerRoom[k] + (long) req.effAdults * h.pkgPerAdult[k] + (long) req.effChildren * h.pkgPerChild[k];
+                }
+            }
+            out.packages[n] = pk * Money.BP * units;
         }
+        long flat = 0;
+        for (int k = 0; k < h.pkgPlans.length; k++) {
+            if (req.packageNights[k] > 0 && Rules.packageApplies(h, k, plan, room, board)) {
+                flat += h.pkgFlat[k];
+            }
+        }
+        // the per-stay offer cannot take the accommodation below zero (same rule as the search)
+        long nightsAfter = 0;
+        for (int n = 0; n < nights; n++) {
+            nightsAfter += req.eligibleCount > 0 ? req.bestNights[n] : req.nightUnits[n];
+        }
+        out.stayOffer = -(nightsAfter - afterOffers) * units;
+        out.stayPackages = flat * Money.BP * units;
+
+        long packages = Rules.packageUnits(h, req, plan, room, board);
+        out.netCents = Rules.toCents((afterOffers + packages) * units);
+        out.sellingCents = Rules.selling(h, plan, req.channel, out.netCents, units);
+        out.markupCents = out.sellingCents - out.netCents;
+        out.taxCents = Rules.touristTax(h, req);
         out.nights = nights;
+        out.rooms = units;
         out.hotelId = h.hotelId;
+        out.plan = plan;
         out.room = room;
         out.board = board;
-        out.offerIndex = offer;
+        out.offers = mask;
         out.extraAdultCount = extraAdults;
-        out.exactTotal = total;
+        out.onRequest = inventory == Rules.AVAILABLE_ON_REQUEST;
+        out.refundable = h.planRefundable[plan];
         return true;
     }
 }

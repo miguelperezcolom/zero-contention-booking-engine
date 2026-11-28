@@ -66,7 +66,8 @@ class SyntheticCatalogTest {
         long jol = GraphLayout.parseInstance(h).totalSize();
         long analytical = h.footprintBytes();
         assertTrue(Math.abs(jol - analytical) <= 256, "analytical=" + analytical + " jol=" + jol);
-        assertTrue(jol > 100_000 && jol < 110_000, "about 106 KB per hotel, was " + jol);
+        // model v2 is dictionary-encoded: far below the 106,060 B of the per-day v1 arrays
+        assertTrue(jol > 10_000 && jol < 60_000, "v2 hotel footprint, was " + jol);
     }
 
     @Test

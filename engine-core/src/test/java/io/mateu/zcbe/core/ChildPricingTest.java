@@ -27,7 +27,7 @@ class ChildPricingTest {
 
     @Test
     void childPercentageFollowsTheSupplementOfEachNight() {
-        HotelSnapshot h = hotel(1).extraAdult(DBL, SA, CHECK_IN + 1, CHECK_IN + 2, 5_000).build();
+        HotelSnapshot h = hotel(1).price(FLEX, DBL, SA, CHECK_IN + 1, CHECK_IN + 2, 10_000, 5_000).build();
         assertEquals(10_000 * 3 + 1_500 + 2_500 + 1_500, search(h, request(3, 2, 5)).totalCents(0));
     }
 
@@ -35,19 +35,19 @@ class ChildPricingTest {
     void fractionalCentsAreAccumulatedAndRoundedOnce() {
         // 50 % of 30.01 = 15.005 per night; 3 nights = 45.015 -> total 345.015 -> 345.02.
         // Rounding per night would give 3 x 115.01 = 345.03.
-        HotelSnapshot h = hotel(1).extraAdult(DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 3_001).build();
+        HotelSnapshot h = hotel(1).price(FLEX, DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 10_000, 3_001).build();
         assertEquals(34_502, search(h, request(3, 2, 5)).totalCents(0));
     }
 
     @Test
     void halfCentRoundsUp() {
-        HotelSnapshot h = hotel(1).extraAdult(DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 3_001).build();
+        HotelSnapshot h = hotel(1).price(FLEX, DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 10_000, 3_001).build();
         assertEquals(11_501, search(h, request(1, 2, 5)).totalCents(0), "115.005 -> 115.01");
     }
 
     @Test
     void twoHalfPayingChildrenMakeWholeCents() {
-        HotelSnapshot h = hotel(1).extraAdult(DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 3_001).build();
+        HotelSnapshot h = hotel(1).price(FLEX, DBL, SA, FIRST_DAY, LAST_DAY_EXCL, 10_000, 3_001).build();
         assertEquals((10_000 + 3_001) * 3, search(h, request(3, 2, 5, 7)).totalCents(0));
     }
 }

@@ -15,6 +15,7 @@
     <modules>
         <module>engine-core</module>
         <module>engine-datagen</module>
+        <module>engine-bench</module>
     </modules>
 
     <properties>
@@ -22,6 +23,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>5.11.4</junit.version>
         <jol.version>0.17</jol.version>
+        <jmh.version>1.37</jmh.version>
     </properties>
 
     <dependencyManagement>
@@ -30,6 +32,21 @@
                 <groupId>io.mateu.zcbe</groupId>
                 <artifactId>engine-core</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.mateu.zcbe</groupId>
+                <artifactId>engine-datagen</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.mateu.zcbe</groupId>
+                <artifactId>engine-projection</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.openjdk.jmh</groupId>
+                <artifactId>jmh-core</artifactId>
+                <version>${jmh.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.openjdk.jol</groupId>
@@ -46,6 +63,32 @@
         </dependencies>
     </dependencyManagement>
 
+    <profiles>
+        <!-- Server-side modules (Java 21). Left out when building -Ppi for ARMv6 boards. -->
+        <profile>
+            <id>server</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <modules>
+                <module>search-node</module>
+                <!-- engine-projection and backoffice: back once the contract model is migrated to v2 -->
+            </modules>
+        </profile>
+        <!--
+          ARMv6 boards (Raspberry Pi 1 / Zero 1) have no Java 17+: build everything for Java 11.
+          The engine code is identical; tests are skipped (they use Java 19+ APIs).
+          mvn -B -Ppi install
+        -->
+        <profile>
+            <id>pi</id>
+            <properties>
+                <maven.compiler.release>11</maven.compiler.release>
+                <maven.test.skip>true</maven.test.skip>
+            </properties>
+        </profile>
+    </profiles>
+
     <build>
         <pluginManagement>
             <plugins>
@@ -58,6 +101,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-shade-plugin</artifactId>
+                    <version>3.6.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>

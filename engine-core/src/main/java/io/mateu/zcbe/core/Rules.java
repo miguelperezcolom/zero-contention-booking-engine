@@ -1,90 +1,490 @@
 package io.mateu.zcbe.core;
 
 /**
- * Availability rules and occupancy classification, shared by search and valuation so both
- * always agree. Static, allocation-free, small enough to be inlined by the JIT.
+ * Rules shared by search, valuation and diagnostics, so they always agree
+ * (docs/design/model-v2.md). Static, allocation-free; working state lives in the request.
  */
 final class Rules {
+
+    static final int UNAVAILABLE = -1;
+    static final int AVAILABLE = 0;
+    static final int AVAILABLE_ON_REQUEST = 1;
 
     private Rules() {
     }
 
-    /** Hotel-level discards: stay inside the horizon and no stop sales on any night. Returns day index or -1. */
+    // ================================================================ hotel level
+
+    /** Stay inside the horizon and no hotel stop sales on any night. Returns the day index or -1. */
     static int openDayIndex(HotelSnapshot h, int checkIn, int nights) {
         int d0 = checkIn - h.firstDay;
         if (d0 < 0 || d0 + nights > h.days) {
             return -1;
         }
-        if (Bits.anySet(h.stopSales, 0, d0, d0 + nights)) {
+        if (Bits.anySet(h.hotelStopSales, 0, d0, d0 + nights)) {
             return -1;
         }
         return d0;
     }
 
     /**
-     * Classifies children with the hotel's age bands into {@code req.effAdults},
-     * {@code req.effChildren} and {@code req.childBp} (sum of the children's percentages).
+     * Classifies guests with the hotel's age policy into {@code effAdults}, {@code effChildren}
+     * (bands oldest first in {@code childBands}), {@code effInfants}, and counts tourist-tax payers.
      */
-    static void occupancy(HotelSnapshot h, SearchRequest req) {
+    static void classify(HotelSnapshot h, SearchRequest req) {
         int adults = req.adults;
         int children = 0;
-        long bp = 0;
-        int[] ages = req.childAges;
-        for (int i = 0, n = req.childCount; i < n; i++) {
-            int band = h.bandOf(ages[i]);
-            if (band < 0) {
+        int infants = 0;
+        int payers = req.adults;
+        int[] bands = req.childBands;
+        for (int i = 0; i < req.childCount; i++) {
+            int age = req.childAges[i];
+            if (age >= h.taxMinAge) {
+                payers++;
+            }
+            int c = h.ageClass(age);
+            if (c == -2) {
                 adults++;
+            } else if (c == -1) {
+                infants++;
             } else {
-                children++;
-                bp += h.bandBp[band];
+                // insert keeping oldest (highest band, then age order) first
+                int j = children++;
+                while (j > 0 && bands[j - 1] < c) {
+                    bands[j] = bands[j - 1];
+                    j--;
+                }
+                bands[j] = c;
             }
         }
         req.effAdults = adults;
         req.effChildren = children;
-        req.childBp = bp;
+        req.effInfants = infants;
+        req.taxPayers = payers;
     }
 
-    /**
-     * Room-level discards, cheapest first: capacity, closed to arrival, and then per night
-     * minimum stay, release and allotment (fused in one pass over contiguous memory).
-     *
-     * @param lead days between booking and arrival ({@code >= 0})
-     */
-    static boolean roomAvailable(HotelSnapshot h, int r, int d0, int nights, int lead, int adults, int children) {
-        if (adults > h.maxAdults[r] || children > h.maxChildren[r] || adults + children > h.maxOccupancy[r]) {
+    // ================================================================ room level (shared by plans)
+
+    static boolean occupancyFits(HotelSnapshot h, int r, int adults, int children, int infants) {
+        if (adults < h.minAdults[r] || adults > h.maxAdults[r] || children > h.maxChildren[r]
+                || infants > h.maxInfants[r]) {
             return false;
         }
-        if (Bits.get(h.closedToArrival, r * h.words, d0)) {
+        int occupancy = adults + children;
+        if (occupancy < h.minOccupancy[r] || occupancy > h.maxOccupancy[r]) {
             return false;
         }
-        int base = r * h.days + d0;
-        byte[] minStay = h.minStay;
-        byte[] release = h.release;
+        long allowed = h.allowedOccupancy[r];
+        return allowed == 0 || (adults < 8 && children < 8 && (allowed & (1L << (8 * adults + children))) != 0);
+    }
+
+    /** Inventory of a room type over the stay for {@code units} rooms. */
+    static int inventory(HotelSnapshot h, int r, int d0, int nights, int units) {
+        int w = r * h.words;
+        if (Bits.anySet(h.roomStopSales, w, d0, d0 + nights)) {
+            return UNAVAILABLE;
+        }
+        int status = AVAILABLE;
         short[] allotment = h.allotment;
+        int base = r * h.days + d0;
         for (int i = 0; i < nights; i++) {
-            int k = base + i;
-            if (minStay[k] > nights || release[k] > lead + i || allotment[k] <= 0) {
+            int d = d0 + i;
+            if (Bits.get(h.freeSale, w, d)) {
+                continue;
+            }
+            if (Bits.get(h.onRequest, w, d)) {
+                status = AVAILABLE_ON_REQUEST;
+                continue;
+            }
+            if (allotment[base + i] < units) {
+                return UNAVAILABLE;
+            }
+        }
+        return status;
+    }
+
+    // ================================================================ plan level
+
+    static boolean planSellable(HotelSnapshot h, int p, SearchRequest req) {
+        return (h.planChannels[p] & (1L << req.channel)) != 0
+                && (h.planMarkets[p] & (1L << req.market)) != 0
+                && req.bookingDay >= h.planSellFrom[p] && req.bookingDay < h.planSellTo[p];
+    }
+
+    /** All restrictions of a plan and room for the stay (docs/design/model-v2.md §6). */
+    static boolean restrictionsOk(HotelSnapshot h, int p, int r, int d0, int nights, int lead, int channel) {
+        short[] idx = h.restrictionIndex;
+        int base = (p * h.rooms + r) * h.days;
+        byte[] flags = h.rsFlags;
+        int arrival = idx[base + d0];
+        if (arrival != 0) {
+            if ((flags[arrival] & HotelSnapshot.RS_CTA) != 0) {
+                return false;
+            }
+            int min = h.rsMinLosArrival[arrival];
+            int max = h.rsMaxLosArrival[arrival];
+            if (nights < min || (max != 0 && nights > max)) {
+                return false;
+            }
+            if (nights <= 8 && (h.rsLosMask[arrival] & (1 << (nights - 1))) != 0) {
+                return false;
+            }
+            int maxAdv = h.rsMaxAdvance[arrival];
+            if (maxAdv != 0 && lead > maxAdv) {
+                return false;
+            }
+        }
+        long channelBit = 1L << channel;
+        for (int i = 0; i < nights; i++) {
+            int s = idx[base + d0 + i];
+            if (s == 0) {
+                continue;                               // fully open night: the common case
+            }
+            if ((flags[s] & HotelSnapshot.RS_CLOSED) != 0 || (h.rsClosedChannels[s] & channelBit) != 0) {
+                return false;
+            }
+            int max = h.rsMaxThrough[s];
+            if (nights < h.rsMinThrough[s] || (max != 0 && nights > max)) {
+                return false;
+            }
+            if (lead + i < h.rsMinAdvance[s]) {
+                return false;
+            }
+        }
+        int departure = d0 + nights;
+        if (departure < h.days) {
+            int s = idx[base + departure];
+            if ((flags[s] & HotelSnapshot.RS_CTD) != 0) {
                 return false;
             }
         }
         return true;
     }
 
-    /** Best eligible offer (highest discount; first one on ties), or -1. Offers never accumulate. */
-    static int bestOffer(HotelSnapshot h, int checkIn, int nights, int lead) {
-        int best = -1;
-        int bestBp = 0;
-        byte[] type = h.offerType;
-        for (int o = 0; o < type.length; o++) {
-            if (checkIn < h.offerArrivalFrom[o] || checkIn >= h.offerArrivalTo[o]) {
-                continue;
+    // ================================================================ prices
+
+    /**
+     * Computes the slot weights (basis points) of plan {@code p}, room {@code r} for the classified
+     * occupancy into {@code req.weights} / {@code req.nonZeroSlots}.
+     *
+     * @return the main slot (not for sale when its price is {@code <= 0}), or -1 if this plan cannot
+     *         price the occupancy
+     */
+    static int weights(HotelSnapshot h, int p, int r, SearchRequest req) {
+        long[] w = req.weights;
+        int slots = h.planSlots[p];
+        for (int k = 0; k < slots; k++) {
+            w[k] = 0;
+        }
+        int adults = req.effAdults;
+        int children = req.effChildren;
+        int infants = req.effInfants;
+        int[] bands = req.childBands;
+        int main;
+        switch (h.planMode[p]) {
+            case 0: { // PER_ROOM
+                main = 0;
+                w[0] = Money.BP;
+                long extra = (long) Math.max(0, adults - h.includedAdults[r]) * Money.BP;
+                for (int c = 0; c < children; c++) {
+                    extra += h.childPct[p * Limits.MAX_BANDS + bands[c]];
+                }
+                extra += (long) infants * h.infantPct[p];
+                w[1] = extra;
+                break;
             }
-            int measure = type[o] == 0 ? lead : nights; // 0 = EARLY_BOOKING, 1 = LONG_STAY
-            if (measure >= h.offerThreshold[o] && h.offerBp[o] > bestBp) {
-                best = o;
-                bestBp = h.offerBp[o];
+            case 1: { // PER_PERSON
+                main = 0;
+                long f = 0;
+                if (adults == 1) {
+                    f += h.adultFactor[p * 5];
+                } else {
+                    for (int a = 1; a <= adults; a++) {
+                        f += h.adultFactor[p * 5 + Math.min(a, 4)];
+                    }
+                }
+                for (int c = 0; c < children; c++) {
+                    f += h.childFactor[(p * Limits.MAX_BANDS + bands[c]) * 2 + (c == 0 ? 0 : 1)];
+                }
+                f += (long) infants * h.infantFactor[p];
+                w[0] = f;
+                break;
+            }
+            default: { // OCCUPANCY_TABLE
+                main = Math.min(adults, 5) - 1;
+                w[main] = Money.BP;
+                if (adults > 5) {
+                    w[5] = (long) (adults - 5) * Money.BP;
+                }
+                for (int c = 0; c < children; c++) {
+                    w[6 + bands[c]] += Money.BP;
+                }
+                break;
             }
         }
+        int n = 0;
+        for (int k = 0; k < slots; k++) {
+            if (w[k] != 0) {
+                req.nonZeroSlots[n++] = k;
+            }
+        }
+        req.nonZeroCount = n;
+        return main;
+    }
+
+    /** Weekday of an epoch day, Monday = 0. */
+    static int weekday(int epochDay) {
+        return Math.floorMod(epochDay + 3, 7);
+    }
+
+    /** Nights of the stay each package is charged on (independent of plan, room and board). */
+    static void preparePackages(HotelSnapshot h, SearchRequest req) {
+        int n = req.nights;
+        for (int k = 0; k < h.pkgPlans.length; k++) {
+            int count = 0;
+            for (int i = 0; i < n; i++) {
+                if (packageOnNight(h, k, req.checkIn + i, i, n)) {
+                    count++;
+                }
+            }
+            req.packageNights[k] = count;
+        }
+    }
+
+    static boolean packageOnNight(HotelSnapshot h, int k, int date, int i, int nights) {
+        if (date < h.pkgFrom[k] || date >= h.pkgTo[k]) {
+            return false;
+        }
+        switch (h.pkgRhythm[k]) {
+            case 1:
+                return i == 0;                              // ARRIVAL_NIGHT
+            case 2:
+                return i == nights - 1;                     // LAST_NIGHT
+            case 3:
+                return (h.pkgWeekdays[k] & (1 << weekday(date))) != 0;
+            default:
+                return true;                                // EVERY_NIGHT
+        }
+    }
+
+    static boolean packageApplies(HotelSnapshot h, int k, int p, int r, int b) {
+        return (h.pkgPlans[k] & (1L << p)) != 0 && (h.pkgRooms[k] & (1L << r)) != 0 && (h.pkgBoards[k] & (1 << b)) != 0;
+    }
+
+    /** Package amount for one room of the stay, in units of 10^-4 cent. */
+    static long packageUnits(HotelSnapshot h, SearchRequest req, int p, int r, int b) {
+        long total = 0;
+        for (int k = 0; k < h.pkgPlans.length; k++) {
+            int count = req.packageNights[k];
+            if (count == 0 || !packageApplies(h, k, p, r, b)) {
+                continue;
+            }
+            long perNight = h.pkgPerRoom[k] + (long) req.effAdults * h.pkgPerAdult[k] + (long) req.effChildren * h.pkgPerChild[k];
+            total += perNight * count + h.pkgFlat[k];
+        }
+        return total * Money.BP;
+    }
+
+    // ================================================================ offers
+
+    /**
+     * Offers eligible for this request (channel, booking window, nights, advance, travel window
+     * overlapping the stay), their night ranges, and an upper bound of the possible discount.
+     */
+    static void prepareOffers(HotelSnapshot h, SearchRequest req, int lead) {
+        int n = req.nights;
+        int count = 0;
+        long bestSingleBp = 0;
+        long bestSingleFixed = 0;
+        long comboRemaining = Money.BP;
+        long comboFixed = 0;
+        for (int o = 0; o < h.offType.length; o++) {
+            if ((h.offChannels[o] & (1L << req.channel)) == 0
+                    || req.bookingDay < h.offBookFrom[o] || req.bookingDay >= h.offBookTo[o]
+                    || n < h.offMinNights[o] || (h.offMaxNights[o] != 0 && n > h.offMaxNights[o])
+                    || lead < h.offMinAdvance[o] || (h.offMaxAdvance[o] >= 0 && lead > h.offMaxAdvance[o])) {
+                continue;
+            }
+            long from = Math.max(0L, (long) h.offTravelFrom[o] - req.checkIn);
+            long to = Math.min((long) n, (long) h.offTravelTo[o] - req.checkIn);
+            if (from >= to) {
+                continue;
+            }
+            int i0 = (int) from;
+            int i1 = (int) to;
+            req.eligibleOffers[count] = o;
+            req.offerFirstNight[count] = i0;
+            req.offerEndNight[count] = i1;
+            count++;
+            long bp = 0;
+            long fixed = 0;
+            switch (h.offEffect[o]) {
+                case 0:
+                    bp = h.offValue[o];
+                    break;
+                case 1: {
+                    int window = i1 - i0;
+                    int free = window / h.offStay[o] * (h.offStay[o] - h.offPay[o]);
+                    bp = (long) free * Money.BP / window;
+                    break;
+                }
+                case 2:
+                    fixed = (long) h.offValue[o] * Money.BP * (i1 - i0);
+                    break;
+                default:
+                    fixed = (long) h.offValue[o] * Money.BP;
+            }
+            if (h.offCombinable[o]) {
+                comboRemaining = comboRemaining * (Money.BP - bp) / Money.BP;
+                comboFixed += fixed;
+            } else {
+                bestSingleBp = Math.max(bestSingleBp, bp);
+                bestSingleFixed = Math.max(bestSingleFixed, fixed);
+            }
+        }
+        req.eligibleCount = count;
+        req.boundBp = Math.max(bestSingleBp, Money.BP - comboRemaining);
+        req.boundFixed = Math.max(bestSingleFixed, comboFixed);
+    }
+
+    /**
+     * Applies the eligible offers to the accommodation nights in {@code req.nightUnits}: every
+     * non-combinable offer alone, and all combinable ones in cascade; keeps the cheapest outcome in
+     * {@code req.offerMask}, {@code req.stayDiscount} and (if {@code keepNights}) {@code req.bestNights}.
+     *
+     * @return accommodation units after the best offer outcome (never below zero)
+     */
+    static long applyOffers(HotelSnapshot h, SearchRequest req, int p, int r, int b, long baseTotal, boolean keepNights) {
+        int n = req.nights;
+        long[] u = req.nightUnits;
+        long[] work = req.work;
+        long best = baseTotal;
+        long bestMask = 0;
+        long bestStay = 0;
+        if (keepNights) {
+            System.arraycopy(u, 0, req.bestNights, 0, n);
+        }
+        long planBit = 1L << p;
+        long roomBit = 1L << r;
+        int boardBit = 1 << b;
+        boolean anyCombinable = false;
+        for (int e = 0; e < req.eligibleCount; e++) {
+            int o = req.eligibleOffers[e];
+            if ((h.offPlans[o] & planBit) == 0 || (h.offRooms[o] & roomBit) == 0 || (h.offBoards[o] & boardBit) == 0) {
+                continue;
+            }
+            if (h.offCombinable[o]) {
+                anyCombinable = true;
+                continue;
+            }
+            System.arraycopy(u, 0, work, 0, n);
+            long stay = apply(h, o, work, req.offerFirstNight[e], req.offerEndNight[e]);
+            long total = Math.max(0, sum(work, n) - stay);
+            if (total < best) {
+                best = total;
+                bestMask = 1L << o;
+                bestStay = stay;
+                if (keepNights) {
+                    System.arraycopy(work, 0, req.bestNights, 0, n);
+                }
+            }
+        }
+        if (anyCombinable) {
+            System.arraycopy(u, 0, work, 0, n);
+            long stay = 0;
+            long mask = 0;
+            for (int e = 0; e < req.eligibleCount; e++) {
+                int o = req.eligibleOffers[e];
+                if (!h.offCombinable[o] || (h.offPlans[o] & planBit) == 0 || (h.offRooms[o] & roomBit) == 0
+                        || (h.offBoards[o] & boardBit) == 0) {
+                    continue;
+                }
+                stay += apply(h, o, work, req.offerFirstNight[e], req.offerEndNight[e]);
+                mask |= 1L << o;
+            }
+            long total = Math.max(0, sum(work, n) - stay);
+            if (total < best) {
+                best = total;
+                bestMask = mask;
+                bestStay = stay;
+                if (keepNights) {
+                    System.arraycopy(work, 0, req.bestNights, 0, n);
+                }
+            }
+        }
+        req.offerMask = bestMask;
+        req.stayDiscount = bestStay;
         return best;
+    }
+
+    /** Applies one offer to nights {@code [i0, i1)} of {@code work}; returns its per-stay discount (units). */
+    private static long apply(HotelSnapshot h, int o, long[] work, int i0, int i1) {
+        switch (h.offEffect[o]) {
+            case 0: { // PERCENT, rounded at 10^-4 cent
+                long bp = h.offValue[o];
+                for (int i = i0; i < i1; i++) {
+                    work[i] -= (work[i] * bp + Money.BP / 2) / Money.BP;
+                }
+                return 0;
+            }
+            case 1: { // FREE_NIGHTS: the cheapest nights of the window, ties -> the latest
+                int stay = h.offStay[o];
+                int free = (i1 - i0) / stay * (stay - h.offPay[o]);
+                long freed = 0;
+                for (int k = 0; k < free; k++) {
+                    int pick = -1;
+                    for (int i = i0; i < i1; i++) {
+                        if ((freed & (1L << i)) == 0 && (pick < 0 || work[i] <= work[pick])) {
+                            pick = i;
+                        }
+                    }
+                    freed |= 1L << pick;
+                    work[pick] = 0;
+                }
+                return 0;
+            }
+            case 2: { // FIXED_PER_NIGHT
+                long off = (long) h.offValue[o] * Money.BP;
+                for (int i = i0; i < i1; i++) {
+                    work[i] = Math.max(0, work[i] - off);
+                }
+                return 0;
+            }
+            default:  // FIXED_PER_STAY
+                return (long) h.offValue[o] * Money.BP;
+        }
+    }
+
+    private static long sum(long[] a, int n) {
+        long s = 0;
+        for (int i = 0; i < n; i++) {
+            s += a[i];
+        }
+        return s;
+    }
+
+    // ================================================================ money
+
+    /** Units of 10^-4 cent to cents, half up (non-negative). */
+    static long toCents(long units) {
+        return (units + Money.BP / 2) / Money.BP;
+    }
+
+    /** Selling price before taxes, in cents, for a net total in cents. */
+    static long selling(HotelSnapshot h, int p, int channel, long netCents, int rooms) {
+        if (h.planCommercial[p] != 0 || channel >= Limits.MAX_CHANNELS) {
+            return netCents;                                // commissionable: price is retail
+        }
+        int k = p * Limits.MAX_CHANNELS + channel;
+        return netCents + (netCents * h.markupBp[k] + Money.BP / 2) / Money.BP + (long) h.markupFixed[k] * rooms;
+    }
+
+    /** Tourist tax in cents for the stay and all rooms. */
+    static long touristTax(HotelSnapshot h, SearchRequest req) {
+        if (h.taxCents == 0) {
+            return 0;
+        }
+        int nights = h.taxMaxNights == 0 ? req.nights : Math.min(req.nights, h.taxMaxNights);
+        return (long) h.taxCents * req.taxPayers * nights * req.roomsRequested;
     }
 }

@@ -1,28 +1,39 @@
 package io.mateu.zcbe.core;
 
 /**
- * Cheapest option per hotel, as parallel primitive arrays. Mutable and reusable: owned by the
- * caller. It remembers the {@link Catalog} the search ran against, so a later valuation of an
- * option sees exactly the same data.
+ * Cheapest option (by selling price before taxes) per available hotel, as parallel primitive
+ * arrays. Mutable and reusable: owned by the caller. It remembers the {@link Catalog} the search
+ * ran against, so a later valuation of an option sees exactly the same data.
  */
 public final class SearchResult {
 
+    public static final int ON_REQUEST = 1;
+    public static final int REFUNDABLE = 2;
+
     private final int[] hotelIndex;
     private final int[] hotelId;
-    private final int[] room;
-    private final int[] board;
-    private final int[] offer;
-    private final long[] totalCents;
+    private final byte[] plan;
+    private final byte[] room;
+    private final byte[] board;
+    private final long[] offers;
+    private final long[] netCents;
+    private final long[] sellingCents;
+    private final long[] taxCents;
+    private final byte[] flags;
     private int size;
     Catalog catalog;
 
     public SearchResult(int capacity) {
         hotelIndex = new int[capacity];
         hotelId = new int[capacity];
-        room = new int[capacity];
-        board = new int[capacity];
-        offer = new int[capacity];
-        totalCents = new long[capacity];
+        plan = new byte[capacity];
+        room = new byte[capacity];
+        board = new byte[capacity];
+        offers = new long[capacity];
+        netCents = new long[capacity];
+        sellingCents = new long[capacity];
+        taxCents = new long[capacity];
+        flags = new byte[capacity];
     }
 
     void clear(Catalog catalog) {
@@ -30,17 +41,22 @@ public final class SearchResult {
         this.size = 0;
     }
 
-    void add(int hotelIndex, int hotelId, int room, int board, int offer, long totalCents) {
+    void add(int hotelIndex, int hotelId, int plan, int room, int board, long offers,
+             long netCents, long sellingCents, long taxCents, int flags) {
         int i = size;
         if (i == this.hotelIndex.length) {
             throw new IllegalStateException("SearchResult capacity exceeded: size it with Catalog.maxHotelsPerDestination()");
         }
         this.hotelIndex[i] = hotelIndex;
         this.hotelId[i] = hotelId;
-        this.room[i] = room;
-        this.board[i] = board;
-        this.offer[i] = offer;
-        this.totalCents[i] = totalCents;
+        this.plan[i] = (byte) plan;
+        this.room[i] = (byte) room;
+        this.board[i] = (byte) board;
+        this.offers[i] = offers;
+        this.netCents[i] = netCents;
+        this.sellingCents[i] = sellingCents;
+        this.taxCents[i] = taxCents;
+        this.flags[i] = (byte) flags;
         size = i + 1;
     }
 
@@ -60,6 +76,10 @@ public final class SearchResult {
         return hotelId[i];
     }
 
+    public int plan(int i) {
+        return plan[i];
+    }
+
     public int room(int i) {
         return room[i];
     }
@@ -68,13 +88,36 @@ public final class SearchResult {
         return board[i];
     }
 
-    /** Index of the applied offer in the hotel, or -1. */
-    public int offer(int i) {
-        return offer[i];
+    /** Applied offers: bit {@code o} = offer index {@code o} of the hotel (0 = none). */
+    public long offers(int i) {
+        return offers[i];
+    }
+
+    /** Cost of the stay for all rooms: accommodation after offers plus packages. */
+    public long netCents(int i) {
+        return netCents[i];
+    }
+
+    /** Price to the customer before taxes (net + markup for net plans; retail for commissionable plans). */
+    public long sellingCents(int i) {
+        return sellingCents[i];
+    }
+
+    /** Tourist tax for all rooms, on top of the selling price. */
+    public long taxCents(int i) {
+        return taxCents[i];
     }
 
     public long totalCents(int i) {
-        return totalCents[i];
+        return sellingCents[i] + taxCents[i];
+    }
+
+    public boolean onRequest(int i) {
+        return (flags[i] & ON_REQUEST) != 0;
+    }
+
+    public boolean refundable(int i) {
+        return (flags[i] & REFUNDABLE) != 0;
     }
 
     /** Position of {@code hotelId} in this result, or -1. Linear; for tests and edges. */

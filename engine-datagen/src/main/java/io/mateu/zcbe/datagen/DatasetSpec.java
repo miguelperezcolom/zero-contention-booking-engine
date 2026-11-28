@@ -8,15 +8,40 @@ import java.util.Arrays;
  *
  * <p>Hotel ids are assigned sequentially across destinations; destination {@code d} has
  * {@code hotelsPerDestination[d]} hotels and the profile {@code DestinationProfile.of(d)}.
+ *
+ * <p>Plain final class rather than a record so the benchmark tooling also builds with
+ * {@code --release 11} (profile {@code pi}, for ARMv6 boards with no Java 17+).
  */
-public record DatasetSpec(long seed, int firstDay, int days, int[] hotelsPerDestination, int rooms, int boards) {
+public final class DatasetSpec {
 
     public static final long DEFAULT_SEED = 20_271_128L;
     public static final int DEFAULT_FIRST_DAY = (int) LocalDate.of(2027, 1, 1).toEpochDay();
+    public static final int[] BENCHMARK_SIZES = {10, 50, 100, 500, 1000};
+
+    private final long seed;
+    private final int firstDay;
+    private final int days;
+    private final int[] hotelsPerDestination;
+    private final int rooms;
+    private final int boards;
+
+    public DatasetSpec(long seed, int firstDay, int days, int[] hotelsPerDestination, int rooms, int boards) {
+        this.seed = seed;
+        this.firstDay = firstDay;
+        this.days = days;
+        this.hotelsPerDestination = hotelsPerDestination.clone();
+        this.rooms = rooms;
+        this.boards = boards;
+    }
 
     /** Benchmark destinations: 10, 50, 100, 500 and 1000 hotels (destination ids 0..4). */
     public static DatasetSpec benchmark() {
-        return new DatasetSpec(DEFAULT_SEED, DEFAULT_FIRST_DAY, 365, new int[]{10, 50, 100, 500, 1000}, 8, 4);
+        return benchmark(BENCHMARK_SIZES);
+    }
+
+    /** Benchmark spec with other destination sizes (small machines). */
+    public static DatasetSpec benchmark(int... sizes) {
+        return new DatasetSpec(DEFAULT_SEED, DEFAULT_FIRST_DAY, 365, sizes, 8, 4);
     }
 
     /** {@code hotels} hotels split in destinations of up to 500, for memory measurements. */
@@ -28,8 +53,36 @@ public record DatasetSpec(long seed, int firstDay, int days, int[] hotelsPerDest
         return new DatasetSpec(DEFAULT_SEED, DEFAULT_FIRST_DAY, 365, sizes, 8, 4);
     }
 
+    public long seed() {
+        return seed;
+    }
+
+    public int firstDay() {
+        return firstDay;
+    }
+
+    public int days() {
+        return days;
+    }
+
+    public int[] hotelsPerDestination() {
+        return hotelsPerDestination.clone();
+    }
+
+    public int rooms() {
+        return rooms;
+    }
+
+    public int boards() {
+        return boards;
+    }
+
     public int destinations() {
         return hotelsPerDestination.length;
+    }
+
+    public int hotelsIn(int destination) {
+        return hotelsPerDestination[destination];
     }
 
     public int totalHotels() {
@@ -51,8 +104,12 @@ public record DatasetSpec(long seed, int firstDay, int days, int[] hotelsPerDest
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof DatasetSpec s && seed == s.seed && firstDay == s.firstDay && days == s.days
-                && rooms == s.rooms && boards == s.boards && Arrays.equals(hotelsPerDestination, s.hotelsPerDestination);
+        if (!(o instanceof DatasetSpec)) {
+            return false;
+        }
+        DatasetSpec s = (DatasetSpec) o;
+        return seed == s.seed && firstDay == s.firstDay && days == s.days && rooms == s.rooms && boards == s.boards
+                && Arrays.equals(hotelsPerDestination, s.hotelsPerDestination);
     }
 
     @Override

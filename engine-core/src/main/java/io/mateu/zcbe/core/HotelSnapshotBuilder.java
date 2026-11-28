@@ -1,16 +1,23 @@
 package io.mateu.zcbe.core;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Mutable, single-threaded builder of {@link HotelSnapshot}. Never used in the hot path.
+ * Mutable, single-threaded builder of {@link HotelSnapshot} (model v2). Never used in the hot path.
  *
- * <p>All day ranges are epoch days, {@code [from, to)}. {@link #from(HotelSnapshot)} starts from an
- * existing snapshot: this is the copy-on-write path used by update events.
+ * <p>The builder keeps plain per-day arrays; {@link #build()} dictionary-encodes prices (per plan)
+ * and restriction sets (per hotel). All day ranges are epoch days {@code [from, to)}.
+ * {@link #from(HotelSnapshot)} starts from an existing snapshot: the copy-on-write path of updates.
+ * Plan and room arguments of restriction setters accept {@link #ALL}.
  */
 public final class HotelSnapshotBuilder {
+
+    public static final int ALL = -1;
+    public static final int OPEN_START = Integer.MIN_VALUE;
+    public static final int OPEN_END = Integer.MAX_VALUE;
 
     private final int hotelId;
     private final int destinationId;
@@ -18,226 +25,845 @@ public final class HotelSnapshotBuilder {
     private final int days;
     private final int rooms;
     private final int boards;
+    private final int plans;
     private final int words;
+    private String currency = "EUR";
 
+    private int infantMaxAge = -1;
+    private final List<int[]> bands = new ArrayList<>();
+    private final byte[] minAdults;
     private final byte[] maxAdults;
     private final byte[] maxChildren;
+    private final byte[] maxInfants;
+    private final byte[] minOccupancy;
     private final byte[] maxOccupancy;
     private final byte[] includedAdults;
-    private final int[] rate;
-    private final int[] extraAdult;
+    private final long[] allowedOccupancy;
+
     private final short[] allotment;
-    private final byte[] minStay;
-    private final byte[] release;
-    private final long[] closedToArrival;
-    private final long[] stopSales;
+    private final long[] freeSale;
+    private final long[] onRequest;
+    private final long[] roomStopSales;
+    private final long[] hotelStopSales;
 
-    private final List<int[]> bands = new ArrayList<>();   // {fromAge, toAge, bp}
-    private final List<int[]> offers = new ArrayList<>();  // {type, threshold, bp, from, to}
+    private final boolean[] planDefined;
+    private final byte[] planMode;
+    private final byte[] planCommercial;
+    private final long[] planChannels;
+    private final long[] planMarkets;
+    private final int[] planSellFrom;
+    private final int[] planSellTo;
+    private final short[] planCommissionBp;
+    private final short[] markupBp;
+    private final int[] markupFixed;
+    private final short[] childPct;
+    private final short[] infantPct;
+    private final short[] adultFactor;
+    private final short[] childFactor;
+    private final short[] infantFactor;
+    private final int[][] prices;          // per plan: [(r*D + d)*B*S + b*S + slot]
 
-    public HotelSnapshotBuilder(int hotelId, int destinationId, int firstDay, int days, int rooms, int boards) {
+    // restriction fields per plan x room x day
+    private final byte[] rFlags;
+    private final byte[] rMinLosArrival;
+    private final byte[] rMaxLosArrival;
+    private final byte[] rLosMask;
+    private final byte[] rMinThrough;
+    private final byte[] rMaxThrough;
+    private final short[] rMinAdvance;
+    private final short[] rMaxAdvance;
+    private final long[] rClosedChannels;
+
+    private final List<PackageDef> packages = new ArrayList<>();
+    private final List<OfferDef> offers = new ArrayList<>();
+    private final List<List<CancellationTier>> cancellation = new ArrayList<>();
+    private int taxCents;
+    private int taxMinAge;
+    private int taxMaxNights;
+
+    public HotelSnapshotBuilder(int hotelId, int destinationId, int firstDay, int days, int rooms, int boards, int plans) {
         require(destinationId >= 0 && destinationId < Limits.MAX_DESTINATION_ID, "destinationId out of range");
         require(days > 0, "days must be > 0");
-        require(rooms > 0 && rooms <= 64, "rooms must be in [1, 64]");
-        require(boards > 0 && boards <= 16, "boards must be in [1, 16]");
+        require(rooms > 0 && rooms <= Limits.MAX_ROOM_TYPES, "rooms must be in [1, 64]");
+        require(boards > 0 && boards <= 8, "boards must be in [1, 8]");
+        require(plans > 0 && plans <= Limits.MAX_PLANS, "plans must be in [1, 16]");
         this.hotelId = hotelId;
         this.destinationId = destinationId;
         this.firstDay = firstDay;
         this.days = days;
         this.rooms = rooms;
         this.boards = boards;
+        this.plans = plans;
         this.words = Bits.words(days);
-        this.maxAdults = new byte[rooms];
-        this.maxChildren = new byte[rooms];
-        this.maxOccupancy = new byte[rooms];
-        this.includedAdults = new byte[rooms];
-        this.rate = new int[rooms * boards * days];
-        this.extraAdult = new int[rooms * boards * days];
-        this.allotment = new short[rooms * days];
-        this.minStay = new byte[rooms * days];
-        this.release = new byte[rooms * days];
-        this.closedToArrival = new long[rooms * words];
-        this.stopSales = new long[words];
+        minAdults = new byte[rooms];
+        maxAdults = new byte[rooms];
+        maxChildren = new byte[rooms];
+        maxInfants = new byte[rooms];
+        minOccupancy = new byte[rooms];
+        maxOccupancy = new byte[rooms];
+        includedAdults = new byte[rooms];
+        allowedOccupancy = new long[rooms];
+        allotment = new short[rooms * days];
+        freeSale = new long[rooms * words];
+        onRequest = new long[rooms * words];
+        roomStopSales = new long[rooms * words];
+        hotelStopSales = new long[words];
+        planDefined = new boolean[plans];
+        planMode = new byte[plans];
+        planCommercial = new byte[plans];
+        planChannels = new long[plans];
+        planMarkets = new long[plans];
+        planSellFrom = new int[plans];
+        planSellTo = new int[plans];
+        planCommissionBp = new short[plans];
+        markupBp = new short[plans * Limits.MAX_CHANNELS];
+        markupFixed = new int[plans * Limits.MAX_CHANNELS];
+        childPct = new short[plans * Limits.MAX_BANDS];
+        infantPct = new short[plans];
+        adultFactor = new short[plans * 5];
+        childFactor = new short[plans * Limits.MAX_BANDS * 2];
+        infantFactor = new short[plans];
+        prices = new int[plans][];
+        int cells = plans * rooms * days;
+        rFlags = new byte[cells];
+        rMinLosArrival = new byte[cells];
+        rMaxLosArrival = new byte[cells];
+        rLosMask = new byte[cells];
+        rMinThrough = new byte[cells];
+        rMaxThrough = new byte[cells];
+        rMinAdvance = new short[cells];
+        rMaxAdvance = new short[cells];
+        rClosedChannels = new long[cells];
+        for (int p = 0; p < plans; p++) {
+            cancellation.add(new ArrayList<>());
+        }
     }
 
-    /** Builder initialised with a copy of {@code s}. */
-    public static HotelSnapshotBuilder from(HotelSnapshot s) {
-        HotelSnapshotBuilder b = new HotelSnapshotBuilder(s.hotelId, s.destinationId, s.firstDay, s.days, s.rooms, s.boards);
-        System.arraycopy(s.maxAdults, 0, b.maxAdults, 0, s.rooms);
-        System.arraycopy(s.maxChildren, 0, b.maxChildren, 0, s.rooms);
-        System.arraycopy(s.maxOccupancy, 0, b.maxOccupancy, 0, s.rooms);
-        System.arraycopy(s.includedAdults, 0, b.includedAdults, 0, s.rooms);
-        System.arraycopy(s.rate, 0, b.rate, 0, s.rate.length);
-        System.arraycopy(s.extraAdult, 0, b.extraAdult, 0, s.extraAdult.length);
-        System.arraycopy(s.allotment, 0, b.allotment, 0, s.allotment.length);
-        System.arraycopy(s.minStay, 0, b.minStay, 0, s.minStay.length);
-        System.arraycopy(s.release, 0, b.release, 0, s.release.length);
-        System.arraycopy(s.closedToArrival, 0, b.closedToArrival, 0, s.closedToArrival.length);
-        System.arraycopy(s.stopSales, 0, b.stopSales, 0, s.stopSales.length);
-        for (int i = 0; i < s.bandBp.length; i++) {
-            b.bands.add(new int[]{s.bandFromAge[i], s.bandToAge[i], s.bandBp[i]});
-        }
-        for (int i = 0; i < s.offerType.length; i++) {
-            b.offers.add(new int[]{s.offerType[i], s.offerThreshold[i], s.offerBp[i],
-                    s.offerArrivalFrom[i], s.offerArrivalTo[i]});
-        }
-        return b;
+    // ================================================================ hotel, guests and rooms
+
+    public HotelSnapshotBuilder currency(String isoCode) {
+        require(isoCode != null && isoCode.length() == 3, "currency must be an ISO 4217 code");
+        this.currency = isoCode;
+        return this;
     }
 
-    // ---------------------------------------------------------------- rooms
+    /** Children up to this age (inclusive) are infants: they do not count for occupancy. -1 = none. */
+    public HotelSnapshotBuilder infants(int maxAge) {
+        require(maxAge >= -1 && maxAge <= 5, "infant max age out of range");
+        require(bands.isEmpty(), "set infants before child bands");
+        this.infantMaxAge = maxAge;
+        return this;
+    }
 
-    public HotelSnapshotBuilder room(int room, int maxAdults, int maxChildren, int maxOccupancy, int includedAdults) {
+    /**
+     * Adds a child age band. Bands are contiguous, from {@code infantMaxAge + 1}; a child older than
+     * the last band counts as an adult.
+     */
+    public HotelSnapshotBuilder childBand(int fromAge, int toAge) {
+        int expected = bands.isEmpty() ? infantMaxAge + 1 : bands.get(bands.size() - 1)[1] + 1;
+        require(fromAge == expected, "child bands must be contiguous; expected fromAge " + expected);
+        require(toAge >= fromAge && toAge <= 17, "toAge out of range");
+        require(bands.size() < Limits.MAX_BANDS, "too many child bands");
+        bands.add(new int[]{fromAge, toAge});
+        return this;
+    }
+
+    public HotelSnapshotBuilder room(int room, int minAdults, int maxAdults, int maxChildren, int maxInfants,
+                                     int minOccupancy, int maxOccupancy, int includedAdults) {
         checkRoom(room);
         require(maxAdults >= 1 && maxAdults <= Limits.MAX_ADULTS, "maxAdults out of range");
+        require(minAdults >= 1 && minAdults <= maxAdults, "minAdults out of range");
         require(maxChildren >= 0 && maxChildren <= Limits.MAX_CHILDREN, "maxChildren out of range");
-        require(maxOccupancy >= 1 && maxOccupancy <= maxAdults + maxChildren, "maxOccupancy out of range");
+        require(maxInfants >= 0 && maxInfants <= Limits.MAX_CHILDREN, "maxInfants out of range");
+        require(maxOccupancy >= minAdults && maxOccupancy <= maxAdults + maxChildren, "maxOccupancy out of range");
+        require(minOccupancy >= 1 && minOccupancy <= maxOccupancy, "minOccupancy out of range");
         require(includedAdults >= 1 && includedAdults <= maxAdults, "includedAdults out of range");
+        this.minAdults[room] = (byte) minAdults;
         this.maxAdults[room] = (byte) maxAdults;
         this.maxChildren[room] = (byte) maxChildren;
+        this.maxInfants[room] = (byte) maxInfants;
+        this.minOccupancy[room] = (byte) minOccupancy;
         this.maxOccupancy[room] = (byte) maxOccupancy;
         this.includedAdults[room] = (byte) includedAdults;
         return this;
     }
 
-    // ---------------------------------------------------------------- prices
+    /** Shorthand: no minimums beyond one adult, no infants. */
+    public HotelSnapshotBuilder room(int room, int maxAdults, int maxChildren, int maxOccupancy, int includedAdults) {
+        return room(room, 1, maxAdults, maxChildren, 0, 1, maxOccupancy, includedAdults);
+    }
 
-    /** Rate per room and night, in cents. {@code <= 0} closes the board for sale. */
-    public HotelSnapshotBuilder rate(int room, int board, int from, int to, int cents) {
+    /** Allowed adult/child combinations: bit {@code 8*adults + children}. 0 = any within the maxima. */
+    public HotelSnapshotBuilder allowedOccupancies(int room, long mask) {
         checkRoom(room);
-        checkBoard(board);
-        require(cents <= Limits.MAX_PRICE_CENTS, "rate above MAX_PRICE_CENTS");
-        int base = (room * boards + board) * days;
-        Arrays.fill(rate, base + day(from), base + dayEnd(from, to), Math.max(cents, 0));
+        allowedOccupancy[room] = mask;
         return this;
     }
 
-    /** Supplement per extra adult (above the room's included adults) and night, in cents. */
-    public HotelSnapshotBuilder extraAdult(int room, int board, int from, int to, int cents) {
-        checkRoom(room);
-        checkBoard(board);
-        require(cents >= 0 && cents <= Limits.MAX_PRICE_CENTS, "extraAdult out of range");
-        int base = (room * boards + board) * days;
-        Arrays.fill(extraAdult, base + day(from), base + dayEnd(from, to), cents);
-        return this;
+    public static long occupancyBit(int adults, int children) {
+        return 1L << (8 * adults + children);
     }
 
-    // ---------------------------------------------------------------- inventory and rules
+    // ================================================================ inventory
 
     public HotelSnapshotBuilder allotment(int room, int from, int to, int units) {
-        checkRoom(room);
         require(units >= 0 && units <= Limits.MAX_ALLOTMENT, "allotment out of range");
-        int base = room * days;
-        Arrays.fill(allotment, base + day(from), base + dayEnd(from, to), (short) units);
+        forRooms(room, r -> java.util.Arrays.fill(allotment, r * days + day(from), r * days + dayEnd(from, to), (short) units));
         return this;
     }
 
-    /** Minimum stay required by each night in the range (0 or 1 = no restriction). */
-    public HotelSnapshotBuilder minStay(int room, int from, int to, int nights) {
-        checkRoom(room);
-        require(nights >= 0 && nights <= Limits.MAX_DAY_RULE, "minStay out of range");
-        int base = room * days;
-        Arrays.fill(minStay, base + day(from), base + dayEnd(from, to), (byte) nights);
-        return this;
-    }
-
-    /** Minimum days between booking and each night in the range. */
-    public HotelSnapshotBuilder release(int room, int from, int to, int daysBefore) {
-        checkRoom(room);
-        require(daysBefore >= 0 && daysBefore <= Limits.MAX_DAY_RULE, "release out of range");
-        int base = room * days;
-        Arrays.fill(release, base + day(from), base + dayEnd(from, to), (byte) daysBefore);
-        return this;
-    }
-
-    public HotelSnapshotBuilder closedToArrival(int room, int from, int to, boolean closed) {
-        checkRoom(room);
-        int end = dayEnd(from, to);
-        for (int d = day(from); d < end; d++) {
-            Bits.set(closedToArrival, room * words, d, closed);
-        }
+    public HotelSnapshotBuilder inventoryMode(int room, int from, int to, InventoryMode mode) {
+        int a = day(from);
+        int e = dayEnd(from, to);
+        forRooms(room, r -> {
+            for (int d = a; d < e; d++) {
+                Bits.set(freeSale, r * words, d, mode == InventoryMode.FREE_SALE);
+                Bits.set(onRequest, r * words, d, mode == InventoryMode.ON_REQUEST);
+            }
+        });
         return this;
     }
 
     public HotelSnapshotBuilder stopSales(int from, int to, boolean stopped) {
-        int end = dayEnd(from, to);
-        for (int d = day(from); d < end; d++) {
-            Bits.set(stopSales, 0, d, stopped);
+        for (int d = day(from), e = dayEnd(from, to); d < e; d++) {
+            Bits.set(hotelStopSales, 0, d, stopped);
         }
         return this;
     }
 
-    // ---------------------------------------------------------------- children and offers
+    public HotelSnapshotBuilder roomStopSales(int room, int from, int to, boolean stopped) {
+        int a = day(from);
+        int e = dayEnd(from, to);
+        forRooms(room, r -> {
+            for (int d = a; d < e; d++) {
+                Bits.set(roomStopSales, r * words, d, stopped);
+            }
+        });
+        return this;
+    }
 
-    /**
-     * Adds a child age band. Bands must be added in order and be contiguous starting at age 0;
-     * a child older than the last band counts as an adult. {@code bp} is the percentage of the
-     * extra-adult supplement the child pays, in basis points (0 = free, 5000 = 50 %).
-     */
-    public HotelSnapshotBuilder childBand(int fromAge, int toAge, int bp) {
-        int expectedFrom = bands.isEmpty() ? 0 : bands.get(bands.size() - 1)[1] + 1;
-        require(fromAge == expectedFrom, "child bands must be contiguous from age 0; expected fromAge " + expectedFrom);
-        require(toAge >= fromAge && toAge <= 17, "toAge out of range");
-        require(bp >= 0 && bp <= Money.BP, "child bp out of range");
-        bands.add(new int[]{fromAge, toAge, bp});
+    // ================================================================ rate plans
+
+    /** Declares a rate plan. Must precede its prices. Sold on every channel and market by default. */
+    public HotelSnapshotBuilder plan(int plan, PricingMode mode, CommercialModel commercial) {
+        checkPlan(plan);
+        require(!planDefined[plan], "plan already declared");
+        planDefined[plan] = true;
+        planMode[plan] = (byte) mode.ordinal();
+        planCommercial[plan] = (byte) commercial.ordinal();
+        planChannels[plan] = -1L;
+        planMarkets[plan] = -1L;
+        planSellFrom[plan] = OPEN_START;
+        planSellTo[plan] = OPEN_END;
+        prices[plan] = new int[rooms * days * boards * slotsOf(mode)];
+        if (mode == PricingMode.PER_PERSON) {
+            for (int pos = 0; pos < 5; pos++) {
+                adultFactor[plan * 5 + pos] = (short) Money.BP;     // default: every adult pays 100 %
+            }
+        }
+        return this;
+    }
+
+    public HotelSnapshotBuilder channels(int plan, long channelMask, long marketMask) {
+        checkDeclared(plan);
+        planChannels[plan] = channelMask;
+        planMarkets[plan] = marketMask;
+        return this;
+    }
+
+    /** Booking days on which the plan is sold, {@code [from, to)}. */
+    public HotelSnapshotBuilder sellWindow(int plan, int from, int to) {
+        checkDeclared(plan);
+        require(from < to, "empty sell window");
+        planSellFrom[plan] = from;
+        planSellTo[plan] = to;
+        return this;
+    }
+
+    public HotelSnapshotBuilder commission(int plan, int bp) {
+        checkDeclared(plan);
+        require(bp >= 0 && bp < Money.BP, "commission out of range");
+        planCommissionBp[plan] = (short) bp;
+        return this;
+    }
+
+    /** Markup of a net plan for a channel ({@link #ALL} channels): basis points plus cents per room and stay. */
+    public HotelSnapshotBuilder markup(int plan, int channel, int bp, int fixedCents) {
+        require(bp >= 0 && bp <= Money.BP, "markup out of range (0..100 %)");
+        require(fixedCents >= 0 && fixedCents <= Limits.MAX_PRICE_CENTS, "fixed markup out of range");
+        forPlans(plan, p -> {
+            for (int c = 0; c < Limits.MAX_CHANNELS; c++) {
+                if (channel == ALL || channel == c) {
+                    markupBp[p * Limits.MAX_CHANNELS + c] = (short) bp;
+                    markupFixed[p * Limits.MAX_CHANNELS + c] = fixedCents;
+                }
+            }
+        });
+        return this;
+    }
+
+    /** Per-room plans: a child of {@code band} pays {@code bp} of the extra-adult slot. */
+    public HotelSnapshotBuilder childPct(int plan, int band, int bp) {
+        checkDeclared(plan);
+        require(band >= 0 && band < Limits.MAX_BANDS && bp >= 0 && bp <= Money.BP, "child pct out of range");
+        childPct[plan * Limits.MAX_BANDS + band] = (short) bp;
+        return this;
+    }
+
+    public HotelSnapshotBuilder infantPct(int plan, int bp) {
+        checkDeclared(plan);
+        require(bp >= 0 && bp <= Money.BP, "infant pct out of range");
+        infantPct[plan] = (short) bp;
         return this;
     }
 
     /**
-     * Adds an offer: {@code discountBp} off the whole stay when eligible and the arrival day is
-     * in {@code [arrivalFrom, arrivalTo)}.
+     * Per-person plans: factor of the adult price paid by the adult in {@code position}
+     * (1 = first, ..., 4 = fourth and next), or by a lone adult ({@code position} 0, single use).
      */
-    public HotelSnapshotBuilder offer(OfferType type, int threshold, int discountBp, int arrivalFrom, int arrivalTo) {
-        require(threshold >= 0 && threshold <= Short.MAX_VALUE, "threshold out of range");
-        require(discountBp > 0 && discountBp < Money.BP, "discountBp must be in (0, 10000)");
-        require(arrivalFrom < arrivalTo, "empty arrival window");
-        offers.add(new int[]{type.ordinal(), threshold, discountBp, arrivalFrom, arrivalTo});
+    public HotelSnapshotBuilder adultFactor(int plan, int position, int bp) {
+        checkDeclared(plan);
+        require(position >= 0 && position < 5 && bp >= 0 && bp <= 3 * Money.BP, "adult factor out of range");
+        adultFactor[plan * 5 + position] = (short) bp;
         return this;
     }
 
-    public HotelSnapshotBuilder offer(OfferType type, int threshold, int discountBp) {
-        return offer(type, threshold, discountBp, Integer.MIN_VALUE, Integer.MAX_VALUE);
+    /** Per-person plans: factor paid by a child of {@code band}; position 0 = first child, 1 = the others. */
+    public HotelSnapshotBuilder childFactor(int plan, int band, int position, int bp) {
+        checkDeclared(plan);
+        require(band >= 0 && band < Limits.MAX_BANDS && (position == 0 || position == 1)
+                && bp >= 0 && bp <= Money.BP, "child factor out of range");
+        childFactor[(plan * Limits.MAX_BANDS + band) * 2 + position] = (short) bp;
+        return this;
     }
 
-    // ---------------------------------------------------------------- build
+    public HotelSnapshotBuilder infantFactor(int plan, int bp) {
+        checkDeclared(plan);
+        require(bp >= 0 && bp <= Money.BP, "infant factor out of range");
+        infantFactor[plan] = (short) bp;
+        return this;
+    }
+
+    /**
+     * Price slots for a plan, room ({@link #ALL}), board and days, in cents. The number and meaning of
+     * the slots depend on the plan's {@link PricingMode}; a main slot {@code <= 0} = not for sale.
+     */
+    public HotelSnapshotBuilder price(int plan, int room, int board, int from, int to, int... slots) {
+        checkDeclared(plan);
+        checkBoard(board);
+        int s = slotsOf(PricingMode.values()[planMode[plan]]);
+        require(slots.length >= 1 && slots.length <= s, "expected up to " + s + " slots for this plan");
+        for (int v : slots) {
+            require(v <= Limits.MAX_PRICE_CENTS, "price above MAX_PRICE_CENTS");
+        }
+        int a = day(from);
+        int e = dayEnd(from, to);
+        int[] pr = prices[plan];
+        forRooms(room, r -> {
+            for (int d = a; d < e; d++) {
+                int base = ((r * days + d) * boards + board) * s;
+                for (int k = 0; k < s; k++) {
+                    pr[base + k] = k < slots.length ? Math.max(slots[k], 0) : 0;
+                }
+            }
+        });
+        return this;
+    }
+
+    // ================================================================ restrictions (per plan x room x day)
+
+    public HotelSnapshotBuilder closed(int plan, int room, int from, int to, boolean value) {
+        return flag(plan, room, from, to, HotelSnapshot.RS_CLOSED, value);
+    }
+
+    public HotelSnapshotBuilder closedToArrival(int plan, int room, int from, int to, boolean value) {
+        return flag(plan, room, from, to, HotelSnapshot.RS_CTA, value);
+    }
+
+    public HotelSnapshotBuilder closedToDeparture(int plan, int room, int from, int to, boolean value) {
+        return flag(plan, room, from, to, HotelSnapshot.RS_CTD, value);
+    }
+
+    /** Closed for the channels in the mask (bit = channel id). */
+    public HotelSnapshotBuilder closedChannels(int plan, int room, int from, int to, long mask) {
+        cells(plan, room, from, to, i -> rClosedChannels[i] = mask);
+        return this;
+    }
+
+    public HotelSnapshotBuilder minLosArrival(int plan, int room, int from, int to, int nights) {
+        byteRule(nights);
+        cells(plan, room, from, to, i -> rMinLosArrival[i] = (byte) nights);
+        return this;
+    }
+
+    /** 0 = no maximum. */
+    public HotelSnapshotBuilder maxLosArrival(int plan, int room, int from, int to, int nights) {
+        byteRule(nights);
+        cells(plan, room, from, to, i -> rMaxLosArrival[i] = (byte) nights);
+        return this;
+    }
+
+    /** Lengths of stay not available when arriving on these days: bit {@code n-1} for n = 1..8. */
+    public HotelSnapshotBuilder losNotAvailable(int plan, int room, int from, int to, int mask) {
+        require(mask >= 0 && mask <= 0xFF, "LOS mask covers lengths 1..8");
+        cells(plan, room, from, to, i -> rLosMask[i] = (byte) mask);
+        return this;
+    }
+
+    public HotelSnapshotBuilder minStayThrough(int plan, int room, int from, int to, int nights) {
+        byteRule(nights);
+        cells(plan, room, from, to, i -> rMinThrough[i] = (byte) nights);
+        return this;
+    }
+
+    /** 0 = no maximum. */
+    public HotelSnapshotBuilder maxStayThrough(int plan, int room, int from, int to, int nights) {
+        byteRule(nights);
+        cells(plan, room, from, to, i -> rMaxThrough[i] = (byte) nights);
+        return this;
+    }
+
+    /** Release: minimum days between booking and each night. */
+    public HotelSnapshotBuilder minAdvance(int plan, int room, int from, int to, int daysBefore) {
+        shortRule(daysBefore);
+        cells(plan, room, from, to, i -> rMinAdvance[i] = (short) daysBefore);
+        return this;
+    }
+
+    /** Maximum days between booking and arrival when arriving on these days. 0 = no maximum. */
+    public HotelSnapshotBuilder maxAdvance(int plan, int room, int from, int to, int daysBefore) {
+        shortRule(daysBefore);
+        cells(plan, room, from, to, i -> rMaxAdvance[i] = (short) daysBefore);
+        return this;
+    }
+
+    // ================================================================ packages, offers, cancellation, taxes
+
+    public HotelSnapshotBuilder add(PackageDef p) {
+        require(packages.size() < Limits.MAX_PACKAGES, "too many packages");
+        p.validate();
+        packages.add(p.copy());
+        return this;
+    }
+
+    public HotelSnapshotBuilder add(OfferDef o) {
+        require(offers.size() < Limits.MAX_OFFERS, "too many offers");
+        o.validate();
+        offers.add(o.copy());
+        return this;
+    }
+
+    public HotelSnapshotBuilder cancellation(int plan, CancellationTier... tiers) {
+        checkPlan(plan);
+        cancellation.get(plan).clear();
+        for (CancellationTier t : tiers) {
+            cancellation.get(plan).add(t);
+        }
+        return this;
+    }
+
+    /** Tourist tax per payer (guests from {@code minAge}, adults always) and night, capped at {@code maxNights} (0 = no cap). */
+    public HotelSnapshotBuilder touristTax(int cents, int minAge, int maxNights) {
+        require(cents >= 0 && cents <= 100_000 && minAge >= 0 && minAge <= 18 && maxNights >= 0 && maxNights <= 127,
+                "tourist tax out of range");
+        taxCents = cents;
+        taxMinAge = minAge;
+        taxMaxNights = maxNights;
+        return this;
+    }
+
+    // ================================================================ build
 
     public HotelSnapshot build() {
         for (int r = 0; r < rooms; r++) {
             require(maxOccupancy[r] > 0, "room " + r + " has no capacity defined");
         }
-        int nb = bands.size();
-        byte[] bFrom = new byte[nb];
-        byte[] bTo = new byte[nb];
-        short[] bBp = new short[nb];
-        for (int i = 0; i < nb; i++) {
-            int[] b = bands.get(i);
-            bFrom[i] = (byte) b[0];
-            bTo[i] = (byte) b[1];
-            bBp[i] = (short) b[2];
+        for (int p = 0; p < plans; p++) {
+            require(planDefined[p], "plan " + p + " not declared");
         }
-        int no = offers.size();
-        byte[] oType = new byte[no];
-        short[] oThr = new short[no];
-        short[] oBp = new short[no];
-        int[] oFrom = new int[no];
-        int[] oTo = new int[no];
-        for (int i = 0; i < no; i++) {
-            int[] o = offers.get(i);
-            oType[i] = (byte) o[0];
-            oThr[i] = (short) o[1];
-            oBp[i] = (short) o[2];
-            oFrom[i] = o[3];
-            oTo[i] = o[4];
+        Arrays a = new Arrays();
+        a.hotelId = hotelId;
+        a.destinationId = destinationId;
+        a.firstDay = firstDay;
+        a.days = days;
+        a.rooms = rooms;
+        a.boards = boards;
+        a.plans = plans;
+        a.currency = currency;
+        a.infantMaxAge = infantMaxAge;
+        a.bandFromAge = new byte[bands.size()];
+        a.bandToAge = new byte[bands.size()];
+        for (int i = 0; i < bands.size(); i++) {
+            a.bandFromAge[i] = (byte) bands.get(i)[0];
+            a.bandToAge[i] = (byte) bands.get(i)[1];
         }
-        return new HotelSnapshot(hotelId, destinationId, firstDay, days, rooms, boards,
-                maxAdults.clone(), maxChildren.clone(), maxOccupancy.clone(), includedAdults.clone(),
-                rate.clone(), extraAdult.clone(),
-                allotment.clone(), minStay.clone(), release.clone(), closedToArrival.clone(),
-                stopSales.clone(),
-                bFrom, bTo, bBp,
-                oType, oThr, oBp, oFrom, oTo);
+        a.minAdults = minAdults.clone();
+        a.maxAdults = maxAdults.clone();
+        a.maxChildren = maxChildren.clone();
+        a.maxInfants = maxInfants.clone();
+        a.minOccupancy = minOccupancy.clone();
+        a.maxOccupancy = maxOccupancy.clone();
+        a.includedAdults = includedAdults.clone();
+        a.allowedOccupancy = allowedOccupancy.clone();
+        a.allotment = allotment.clone();
+        a.freeSale = freeSale.clone();
+        a.onRequest = onRequest.clone();
+        a.roomStopSales = roomStopSales.clone();
+        a.hotelStopSales = hotelStopSales.clone();
+        a.planMode = planMode.clone();
+        a.planCommercial = planCommercial.clone();
+        a.planChannels = planChannels.clone();
+        a.planMarkets = planMarkets.clone();
+        a.planSellFrom = planSellFrom.clone();
+        a.planSellTo = planSellTo.clone();
+        a.planCommissionBp = planCommissionBp.clone();
+        a.markupBp = markupBp.clone();
+        a.markupFixed = markupFixed.clone();
+        a.childPct = childPct.clone();
+        a.infantPct = infantPct.clone();
+        a.adultFactor = adultFactor.clone();
+        a.childFactor = childFactor.clone();
+        a.infantFactor = infantFactor.clone();
+        encodeTariffs(a);
+        encodeRestrictions(a);
+        encodePackages(a);
+        encodeOffers(a);
+        encodeCancellation(a);
+        a.taxCents = taxCents;
+        a.taxMinAge = taxMinAge;
+        a.taxMaxNights = taxMaxNights;
+        return new HotelSnapshot(a);
     }
 
-    // ---------------------------------------------------------------- helpers
+    private void encodeTariffs(Arrays a) {
+        a.planSlots = new byte[plans];
+        a.tariffOffset = new int[plans];
+        a.tariffCount = new int[plans];
+        a.tariffIndex = new short[plans * rooms * days];
+        List<int[]> values = new ArrayList<>();
+        int offset = 0;
+        for (int p = 0; p < plans; p++) {
+            int s = slotsOf(PricingMode.values()[planMode[p]]);
+            int width = boards * s;
+            a.planSlots[p] = (byte) s;
+            a.tariffOffset[p] = offset;
+            Map<Key, Integer> dictionary = new HashMap<>();
+            int[] empty = new int[width];
+            dictionary.put(new Key(empty), 0);
+            values.add(empty);
+            int[] pr = prices[p];
+            for (int r = 0; r < rooms; r++) {
+                for (int d = 0; d < days; d++) {
+                    int[] v = java.util.Arrays.copyOfRange(pr, (r * days + d) * width, (r * days + d + 1) * width);
+                    Integer idx = dictionary.get(new Key(v));
+                    if (idx == null) {
+                        idx = dictionary.size();
+                        require(idx <= Limits.MAX_DICTIONARY, "too many distinct tariffs in plan " + p);
+                        dictionary.put(new Key(v), idx);
+                        values.add(v);
+                    }
+                    a.tariffIndex[(p * rooms + r) * days + d] = (short) (int) idx;
+                }
+            }
+            a.tariffCount[p] = dictionary.size();
+            offset += dictionary.size() * width;
+        }
+        a.tariffValues = new int[offset];
+        int pos = 0;
+        for (int[] v : values) {
+            System.arraycopy(v, 0, a.tariffValues, pos, v.length);
+            pos += v.length;
+        }
+    }
+
+    private void encodeRestrictions(Arrays a) {
+        int cells = plans * rooms * days;
+        a.restrictionIndex = new short[cells];
+        Map<Key, Integer> dictionary = new HashMap<>();
+        List<long[]> sets = new ArrayList<>();
+        long[] open = new long[9];
+        dictionary.put(new Key(open), 0);
+        sets.add(open);
+        for (int i = 0; i < cells; i++) {
+            long[] v = {rFlags[i], rMinLosArrival[i], rMaxLosArrival[i], rLosMask[i], rMinThrough[i], rMaxThrough[i],
+                    rMinAdvance[i], rMaxAdvance[i], rClosedChannels[i]};
+            Integer idx = dictionary.get(new Key(v));
+            if (idx == null) {
+                idx = dictionary.size();
+                require(idx <= Limits.MAX_DICTIONARY, "too many distinct restriction sets");
+                dictionary.put(new Key(v), idx);
+                sets.add(v);
+            }
+            a.restrictionIndex[i] = (short) (int) idx;
+        }
+        int n = sets.size();
+        a.rsFlags = new byte[n];
+        a.rsMinLosArrival = new byte[n];
+        a.rsMaxLosArrival = new byte[n];
+        a.rsLosMask = new byte[n];
+        a.rsMinThrough = new byte[n];
+        a.rsMaxThrough = new byte[n];
+        a.rsMinAdvance = new short[n];
+        a.rsMaxAdvance = new short[n];
+        a.rsClosedChannels = new long[n];
+        for (int i = 0; i < n; i++) {
+            long[] v = sets.get(i);
+            a.rsFlags[i] = (byte) v[0];
+            a.rsMinLosArrival[i] = (byte) v[1];
+            a.rsMaxLosArrival[i] = (byte) v[2];
+            a.rsLosMask[i] = (byte) v[3];
+            a.rsMinThrough[i] = (byte) v[4];
+            a.rsMaxThrough[i] = (byte) v[5];
+            a.rsMinAdvance[i] = (short) v[6];
+            a.rsMaxAdvance[i] = (short) v[7];
+            a.rsClosedChannels[i] = v[8];
+        }
+    }
+
+    private void encodePackages(Arrays a) {
+        int n = packages.size();
+        a.pkgPlans = new long[n];
+        a.pkgRooms = new long[n];
+        a.pkgBoards = new byte[n];
+        a.pkgFrom = new int[n];
+        a.pkgTo = new int[n];
+        a.pkgRhythm = new byte[n];
+        a.pkgWeekdays = new byte[n];
+        a.pkgPerRoom = new int[n];
+        a.pkgPerAdult = new int[n];
+        a.pkgPerChild = new int[n];
+        a.pkgFlat = new int[n];
+        for (int i = 0; i < n; i++) {
+            PackageDef p = packages.get(i);
+            a.pkgPlans[i] = p.plans;
+            a.pkgRooms[i] = p.rooms;
+            a.pkgBoards[i] = (byte) p.boards;
+            a.pkgFrom[i] = p.from;
+            a.pkgTo[i] = p.to;
+            a.pkgRhythm[i] = (byte) p.rhythm.ordinal();
+            a.pkgWeekdays[i] = (byte) p.weekdays;
+            a.pkgPerRoom[i] = p.perRoom;
+            a.pkgPerAdult[i] = p.perAdult;
+            a.pkgPerChild[i] = p.perChild;
+            a.pkgFlat[i] = p.flat;
+        }
+    }
+
+    private void encodeOffers(Arrays a) {
+        List<OfferDef> sorted = new ArrayList<>(offers);
+        sorted.sort((x, y) -> Integer.compare(x.priority, y.priority));   // stable: index order = priority
+        int n = sorted.size();
+        a.offType = new byte[n];
+        a.offEffect = new byte[n];
+        a.offCombinable = new boolean[n];
+        a.offPlans = new long[n];
+        a.offRooms = new long[n];
+        a.offBoards = new byte[n];
+        a.offChannels = new long[n];
+        a.offBookFrom = new int[n];
+        a.offBookTo = new int[n];
+        a.offTravelFrom = new int[n];
+        a.offTravelTo = new int[n];
+        a.offMinNights = new byte[n];
+        a.offMaxNights = new byte[n];
+        a.offMinAdvance = new short[n];
+        a.offMaxAdvance = new short[n];
+        a.offValue = new int[n];
+        a.offStay = new byte[n];
+        a.offPay = new byte[n];
+        for (int i = 0; i < n; i++) {
+            OfferDef o = sorted.get(i);
+            a.offType[i] = (byte) o.type.ordinal();
+            a.offEffect[i] = (byte) o.effect.ordinal();
+            a.offCombinable[i] = o.combinable;
+            a.offPlans[i] = o.plans;
+            a.offRooms[i] = o.rooms;
+            a.offBoards[i] = (byte) o.boards;
+            a.offChannels[i] = o.channels;
+            a.offBookFrom[i] = o.bookFrom;
+            a.offBookTo[i] = o.bookTo;
+            a.offTravelFrom[i] = o.travelFrom;
+            a.offTravelTo[i] = o.travelTo;
+            a.offMinNights[i] = (byte) o.minNights;
+            a.offMaxNights[i] = (byte) o.maxNights;
+            a.offMinAdvance[i] = (short) o.minAdvance;
+            a.offMaxAdvance[i] = (short) o.maxAdvance;
+            a.offValue[i] = o.value;
+            a.offStay[i] = (byte) o.stayNights;
+            a.offPay[i] = (byte) o.payNights;
+        }
+    }
+
+    private void encodeCancellation(Arrays a) {
+        a.cxPlanStart = new int[plans + 1];
+        a.planRefundable = new boolean[plans];
+        int n = 0;
+        for (int p = 0; p < plans; p++) {
+            a.cxPlanStart[p] = n;
+            n += cancellation.get(p).size();
+        }
+        a.cxPlanStart[plans] = n;
+        a.cxFrom = new byte[n];
+        a.cxDays = new short[n];
+        a.cxDate = new int[n];
+        a.cxBasis = new byte[n];
+        a.cxValue = new int[n];
+        int i = 0;
+        for (int p = 0; p < plans; p++) {
+            boolean refundable = true;
+            for (CancellationTier t : cancellation.get(p)) {
+                a.cxFrom[i] = (byte) t.from.ordinal();
+                a.cxDays[i] = (short) t.days;
+                a.cxDate[i] = t.date;
+                a.cxBasis[i] = (byte) t.basis.ordinal();
+                a.cxValue[i] = t.value;
+                if (t.from == DeadlineFrom.BOOKING && t.days == 0
+                        && (t.basis == CancellationBasis.FULL || (t.basis == CancellationBasis.PERCENT && t.value >= Money.BP))) {
+                    refundable = false;
+                }
+                i++;
+            }
+            a.planRefundable[p] = refundable;
+        }
+    }
+
+    // ================================================================ copy-on-write
+
+    /** Builder initialised with the content of {@code s} (dictionaries expanded back to days). */
+    public static HotelSnapshotBuilder from(HotelSnapshot s) {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(s.hotelId, s.destinationId, s.firstDay, s.days, s.rooms, s.boards, s.plans);
+        b.currency = s.currency;
+        b.infantMaxAge = s.infantMaxAge;
+        for (int i = 0; i < s.bandFromAge.length; i++) {
+            b.bands.add(new int[]{s.bandFromAge[i], s.bandToAge[i]});
+        }
+        System.arraycopy(s.minAdults, 0, b.minAdults, 0, s.rooms);
+        System.arraycopy(s.maxAdults, 0, b.maxAdults, 0, s.rooms);
+        System.arraycopy(s.maxChildren, 0, b.maxChildren, 0, s.rooms);
+        System.arraycopy(s.maxInfants, 0, b.maxInfants, 0, s.rooms);
+        System.arraycopy(s.minOccupancy, 0, b.minOccupancy, 0, s.rooms);
+        System.arraycopy(s.maxOccupancy, 0, b.maxOccupancy, 0, s.rooms);
+        System.arraycopy(s.includedAdults, 0, b.includedAdults, 0, s.rooms);
+        System.arraycopy(s.allowedOccupancy, 0, b.allowedOccupancy, 0, s.rooms);
+        System.arraycopy(s.allotment, 0, b.allotment, 0, s.allotment.length);
+        System.arraycopy(s.freeSale, 0, b.freeSale, 0, s.freeSale.length);
+        System.arraycopy(s.onRequest, 0, b.onRequest, 0, s.onRequest.length);
+        System.arraycopy(s.roomStopSales, 0, b.roomStopSales, 0, s.roomStopSales.length);
+        System.arraycopy(s.hotelStopSales, 0, b.hotelStopSales, 0, s.hotelStopSales.length);
+        for (int p = 0; p < s.plans; p++) {
+            b.plan(p, PricingMode.values()[s.planMode[p]], CommercialModel.values()[s.planCommercial[p]]);
+            int sl = s.planSlots[p];
+            int width = s.boards * sl;
+            int[] pr = b.prices[p];
+            for (int r = 0; r < s.rooms; r++) {
+                for (int d = 0; d < s.days; d++) {
+                    int t = s.tariffIndex[(p * s.rooms + r) * s.days + d];
+                    System.arraycopy(s.tariffValues, s.tariffOffset[p] + t * width, pr, (r * s.days + d) * width, width);
+                }
+            }
+        }
+        System.arraycopy(s.planChannels, 0, b.planChannels, 0, s.plans);
+        System.arraycopy(s.planMarkets, 0, b.planMarkets, 0, s.plans);
+        System.arraycopy(s.planSellFrom, 0, b.planSellFrom, 0, s.plans);
+        System.arraycopy(s.planSellTo, 0, b.planSellTo, 0, s.plans);
+        System.arraycopy(s.planCommissionBp, 0, b.planCommissionBp, 0, s.plans);
+        System.arraycopy(s.markupBp, 0, b.markupBp, 0, s.markupBp.length);
+        System.arraycopy(s.markupFixed, 0, b.markupFixed, 0, s.markupFixed.length);
+        System.arraycopy(s.childPct, 0, b.childPct, 0, s.childPct.length);
+        System.arraycopy(s.infantPct, 0, b.infantPct, 0, s.infantPct.length);
+        System.arraycopy(s.adultFactor, 0, b.adultFactor, 0, s.adultFactor.length);
+        System.arraycopy(s.childFactor, 0, b.childFactor, 0, s.childFactor.length);
+        System.arraycopy(s.infantFactor, 0, b.infantFactor, 0, s.infantFactor.length);
+        for (int i = 0; i < b.rFlags.length; i++) {
+            int set = s.restrictionIndex[i];
+            b.rFlags[i] = s.rsFlags[set];
+            b.rMinLosArrival[i] = s.rsMinLosArrival[set];
+            b.rMaxLosArrival[i] = s.rsMaxLosArrival[set];
+            b.rLosMask[i] = s.rsLosMask[set];
+            b.rMinThrough[i] = s.rsMinThrough[set];
+            b.rMaxThrough[i] = s.rsMaxThrough[set];
+            b.rMinAdvance[i] = s.rsMinAdvance[set];
+            b.rMaxAdvance[i] = s.rsMaxAdvance[set];
+            b.rClosedChannels[i] = s.rsClosedChannels[set];
+        }
+        for (int i = 0; i < s.packages(); i++) {
+            b.packages.add(s.packageDef(i));
+        }
+        for (int i = 0; i < s.offers(); i++) {
+            b.offers.add(s.offerDef(i));
+        }
+        for (int p = 0; p < s.plans; p++) {
+            for (int t = 0; t < s.cancellationTiers(p); t++) {
+                b.cancellation.get(p).add(s.cancellationTier(p, t));
+            }
+        }
+        b.taxCents = s.taxCents;
+        b.taxMinAge = s.taxMinAge;
+        b.taxMaxNights = s.taxMaxNights;
+        return b;
+    }
+
+    // ================================================================ helpers
+
+    public static int slotsOf(PricingMode mode) {
+        switch (mode) {
+            case PER_ROOM:
+                return 2;
+            case PER_PERSON:
+                return 1;
+            default:
+                return 6 + Limits.MAX_BANDS;
+        }
+    }
+
+    private interface IntAction {
+        void apply(int value);
+    }
+
+    private void forRooms(int room, IntAction action) {
+        if (room == ALL) {
+            for (int r = 0; r < rooms; r++) {
+                action.apply(r);
+            }
+        } else {
+            checkRoom(room);
+            action.apply(room);
+        }
+    }
+
+    private void forPlans(int plan, IntAction action) {
+        if (plan == ALL) {
+            for (int p = 0; p < plans; p++) {
+                action.apply(p);
+            }
+        } else {
+            checkPlan(plan);
+            action.apply(plan);
+        }
+    }
+
+    private void cells(int plan, int room, int from, int to, IntAction action) {
+        int a = day(from);
+        int e = dayEnd(from, to);
+        forPlans(plan, p -> forRooms(room, r -> {
+            for (int d = a; d < e; d++) {
+                action.apply((p * rooms + r) * days + d);
+            }
+        }));
+    }
+
+    private HotelSnapshotBuilder flag(int plan, int room, int from, int to, byte bit, boolean value) {
+        cells(plan, room, from, to, i -> rFlags[i] = (byte) (value ? rFlags[i] | bit : rFlags[i] & ~bit));
+        return this;
+    }
+
+    private static void byteRule(int v) {
+        require(v >= 0 && v <= 127, "rule value out of range (0..127)");
+    }
+
+    private static void shortRule(int v) {
+        require(v >= 0 && v <= 3650, "advance out of range (0..3650 days)");
+    }
 
     private int day(int epochDay) {
         int d = epochDay - firstDay;
@@ -258,9 +884,382 @@ public final class HotelSnapshotBuilder {
         require(board >= 0 && board < boards, "board out of range");
     }
 
-    private static void require(boolean condition, String message) {
+    private void checkPlan(int plan) {
+        require(plan >= 0 && plan < plans, "plan out of range");
+    }
+
+    private void checkDeclared(int plan) {
+        checkPlan(plan);
+        require(planDefined[plan], "plan " + plan + " not declared");
+    }
+
+    static void require(boolean condition, String message) {
         if (!condition) {
             throw new IllegalArgumentException(message);
         }
+    }
+
+    /** Array content as a map key. */
+    private static final class Key {
+        private final Object array;
+        private final int hash;
+
+        Key(int[] a) {
+            this.array = a;
+            this.hash = java.util.Arrays.hashCode(a);
+        }
+
+        Key(long[] a) {
+            this.array = a;
+            this.hash = java.util.Arrays.hashCode(a);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof Key)) {
+                return false;
+            }
+            Object other = ((Key) o).array;
+            if (array instanceof int[] && other instanceof int[]) {
+                return java.util.Arrays.equals((int[]) array, (int[]) other);
+            }
+            if (array instanceof long[] && other instanceof long[]) {
+                return java.util.Arrays.equals((long[]) array, (long[]) other);
+            }
+            return false;
+        }
+    }
+
+    /** Hand-over of the built arrays to the snapshot constructor. */
+    static final class Arrays {
+        int hotelId;
+        int destinationId;
+        int firstDay;
+        int days;
+        int rooms;
+        int boards;
+        int plans;
+        String currency;
+        int infantMaxAge;
+        byte[] bandFromAge;
+        byte[] bandToAge;
+        byte[] minAdults;
+        byte[] maxAdults;
+        byte[] maxChildren;
+        byte[] maxInfants;
+        byte[] minOccupancy;
+        byte[] maxOccupancy;
+        byte[] includedAdults;
+        long[] allowedOccupancy;
+        short[] allotment;
+        long[] freeSale;
+        long[] onRequest;
+        long[] roomStopSales;
+        long[] hotelStopSales;
+        byte[] planMode;
+        byte[] planCommercial;
+        long[] planChannels;
+        long[] planMarkets;
+        int[] planSellFrom;
+        int[] planSellTo;
+        short[] planCommissionBp;
+        short[] markupBp;
+        int[] markupFixed;
+        short[] childPct;
+        short[] infantPct;
+        short[] adultFactor;
+        short[] childFactor;
+        short[] infantFactor;
+        byte[] planSlots;
+        int[] tariffOffset;
+        int[] tariffCount;
+        int[] tariffValues;
+        short[] tariffIndex;
+        boolean[] planRefundable;
+        short[] restrictionIndex;
+        byte[] rsFlags;
+        byte[] rsMinLosArrival;
+        byte[] rsMaxLosArrival;
+        byte[] rsLosMask;
+        byte[] rsMinThrough;
+        byte[] rsMaxThrough;
+        short[] rsMinAdvance;
+        short[] rsMaxAdvance;
+        long[] rsClosedChannels;
+        long[] pkgPlans;
+        long[] pkgRooms;
+        byte[] pkgBoards;
+        int[] pkgFrom;
+        int[] pkgTo;
+        byte[] pkgRhythm;
+        byte[] pkgWeekdays;
+        int[] pkgPerRoom;
+        int[] pkgPerAdult;
+        int[] pkgPerChild;
+        int[] pkgFlat;
+        byte[] offType;
+        byte[] offEffect;
+        boolean[] offCombinable;
+        long[] offPlans;
+        long[] offRooms;
+        byte[] offBoards;
+        long[] offChannels;
+        int[] offBookFrom;
+        int[] offBookTo;
+        int[] offTravelFrom;
+        int[] offTravelTo;
+        byte[] offMinNights;
+        byte[] offMaxNights;
+        short[] offMinAdvance;
+        short[] offMaxAdvance;
+        int[] offValue;
+        byte[] offStay;
+        byte[] offPay;
+        int[] cxPlanStart;
+        byte[] cxFrom;
+        short[] cxDays;
+        int[] cxDate;
+        byte[] cxBasis;
+        int[] cxValue;
+        int taxCents;
+        int taxMinAge;
+        int taxMaxNights;
+    }
+
+    // ================================================================ definitions
+
+    /**
+     * A mandatory package: charged on the nights of {@code [from, to)} selected by the rhythm, for
+     * the plans/rooms/boards in the masks; not discounted by offers.
+     */
+    public static final class PackageDef {
+        long plans = -1L;
+        long rooms = -1L;
+        int boards = 0xFF;
+        int from = OPEN_START;
+        int to = OPEN_END;
+        PostingRhythm rhythm = PostingRhythm.EVERY_NIGHT;
+        int weekdays = 0x7F;
+        int perRoom;
+        int perAdult;
+        int perChild;
+        int flat;
+
+        public PackageDef() {
+        }
+
+        PackageDef(long plans, long rooms, int boards, int from, int to, PostingRhythm rhythm, int weekdays,
+                   int perRoom, int perAdult, int perChild, int flat) {
+            this.plans = plans;
+            this.rooms = rooms;
+            this.boards = boards & 0xFF;
+            this.from = from;
+            this.to = to;
+            this.rhythm = rhythm;
+            this.weekdays = weekdays & 0x7F;
+            this.perRoom = perRoom;
+            this.perAdult = perAdult;
+            this.perChild = perChild;
+            this.flat = flat;
+        }
+
+        public PackageDef plans(long mask) { this.plans = mask; return this; }
+        public PackageDef rooms(long mask) { this.rooms = mask; return this; }
+        public PackageDef boards(int mask) { this.boards = mask; return this; }
+        public PackageDef nights(int from, int to) { this.from = from; this.to = to; return this; }
+        public PackageDef rhythm(PostingRhythm r) { this.rhythm = r; return this; }
+        /** Weekday mask, bit 0 = Monday ... bit 6 = Sunday; implies rhythm WEEKDAYS. */
+        public PackageDef weekdays(int mask) { this.weekdays = mask; this.rhythm = PostingRhythm.WEEKDAYS; return this; }
+        public PackageDef perRoom(int cents) { this.perRoom = cents; return this; }
+        public PackageDef perAdult(int cents) { this.perAdult = cents; return this; }
+        public PackageDef perChild(int cents) { this.perChild = cents; return this; }
+        public PackageDef flat(int cents) { this.flat = cents; return this; }
+
+        public long plans() { return plans; }
+        public long rooms() { return rooms; }
+        public int boards() { return boards; }
+        public int from() { return from; }
+        public int to() { return to; }
+        public PostingRhythm rhythm() { return rhythm; }
+        public int weekdays() { return weekdays; }
+        public int perRoom() { return perRoom; }
+        public int perAdult() { return perAdult; }
+        public int perChild() { return perChild; }
+        public int flat() { return flat; }
+
+        void validate() {
+            require(from < to, "empty package window");
+            require(perRoom >= 0 && perAdult >= 0 && perChild >= 0 && flat >= 0, "negative package amount");
+            require(perRoom <= Limits.MAX_PRICE_CENTS && perAdult <= Limits.MAX_PRICE_CENTS
+                    && perChild <= Limits.MAX_PRICE_CENTS && flat <= Limits.MAX_PRICE_CENTS, "package amount too high");
+        }
+
+        PackageDef copy() {
+            return new PackageDef(plans, rooms, boards, from, to, rhythm, weekdays, perRoom, perAdult, perChild, flat);
+        }
+    }
+
+    /** An offer: conditions, effect and combinability (docs/design/model-v2.md §8). */
+    public static final class OfferDef {
+        OfferType type;
+        OfferEffect effect;
+        int value;
+        int stayNights;
+        int payNights;
+        boolean combinable;
+        int priority;
+        long plans = -1L;
+        long rooms = -1L;
+        int boards = 0xFF;
+        long channels = -1L;
+        int bookFrom = OPEN_START;
+        int bookTo = OPEN_END;
+        int travelFrom = OPEN_START;
+        int travelTo = OPEN_END;
+        int minNights;
+        int maxNights;
+        int minAdvance;
+        int maxAdvance = -1;
+
+        /** Percent ({@code value} bp) or fixed ({@code value} cents) offer. */
+        public OfferDef(OfferType type, OfferEffect effect, int value) {
+            this.type = type;
+            this.effect = effect;
+            this.value = value;
+        }
+
+        /** Stay {@code stay} nights, pay {@code pay}. */
+        public static OfferDef freeNights(int stay, int pay) {
+            OfferDef o = new OfferDef(OfferType.FREE_NIGHTS, OfferEffect.FREE_NIGHTS, 0);
+            o.stayNights = stay;
+            o.payNights = pay;
+            return o;
+        }
+
+        OfferDef(OfferType type, OfferEffect effect, int value, int stayNights, int payNights, boolean combinable,
+                 int priority, long plans, long rooms, int boards, long channels, int bookFrom, int bookTo,
+                 int travelFrom, int travelTo, int minNights, int maxNights, int minAdvance, int maxAdvance) {
+            this.type = type;
+            this.effect = effect;
+            this.value = value;
+            this.stayNights = stayNights;
+            this.payNights = payNights;
+            this.combinable = combinable;
+            this.priority = priority;
+            this.plans = plans;
+            this.rooms = rooms;
+            this.boards = boards & 0xFF;
+            this.channels = channels;
+            this.bookFrom = bookFrom;
+            this.bookTo = bookTo;
+            this.travelFrom = travelFrom;
+            this.travelTo = travelTo;
+            this.minNights = minNights;
+            this.maxNights = maxNights;
+            this.minAdvance = minAdvance;
+            this.maxAdvance = maxAdvance;
+        }
+
+        public OfferDef combinable(boolean c) { this.combinable = c; return this; }
+        /** Lower = applied first in a cascade; ties keep declaration order. */
+        public OfferDef priority(int p) { this.priority = p; return this; }
+        public OfferDef plans(long mask) { this.plans = mask; return this; }
+        public OfferDef rooms(long mask) { this.rooms = mask; return this; }
+        public OfferDef boards(int mask) { this.boards = mask; return this; }
+        public OfferDef channels(long mask) { this.channels = mask; return this; }
+        /** Booking days {@code [from, to)}. */
+        public OfferDef bookingWindow(int from, int to) { this.bookFrom = from; this.bookTo = to; return this; }
+        /** Nights {@code [from, to)} the effect applies to. */
+        public OfferDef travelWindow(int from, int to) { this.travelFrom = from; this.travelTo = to; return this; }
+        public OfferDef minNights(int n) { this.minNights = n; return this; }
+        public OfferDef maxNights(int n) { this.maxNights = n; return this; }
+        /** Early booking: booked at least {@code days} before arrival. */
+        public OfferDef minAdvance(int days) { this.minAdvance = days; return this; }
+        /** Last minute: booked at most {@code days} before arrival. */
+        public OfferDef maxAdvance(int days) { this.maxAdvance = days; return this; }
+
+        public OfferType type() { return type; }
+        public OfferEffect effect() { return effect; }
+        public int value() { return value; }
+        public int stayNights() { return stayNights; }
+        public int payNights() { return payNights; }
+        public boolean combinable() { return combinable; }
+        public int priority() { return priority; }
+        public long plans() { return plans; }
+        public long rooms() { return rooms; }
+        public int boards() { return boards; }
+        public long channels() { return channels; }
+        public int bookFrom() { return bookFrom; }
+        public int bookTo() { return bookTo; }
+        public int travelFrom() { return travelFrom; }
+        public int travelTo() { return travelTo; }
+        public int minNights() { return minNights; }
+        public int maxNights() { return maxNights; }
+        public int minAdvance() { return minAdvance; }
+        public int maxAdvance() { return maxAdvance; }
+
+        void validate() {
+            require(type != null && effect != null, "offer type and effect required");
+            switch (effect) {
+                case PERCENT:
+                    require(value > 0 && value < Money.BP, "percent must be in (0, 10000) bp");
+                    break;
+                case FREE_NIGHTS:
+                    require(stayNights >= 2 && payNights >= 1 && payNights < stayNights && stayNights <= Limits.MAX_NIGHTS,
+                            "free nights: stay > pay >= 1");
+                    break;
+                default:
+                    require(value > 0 && value <= Limits.MAX_PRICE_CENTS, "fixed amount out of range");
+            }
+            require(bookFrom < bookTo && travelFrom < travelTo, "empty offer window");
+            require(minNights >= 0 && minNights <= Limits.MAX_NIGHTS && maxNights >= 0 && maxNights <= Limits.MAX_NIGHTS,
+                    "offer nights out of range");
+            require(minAdvance >= 0 && minAdvance <= 3650 && maxAdvance >= -1 && maxAdvance <= 3650, "offer advance out of range");
+        }
+
+        OfferDef copy() {
+            return new OfferDef(type, effect, value, stayNights, payNights, combinable, priority, plans, rooms, boards,
+                    channels, bookFrom, bookTo, travelFrom, travelTo, minNights, maxNights, minAdvance, maxAdvance);
+        }
+    }
+
+    /** One tier of a cancellation policy. */
+    public static final class CancellationTier {
+        final DeadlineFrom from;
+        final int days;
+        final int date;
+        final CancellationBasis basis;
+        final int value;
+
+        public CancellationTier(DeadlineFrom from, int days, int date, CancellationBasis basis, int value) {
+            require(from != null && basis != null, "cancellation tier incomplete");
+            require(days >= 0 && days <= 3650, "cancellation days out of range");
+            this.from = from;
+            this.days = days;
+            this.date = date;
+            this.basis = basis;
+            this.value = value;
+        }
+
+        /** Cancelling less than {@code days} before arrival costs {@code basis/value}. */
+        public static CancellationTier beforeArrival(int days, CancellationBasis basis, int value) {
+            return new CancellationTier(DeadlineFrom.ARRIVAL, days, 0, basis, value);
+        }
+
+        /** Non-refundable from the moment of booking. */
+        public static CancellationTier nonRefundable() {
+            return new CancellationTier(DeadlineFrom.BOOKING, 0, 0, CancellationBasis.FULL, 0);
+        }
+
+        public DeadlineFrom from() { return from; }
+        public int days() { return days; }
+        public int date() { return date; }
+        public CancellationBasis basis() { return basis; }
+        public int value() { return value; }
     }
 }

@@ -1,25 +1,47 @@
 package io.mateu.zcbe.core;
 
 /**
- * Hard limits of the engine. They exist so that every price computation fits in a {@code long}
- * without overflow checks in the hot path (see {@link Money}).
+ * Hard limits of the engine. They keep every intermediate amount inside a {@code long} without
+ * overflow checks in the hot path (see docs/design/model-v2.md §12).
  */
 public final class Limits {
 
     /** Maximum length of a stay, in nights. */
     public static final int MAX_NIGHTS = 60;
 
-    /** Maximum price of a single night (rate or extra-adult supplement), in cents: 100,000.00. */
+    /** Maximum value of a price slot (rate, supplement, package amount), in cents: 100,000.00. */
     public static final int MAX_PRICE_CENTS = 10_000_000;
 
-    /** Maximum adults in a request. */
+    /** Maximum adults per room in a request. */
     public static final int MAX_ADULTS = 20;
 
-    /** Maximum children in a request. */
+    /** Maximum children (including infants) per room in a request. */
     public static final int MAX_CHILDREN = 8;
 
-    /** Maximum value of minimum stay and release (stored as {@code byte}). */
-    public static final int MAX_DAY_RULE = 127;
+    /** Maximum identical rooms in one request. */
+    public static final int MAX_ROOMS = 9;
+
+    /** Room types per hotel (they index a 64-bit mask). */
+    public static final int MAX_ROOM_TYPES = 64;
+
+    /** Rate plans per hotel. */
+    public static final int MAX_PLANS = 16;
+
+    /** Channels with their own markup (channel ids 0..MAX_CHANNELS-1). Masks cover 64 ids. */
+    public static final int MAX_CHANNELS = 16;
+
+    /** Child age bands per hotel. */
+    public static final int MAX_BANDS = 4;
+
+    /** Price slots per board in a tariff (occupancy table: 5 levels + extra adult + one per band). */
+    public static final int MAX_SLOTS = 6 + MAX_BANDS;
+
+    /** Offers and packages per hotel. */
+    public static final int MAX_OFFERS = 32;
+    public static final int MAX_PACKAGES = 32;
+
+    /** Distinct tariffs per plan and distinct restriction sets per hotel (indexes are shorts). */
+    public static final int MAX_DICTIONARY = Short.MAX_VALUE;
 
     /** Maximum allotment per room and day (stored as {@code short}). */
     public static final int MAX_ALLOTMENT = Short.MAX_VALUE;

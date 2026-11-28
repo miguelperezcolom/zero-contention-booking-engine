@@ -1,0 +1,130 @@
+---
+// Search form. Destinations and the bookable horizon come from the search node at runtime.
+---
+<form class="search-form" id="search-form" action="/buscar" method="get">
+  <label>Destino
+    <select name="destination" id="f-destination" required>
+      <option value="">Cargando destinos…</option>
+    </select>
+  </label>
+  <label>Entrada
+    <input type="date" name="checkin" id="f-checkin" required />
+  </label>
+  <label>Salida
+    <input type="date" name="checkout" id="f-checkout" required />
+  </label>
+  <label>Adultos
+    <select name="adults" id="f-adults">
+      <option>1</option><option selected>2</option><option>3</option><option>4</option>
+    </select>
+  </label>
+  <label>Niños
+    <select name="children" id="f-children">
+      <option selected>0</option><option>1</option><option>2</option><option>3</option>
+    </select>
+  </label>
+  <label>Habitaciones
+    <select name="rooms" id="f-rooms">
+      <option selected>1</option><option>2</option><option>3</option>
+    </select>
+  </label>
+  <label>Canal
+    <select name="channel" id="f-channel"></select>
+  </label>
+  <button class="btn" type="submit">Buscar</button>
+  <div class="ages" id="f-ages"></div>
+</form>
+
+<script>
+  import { api, CHANNELS } from '../scripts/api';
+
+  const form = document.getElementById('search-form') as HTMLFormElement;
+  const dest = document.getElementById('f-destination') as HTMLSelectElement;
+  const checkin = document.getElementById('f-checkin') as HTMLInputElement;
+  const checkout = document.getElementById('f-checkout') as HTMLInputElement;
+  const adults = document.getElementById('f-adults') as HTMLSelectElement;
+  const children = document.getElementById('f-children') as HTMLSelectElement;
+  const ages = document.getElementById('f-ages') as HTMLDivElement;
+  const rooms = document.getElementById('f-rooms') as HTMLSelectElement;
+  const channel = document.getElementById('f-channel') as HTMLSelectElement;
+  channel.replaceChildren(...CHANNELS.map((c) => new Option(c.name, c.id)));
+
+  const params = new URLSearchParams(location.search);
+
+  function addDays(iso: string, n: number): string {
+    const d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function renderAges(selected: number[] = []) {
+    const n = Number(children.value);
+    ages.replaceChildren();
+    for (let i = 0; i < n; i++) {
+      const label = document.createElement('label');
+      label.textContent = `Edad niño ${i + 1} `;
+      const sel = document.createElement('select');
+      sel.dataset.age = String(i);
+      for (let a = 0; a <= 17; a++) {
+        const o = document.createElement('option');
+        o.value = String(a);
+        o.textContent = a === 0 ? '< 1' : String(a);
+        if ((selected[i] ?? 6) === a) o.selected = true;
+        sel.append(o);
+      }
+      label.append(sel);
+      ages.append(label);
+    }
+  }
+
+  children.addEventListener('change', () => renderAges());
+  checkin.addEventListener('change', () => {
+    if (!checkout.value || checkout.value <= checkin.value) checkout.value = addDays(checkin.value, 7);
+    checkout.min = addDays(checkin.value, 1);
+  });
+
+  // restore a previous search (results page)
+  if (params.get('rooms')) rooms.value = params.get('rooms')!;
+  if (params.get('channel')) channel.value = params.get('channel')!;
+  const occ = params.get('occupancy');
+  if (occ) {
+    const [a, ...childAges] = occ.split('-').map(Number);
+    adults.value = String(a);
+    children.value = String(childAges.length);
+    renderAges(childAges);
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const childAges = [...ages.querySelectorAll('select')].map((s) => (s as HTMLSelectElement).value);
+    const q = new URLSearchParams({
+      destination: dest.value,
+      checkin: checkin.value,
+      checkout: checkout.value,
+      occupancy: [adults.value, ...childAges].join('-'),
+      rooms: rooms.value,
+      channel: channel.value,
+    });
+    location.href = `/buscar?${q}`;
+  });
+
+  api.destinations()
+    .then((rs) => {
+      dest.replaceChildren(...rs.destinations.map((d) => {
+        const o = document.createElement('option');
+        o.value = String(d.id);
+        o.textContent = `${d.name} · ${d.hotels} hoteles`;
+        return o;
+      }));
+      dest.value = params.get('destination') ?? String(rs.destinations[Math.min(2, rs.destinations.length - 1)].id);
+      checkin.min = rs.firstDate;
+      checkin.max = rs.lastDate;
+      checkout.max = rs.lastDate;
+      checkin.value = params.get('checkin') ?? addDays(rs.firstDate, 180);
+      checkout.value = params.get('checkout') ?? addDays(checkin.value, 7);
+      checkout.min = addDays(checkin.value, 1);
+    })
+    .catch(() => {
+      dest.replaceChildren(new Option('Motor no disponible', ''));
+    });
+</script>

@@ -5,10 +5,13 @@ public enum DiscardReason {
     NONE,
     OUT_OF_HORIZON,
     STOP_SALES,
-    CAPACITY,
+    OCCUPANCY,
+    NO_INVENTORY,
+    PLAN_NOT_SOLD,
+    CLOSED,
     CLOSED_TO_ARRIVAL,
-    MIN_STAY,
-    RELEASE,
-    NO_ALLOTMENT,
+    CLOSED_TO_DEPARTURE,
+    LENGTH_OF_STAY,
+    ADVANCE,
     NOT_FOR_SALE
 }

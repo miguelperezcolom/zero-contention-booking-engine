@@ -18,15 +18,20 @@ public final class MachineInfo {
         var os = (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
         StringBuilder gcs = new StringBuilder();
         for (var gc : ManagementFactory.getGarbageCollectorMXBeans()) {
-            gcs.append(gcs.isEmpty() ? "" : ", ").append(gc.getName());
+            gcs.append(gcs.length() == 0 ? "" : ", ").append(gc.getName());
         }
         return "CPU      : " + cpu() + " (" + Runtime.getRuntime().availableProcessors() + " logical cores)\n"
-                + "RAM      : " + os.getTotalMemorySize() / (1L << 30) + " GiB\n"
+                + "RAM      : " + totalMemory(os) / (1L << 30) + " GiB\n"
                 + "OS       : " + System.getProperty("os.name") + " " + System.getProperty("os.version") + " " + System.getProperty("os.arch") + "\n"
                 + "JVM      : " + rt.getVmName() + " " + rt.getVmVersion() + " (" + System.getProperty("java.vendor") + ")\n"
                 + "GC       : " + gcs + "\n"
                 + "Flags    : " + String.join(" ", rt.getInputArguments()) + "\n"
                 + "Max heap : " + Runtime.getRuntime().maxMemory() / (1L << 20) + " MiB";
+    }
+
+    @SuppressWarnings("deprecation") // getTotalMemorySize() is Java 14+; this builds with --release 11 too
+    private static long totalMemory(com.sun.management.OperatingSystemMXBean os) {
+        return os.getTotalPhysicalMemorySize();
     }
 
     private static String cpu() {

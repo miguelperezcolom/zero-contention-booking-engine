@@ -1,0 +1,177 @@
+---
+import Base from '../layouts/Base.astro';
+import SearchForm from '../components/SearchForm.astro';
+---
+<Base title="Resultados">
+  <div class="wrap" style="padding-top: 84px">
+    <div class="search-card"><SearchForm /></div>
+
+    <div id="speed" class="speed" hidden></div>
+    <div class="toolbar">
+      <h2 id="summary">Buscando…</h2>
+      <label>Ordenar por
+        <select id="sort">
+          <option value="price">Precio</option>
+          <option value="stars">Categoría</option>
+          <option value="name">Nombre</option>
+        </select>
+      </label>
+    </div>
+    <div class="results" id="results">
+      <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+    </div>
+  </div>
+
+  <dialog id="breakdown">
+    <div class="dialog-head">
+      <div>
+        <h3 id="bd-title">Desglose</h3>
+        <div id="bd-sub" class="option"></div>
+      </div>
+      <button class="btn ghost" id="bd-close" type="button">Cerrar</button>
+    </div>
+    <div class="dialog-body" id="bd-body"></div>
+  </dialog>
+
+  <script>
+    import { api, money, offersText, cancellationText, nightsBetween, hotelArt, type AvailableHotel, type AvailableRS } from '../scripts/api';
+
+    const params = new URLSearchParams(location.search);
+    const search = {
+      destination: params.get('destination') ?? '',
+      checkin: params.get('checkin') ?? '',
+      checkout: params.get('checkout') ?? '',
+      occupancy: params.get('occupancy') ?? '2',
+      rooms: params.get('rooms') ?? '1',
+      channel: params.get('channel') ?? '0',
+    };
+    const nights = nightsBetween(search.checkin, search.checkout);
+    const results = document.getElementById('results')!;
+    const summary = document.getElementById('summary')!;
+    const speed = document.getElementById('speed')!;
+    const sort = document.getElementById('sort') as HTMLSelectElement;
+    let hotels: AvailableHotel[] = [];
+
+    function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    function render() {
+      const sorted = [...hotels].sort((a, b) =>
+        sort.value === 'stars' ? b.stars - a.stars || a.bestDeal.total.cents - b.bestDeal.total.cents
+          : sort.value === 'name' ? a.hotelName.localeCompare(b.hotelName, 'es')
+          : a.bestDeal.total.cents - b.bestDeal.total.cents);
+      results.replaceChildren(...sorted.map(card));
+      if (!sorted.length) {
+        results.replaceChildren(el('div', 'empty', 'No hay hoteles disponibles para esas fechas y ocupación. Prueba con otras fechas.'));
+      }
+    }
+
+    function card(h: AvailableHotel) {
+      const d = h.bestDeal;
+      const root = el('article', 'hotel');
+      const pic = el('div', 'pic');
+      pic.style.background = hotelArt(h.hotelId, Number(search.destination));
+      const body = el('div', 'body');
+      body.append(el('div', 'stars', '★'.repeat(h.stars)), el('h3', undefined, h.hotelName),
+        el('div', 'option', `${d.roomName} · ${d.boardName} · Tarifa ${d.planName}`));
+      const tags = el('div');
+      tags.append(el('span', d.refundable ? 'badge ok' : 'badge', d.refundable ? 'Reembolsable' : 'No reembolsable'));
+      if (d.onRequest) tags.append(' ', el('span', 'badge', 'Bajo petición'));
+      const offer = offersText(d.offers);
+      if (offer) tags.append(' ', el('span', 'badge', offer));
+      body.append(tags);
+      const price = el('div', 'price');
+      const btn = el('button', 'btn ghost', 'Ver desglose') as HTMLButtonElement;
+      btn.type = 'button';
+      btn.addEventListener('click', () => openBreakdown(d.rateId));
+      const rooms = Number(search.rooms);
+      price.append(el('div', 'per', `Total ${nights} ${nights === 1 ? 'noche' : 'noches'}${rooms > 1 ? ` · ${rooms} habitaciones` : ''}`),
+        el('div', 'amount', money(d.total)),
+        el('div', 'per', d.tax.cents ? `${money(d.selling)} + ${money(d.tax)} de tasa turística` : 'Impuestos incluidos'),
+        btn);
+      root.append(pic, body, price);
+      return root;
+    }
+
+    async function openBreakdown(rateId: string) {
+      const dialog = document.getElementById('breakdown') as HTMLDialogElement;
+      const bodyEl = document.getElementById('bd-body')!;
+      bodyEl.replaceChildren(el('div', 'skeleton'));
+      dialog.showModal();
+      try {
+        const v = await api.valuation(rateId);
+        document.getElementById('bd-title')!.textContent = v.hotelName;
+        const offers = offersText(v.offers);
+        document.getElementById('bd-sub')!.textContent =
+          `${v.roomName} · ${v.boardName} · Tarifa ${v.planName}${v.rooms > 1 ? ` · ${v.rooms} habitaciones` : ''}${v.extraAdults ? ` · ${v.extraAdults} adulto(s) extra` : ''}${offers ? ' · ' + offers : ''}`;
+        const table = el('table', 'grid');
+        const head = el('thead');
+        const hr = el('tr');
+        ['Noche', 'Base', 'Adultos extra', 'Niños', 'Oferta', 'Suplementos', 'Total noche'].forEach((t) => hr.append(el('th', undefined, t)));
+        head.append(hr);
+        const tbody = el('tbody');
+        for (const n of v.nights) {
+          const tr = el('tr');
+          const date = new Date(n.date + 'T00:00:00Z').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+          [date, money(n.base), money(n.extraAdultsAmount), money(n.children), money(n.offer), money(n.packages), money(n.nightTotal)]
+            .forEach((t) => tr.append(el('td', undefined, t)));
+          tbody.append(tr);
+        }
+        const foot = el('tfoot');
+        const line = (label: string, amount: string) => {
+          const tr = el('tr');
+          tr.append(el('td', undefined, label));
+          for (let k = 0; k < 5; k++) tr.append(el('td'));
+          tr.append(el('td', undefined, amount));
+          foot.append(tr);
+        };
+        if (v.stayOffer.cents) line('Oferta por estancia', money(v.stayOffer));
+        if (v.stayPackages.cents) line('Suplementos por estancia', money(v.stayPackages));
+        if (v.markup.cents) line('Margen del canal', money(v.markup));
+        line('Precio', money(v.selling));
+        if (v.tax.cents) line('Tasa turística', money(v.tax));
+        line('Total', money(v.total));
+        table.append(head, tbody, foot);
+        bodyEl.replaceChildren(table, el('p', 'note', cancellationText(v.cancellation, v.refundable)), el('p', 'note',
+          'Cada noche se redondea para mostrarla; el total se calcula exacto y se redondea una sola vez, así que puede diferir en un céntimo de la suma de las noches.'));
+      } catch (e) {
+        bodyEl.replaceChildren(el('div', 'error', `No se pudo valorar: ${(e as Error).message}`));
+      }
+    }
+
+    document.getElementById('bd-close')!.addEventListener('click', () =>
+      (document.getElementById('breakdown') as HTMLDialogElement).close());
+    sort.addEventListener('change', render);
+
+    function showSpeed(rs: AvailableRS, roundTripMs: number) {
+      const micros = rs.meta.computeNanos / 1000;
+      speed.hidden = false;
+      speed.replaceChildren(
+        '⚡ ', el('strong', undefined, `${rs.meta.hotelsEvaluated} hoteles`),
+        ' evaluados en ', el('strong', undefined, `${micros.toLocaleString('es-ES', { maximumFractionDigits: 1 })} µs`),
+        ` de cálculo · ${roundTripMs.toLocaleString('es-ES', { maximumFractionDigits: 0 })} ms ida y vuelta desde tu navegador`);
+    }
+
+    if (!search.destination || !search.checkin || !search.checkout) {
+      summary.textContent = 'Elige destino y fechas';
+      results.replaceChildren();
+    } else {
+      const t0 = performance.now();
+      api.available(search)
+        .then((rs) => {
+          showSpeed(rs, performance.now() - t0);
+          hotels = rs.hotels;
+          summary.textContent = `${rs.meta.hotelsAvailable} de ${rs.meta.hotelsEvaluated} hoteles disponibles · ${nights} noches`;
+          render();
+        })
+        .catch((e: Error) => {
+          summary.textContent = 'Sin resultados';
+          results.replaceChildren(el('div', 'error', `No se pudo buscar: ${e.message}`));
+        });
+    }
+  </script>
+</Base>

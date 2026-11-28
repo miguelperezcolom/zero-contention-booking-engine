@@ -1,0 +1,117 @@
+// Client for the search node (easytravelapi v2 draft, see docs/api/easytravelapi-v2.md).
+
+export const API_BASE: string = (import.meta.env.PUBLIC_API_BASE as string | undefined) ?? 'http://localhost:8080';
+
+export interface Money { cents: number; amount: number; currency: string; }
+export interface Offer {
+  type: 'EARLY_BOOKING' | 'LONG_STAY' | 'LAST_MINUTE' | 'FREE_NIGHTS' | 'OTHER';
+  effect: 'PERCENT' | 'FREE_NIGHTS' | 'FIXED_PER_NIGHT' | 'FIXED_PER_STAY';
+  value: number;
+}
+export interface CancellationTier { deadlineFrom: 'ARRIVAL' | 'BOOKING' | 'ABSOLUTE'; days: number; basis: 'NIGHTS' | 'PERCENT' | 'FLAT' | 'FULL'; value: number; }
+
+export interface Destination { id: number; name: string; hotels: number; }
+export interface DestinationsRS { destinations: Destination[]; firstDate: string; lastDate: string; }
+
+export interface BestDeal {
+  rateId: string; planId: number; planName: string; roomId: string; roomName: string; boardId: string; boardName: string;
+  net: Money; selling: Money; tax: Money; total: Money; refundable: boolean; onRequest: boolean; offers: Offer[];
+}
+export interface AvailableHotel { hotelId: number; hotelName: string; stars: number; bestDeal: BestDeal; }
+export interface AvailableRS {
+  hotels: AvailableHotel[];
+  minPrice?: Money; maxPrice?: Money;
+  meta: { hotelsEvaluated: number; hotelsAvailable: number; computeNanos: number };
+}
+
+export interface NightLine { date: string; base: Money; extraAdultsAmount: Money; children: Money; offer: Money; packages: Money; nightTotal: Money; }
+export interface ValuationRS {
+  rateId: string; hotelId: number; hotelName: string; planId: number; planName: string; roomId: string; roomName: string;
+  boardId: string; boardName: string; rooms: number; extraAdults: number; refundable: boolean; onRequest: boolean;
+  offers: Offer[]; nights: NightLine[]; stayOffer: Money; stayPackages: Money; net: Money; markup: Money;
+  selling: Money; tax: Money; total: Money; cancellation: CancellationTier[];
+}
+
+export interface SearchParams { destination: string; checkin: string; checkout: string; occupancy: string; rooms: string; channel: string; }
+
+export const CHANNELS = [
+  { id: '0', name: 'Web' },
+  { id: '1', name: 'App móvil' },
+  { id: '2', name: 'Agencia online' },
+  { id: '3', name: 'Mayorista (B2B)' },
+];
+
+async function get<T>(path: string): Promise<T> {
+  const rs = await fetch(API_BASE + path);
+  const body = await rs.json().catch(() => ({}));
+  if (!rs.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${rs.status}`);
+  return body as T;
+}
+
+export const api = {
+  destinations: () => get<DestinationsRS>('/v2/destinations'),
+  available: (p: SearchParams) =>
+    get<AvailableRS>(`/v2/hotel/available?${new URLSearchParams({ ...p }).toString()}`),
+  valuation: (rateId: string) => get<ValuationRS>(`/v2/hotel/valuation?rateId=${encodeURIComponent(rateId)}`),
+};
+
+const eur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+/** Formats from integer cents: the browser never does money arithmetic in floating point. */
+export function money(m: Money | number): string {
+  const cents = typeof m === 'number' ? m : m.cents;
+  const sign = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  // Intl formats an exact decimal string (ES2023), so no float ever touches the amount
+  const exact = `${sign}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+  return eur.format(exact as unknown as number);
+}
+
+const OFFER_LABELS: Record<Offer['type'], string> = {
+  EARLY_BOOKING: 'Reserva anticipada',
+  LONG_STAY: 'Larga estancia',
+  LAST_MINUTE: 'Última hora',
+  FREE_NIGHTS: 'Noches gratis',
+  OTHER: 'Oferta',
+};
+
+export function offerText(o: Offer): string {
+  const label = OFFER_LABELS[o.type];
+  switch (o.effect) {
+    case 'PERCENT': return `${label} −${(o.value / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} %`;
+    case 'FREE_NIGHTS': return label;
+    case 'FIXED_PER_NIGHT': return `${label} −${money(o.value)}/noche`;
+    default: return `${label} −${money(o.value)}`;
+  }
+}
+
+export function offersText(offers: Offer[]): string | null {
+  return offers.length ? offers.map(offerText).join(' + ') : null;
+}
+
+export function cancellationText(tiers: CancellationTier[], refundable: boolean): string {
+  if (!refundable) return 'No reembolsable: la cancelación cuesta el total desde la reserva.';
+  if (!tiers.length) return 'Cancelación gratuita.';
+  return tiers.map((t) => {
+    const when = t.deadlineFrom === 'ARRIVAL' ? `menos de ${t.days} días antes de la llegada`
+      : t.deadlineFrom === 'BOOKING' ? `desde ${t.days} días después de reservar` : 'desde la fecha indicada';
+    const cost = t.basis === 'NIGHTS' ? `${t.value} noche(s)` : t.basis === 'PERCENT' ? `${t.value / 100} %`
+      : t.basis === 'FLAT' ? money(t.value) : 'el total';
+    return `Cancelar ${when}: ${cost}.`;
+  }).join(' ');
+}
+
+export function nightsBetween(checkin: string, checkout: string): number {
+  return Math.round((Date.parse(checkout) - Date.parse(checkin)) / 86_400_000);
+}
+
+/** Deterministic illustration per hotel: a gradient whose palette depends on the destination kind. */
+export function hotelArt(hotelId: number, destinationId: number): string {
+  const palettes = [
+    ['#0f4c5c', '#5fa8d3', '#f4d58d'], // beach
+    ['#3d405b', '#81b29a', '#f2cc8f'], // city
+    ['#1d3557', '#a8dadc', '#f1faee'], // ski
+  ];
+  const [a, b, c] = palettes[destinationId % 3];
+  const angle = (hotelId * 47) % 360;
+  return `linear-gradient(${angle}deg, ${a}, ${b} 60%, ${c})`;
+}
