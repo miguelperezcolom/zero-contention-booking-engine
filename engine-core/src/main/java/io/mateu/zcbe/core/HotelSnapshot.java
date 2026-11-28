@@ -141,4 +141,67 @@ public final class HotelSnapshot {
         }
         return -1;
     }
+
+    // ---------------------------------------------------------------- introspection (never in the hot path)
+
+    /**
+     * Retained size of this snapshot in bytes, computed analytically for HotSpot with compressed
+     * oops and compressed class pointers: 12-byte object header, 16-byte array header, 8-byte
+     * alignment. With {@code -XX:+UseCompactObjectHeaders} the real size is slightly smaller.
+     */
+    public long footprintBytes() {
+        long shell = align(12 + 7 * 4 + 25 * 4);
+        return shell
+                + array(maxAdults.length, 1) + array(maxChildren.length, 1)
+                + array(maxOccupancy.length, 1) + array(includedAdults.length, 1)
+                + array(rate.length, 4) + array(extraAdult.length, 4)
+                + array(allotment.length, 2) + array(minStay.length, 1) + array(release.length, 1)
+                + array(closedToArrival.length, 8) + array(stopSales.length, 8)
+                + array(bandFromAge.length, 1) + array(bandToAge.length, 1) + array(bandBp.length, 2)
+                + array(offerType.length, 1) + array(offerThreshold.length, 2) + array(offerBp.length, 2)
+                + array(offerArrivalFrom.length, 4) + array(offerArrivalTo.length, 4);
+    }
+
+    private static long array(int length, int elementBytes) {
+        return align(16L + (long) length * elementBytes);
+    }
+
+    private static long align(long bytes) {
+        return (bytes + 7) & ~7L;
+    }
+
+    /** Hash of the whole content: equal snapshots have equal hashes. For reproducibility checks. */
+    public long contentHash() {
+        long h = 1125899906842597L;
+        h = mix(h, hotelId);
+        h = mix(h, destinationId);
+        h = mix(h, firstDay);
+        h = mix(h, days);
+        h = mix(h, rooms);
+        h = mix(h, boards);
+        h = mix(h, java.util.Arrays.hashCode(maxAdults));
+        h = mix(h, java.util.Arrays.hashCode(maxChildren));
+        h = mix(h, java.util.Arrays.hashCode(maxOccupancy));
+        h = mix(h, java.util.Arrays.hashCode(includedAdults));
+        h = mix(h, java.util.Arrays.hashCode(rate));
+        h = mix(h, java.util.Arrays.hashCode(extraAdult));
+        h = mix(h, java.util.Arrays.hashCode(allotment));
+        h = mix(h, java.util.Arrays.hashCode(minStay));
+        h = mix(h, java.util.Arrays.hashCode(release));
+        h = mix(h, java.util.Arrays.hashCode(closedToArrival));
+        h = mix(h, java.util.Arrays.hashCode(stopSales));
+        h = mix(h, java.util.Arrays.hashCode(bandFromAge));
+        h = mix(h, java.util.Arrays.hashCode(bandToAge));
+        h = mix(h, java.util.Arrays.hashCode(bandBp));
+        h = mix(h, java.util.Arrays.hashCode(offerType));
+        h = mix(h, java.util.Arrays.hashCode(offerThreshold));
+        h = mix(h, java.util.Arrays.hashCode(offerBp));
+        h = mix(h, java.util.Arrays.hashCode(offerArrivalFrom));
+        h = mix(h, java.util.Arrays.hashCode(offerArrivalTo));
+        return h;
+    }
+
+    private static long mix(long h, int v) {
+        return (h ^ v) * 0x100000001B3L;
+    }
 }
