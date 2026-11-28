@@ -10,6 +10,7 @@ import io.mateu.zcbe.projection.HotelProjector;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * not, and an invalid tariff never touches the write model.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)   // commits changes: later classes get a fresh seed
 class TariffServiceTest {
 
     static final DatasetSpec SPEC = SyntheticSeed.spec("10");
