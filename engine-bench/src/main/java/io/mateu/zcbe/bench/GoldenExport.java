@@ -18,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Golden data for the ports of the engine to other languages (ports/README.md): the benchmark
@@ -38,6 +40,8 @@ import java.nio.file.Paths;
  *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable
  *       — one line per available hotel, in result order.</li>
  * </ul>
+ * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
+ * in destinations 100+, requests with the next ids): rules the synthetic data does not exercise.
  */
 public final class GoldenExport {
 
@@ -51,7 +55,14 @@ public final class GoldenExport {
         Path out = Paths.get(args.length > 0 ? args[0] : "ports/golden");
         int[] sizes = args.length > 1 ? parse(args[1]) : new int[]{10, 100, 1000};
         DatasetSpec spec = DatasetSpec.benchmark(sizes);
-        Catalog catalog = SyntheticCatalog.generate(spec);
+        Catalog synthetic = SyntheticCatalog.generate(spec);
+        GoldenEdgeCases edge = new GoldenEdgeCases();
+        List<HotelSnapshot> all = new ArrayList<>();
+        for (int i = 0; i < synthetic.size(); i++) {
+            all.add(synthetic.hotel(i));
+        }
+        all.addAll(edge.hotels);                        // after the synthetic ones: their indexes do not move
+        Catalog catalog = new Catalog(all);
 
         Path dir = out.resolve("catalog");
         Files.createDirectories(dir);
@@ -76,29 +87,36 @@ public final class GoldenExport {
                 for (int nights : NIGHTS) {
                     for (Occupancy occupancy : Occupancy.values()) {
                         for (SearchRequest req : RequestMix.generate(spec, d, nights, occupancy, PER_COMBINATION)) {
-                            StringBuilder ages = new StringBuilder();
-                            for (int c = 0; c < req.childCount(); c++) {
-                                ages.append(c == 0 ? "" : ";").append(req.childAge(c));
-                            }
-                            requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
-                                    + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
-                                    + req.channel() + "," + req.market());
-                            int found = engine.search(req, result);
-                            for (int i = 0; i < found; i++) {
-                                expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
-                                        + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
-                                        + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
-                                        + "," + (result.refundable(i) ? 1 : 0));
-                                lines++;
-                            }
-                            id++;
+                            lines += export(engine, req, id++, result, requests, expected);
                         }
                     }
                 }
             }
+            for (SearchRequest req : edge.requests) {   // edge cases last: the synthetic part stays byte-identical
+                lines += export(engine, req, id++, result, requests, expected);
+            }
         }
-        System.out.println("golden data in " + out + ": " + catalog.size() + " hotels, " + id + " requests, "
-                + lines + " expected results");
+        System.out.println("golden data in " + out + ": " + catalog.size() + " hotels (" + edge.hotels.size()
+                + " edge cases), " + id + " requests (" + edge.requests.size() + " edge cases), " + lines + " expected results");
+    }
+
+    private static int export(SearchEngine engine, SearchRequest req, int id, SearchResult result, PrintWriter requests,
+                              PrintWriter expected) {
+        StringBuilder ages = new StringBuilder();
+        for (int c = 0; c < req.childCount(); c++) {
+            ages.append(c == 0 ? "" : ";").append(req.childAge(c));
+        }
+        requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
+                + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
+                + req.channel() + "," + req.market());
+        int found = engine.search(req, result);
+        for (int i = 0; i < found; i++) {
+            expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
+                    + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
+                    + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
+                    + "," + (result.refundable(i) ? 1 : 0));
+        }
+        return found;
     }
 
     private static PrintWriter writer(Path p) throws IOException {
