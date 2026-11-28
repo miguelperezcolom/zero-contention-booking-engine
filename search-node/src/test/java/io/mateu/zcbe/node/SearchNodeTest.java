@@ -27,6 +27,7 @@ class SearchNodeTest {
 
     @BeforeAll
     static void start() throws Exception {
+        System.setProperty("zcbe.maxRepeat", "5");
         node = new SearchNode(DatasetSpec.benchmark(10, 50));
         server = node.start(0, 2);
         base = "http://localhost:" + server.getAddress().getPort();
@@ -58,6 +59,23 @@ class SearchNodeTest {
             assertTrue(rs.body().contains("\"hotelId\":" + expected.hotelId(i) + ","), "hotel " + expected.hotelId(i));
             assertTrue(rs.body().contains("\"total\":{\"cents\":" + expected.totalCents(i) + ","), "total of hotel " + expected.hotelId(i));
         }
+    }
+
+    @Test
+    void repeatReportsTheWarmComputeTimeAndIsCapped() throws Exception {
+        String q = "/v2/hotel/available?destination=1&checkin=2027-07-10&checkout=2027-07-17&occupancy=2&bookingDate=2027-03-01";
+        HttpResponse<String> once = get(q);
+        assertFalse(once.body().contains("warmComputeNanos"), once.body());
+        HttpResponse<String> rs = get(q + "&repeat=50");
+        assertEquals(200, rs.statusCode(), rs.body());
+        assertTrue(rs.body().contains("\"repeat\":5,\"warmComputeNanos\":"), rs.body());
+        // same hotels and prices as a single search
+        assertEquals(once.body().replaceAll(",\"meta\".*", ""), rs.body().replaceAll(",\"meta\".*", ""));
+    }
+
+    @Test
+    void warmUpSearchesEveryDestination() {
+        assertTrue(node.warmUp(50_000_000L) > 0);
     }
 
     @Test

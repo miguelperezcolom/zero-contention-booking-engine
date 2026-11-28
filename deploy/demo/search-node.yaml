@@ -11,6 +11,11 @@
 # Protection: CPU limit 1 core, memory limit 1 GiB (heap 512 MB; the catalog takes ~220 MB),
 # 2 worker threads behind a bounded queue (64) that answers 503 past saturation, pages capped at
 # 100 hotels, 20 requests/s per client (429).
+#
+# Latency: the heap is pre-touched on 2 MB transparent huge pages (fewer TLB misses when a lone search
+# reads the catalog with cold caches), the search is JIT-compiled before the pod is ready (5 s of
+# warm-up searches), and `&repeat=N` (max 5) reports the back-to-back cost next to the cold one.
+# See docs/results/JOURNAL.md, "Public demo node · why computeNanos is above JMH".
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -47,15 +52,17 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: search-node
-          image: miguelperezcolom/zcbe-search-node:0.1.2
+          image: miguelperezcolom/zcbe-search-node:0.1.3
           ports:
             - name: http
               containerPort: 8080
           env:
             - name: JAVA_OPTS
               value: >-
-                -Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
+                -Xms512m -Xmx512m -XX:+AlwaysPreTouch -XX:+UseTransparentHugePages
+                -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
                 -Dzcbe.threads=2 -Dzcbe.queue=64 -Dzcbe.maxLimit=100 -Dzcbe.rateLimit=20
+                -Dzcbe.maxRepeat=5 -Dzcbe.warmup=5
           resources:
             requests:
               cpu: "500m"

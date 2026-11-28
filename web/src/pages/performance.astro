@@ -48,11 +48,11 @@ import Base from '../layouts/Base.astro';
           <tr>
             <th>Destination</th><th>Hotels evaluated</th><th>Available</th>
             <th>Compute (median)</th><th>p90</th><th>Minimum</th><th>Per hotel</th>
-            <th>Round trip (median)</th><th></th>
+            <th>Back to back (median)</th><th>Round trip (median)</th><th></th>
           </tr>
         </thead>
         <tbody id="b-rows">
-          <tr><td colspan="9" class="note">Press “Measure”.</td></tr>
+          <tr><td colspan="10" class="note">Press “Measure”.</td></tr>
         </tbody>
       </table>
     </div>
@@ -62,7 +62,12 @@ import Base from '../layouts/Base.astro';
         <strong>How to read it.</strong> “Compute” is the time measured inside the node around the search:
         evaluating the hotels and picking the cheapest option at each one. “Round trip” is measured by your
         browser and includes the network to the server and the website's proxy, so almost all of it is distance,
-        not engine. The first two searches of each destination are discarded as warm-up. The node behind this demo
+        not engine. The first two searches of each destination are discarded as warm-up.
+        “Back to back” is the same search run again at once on the server (the node runs each search five
+        times and reports the first one as “Compute” and the median of the other four): a lone search, seconds
+        after the previous one, finds the CPU caches full of other work and has to bring the hotels' data back
+        from memory, while a search right after another finds them hot. Benchmarks that run searches in a loop
+        measure the second figure; a quiet site serves the first. The node behind this demo
         is a container limited to 1 core of a small shared virtual machine, with 2 threads and a bounded queue:
         if many people measure at once you will see 503 or 429 responses and worse times. To measure for real,
         clone the repository and run the benchmarks on your own machine.
@@ -118,7 +123,7 @@ import Base from '../layouts/Base.astro';
       const span = Math.max(1, Math.round((Date.parse(lastDate) - Date.parse(firstDate)) / 86_400_000) - nights - 1);
       const checkin = addDays(firstDate, Math.floor(Math.random() * span));
       const params = new URLSearchParams({
-        destination: String(d.id), checkin, checkout: addDays(checkin, nights), occupancy: occ.value, limit: '1',
+        destination: String(d.id), checkin, checkout: addDays(checkin, nights), occupancy: occ.value, limit: '1', repeat: '5',
       });
       for (let attempt = 0; attempt < 4; attempt++) {
         const t0 = performance.now();
@@ -127,12 +132,12 @@ import Base from '../layouts/Base.astro';
         if (rs.status === 429 || rs.status === 503) { await sleep(1000); continue; }
         const body = await rs.json();
         if (!rs.ok) throw new Error(body.error ?? `HTTP ${rs.status}`);
-        return { rtt, compute: body.meta.computeNanos as number, evaluated: body.meta.hotelsEvaluated as number, available: body.meta.hotelsAvailable as number };
+        return { rtt, compute: body.meta.computeNanos as number, warm: (body.meta.warmComputeNanos ?? 0) as number, evaluated: body.meta.hotelsEvaluated as number, available: body.meta.hotelsAvailable as number };
       }
       throw new Error('the server is saturated, try again in a moment');
     }
 
-    type Row = { d: Destination; compute: number[]; rtt: number[]; evaluated: number; available: number[] };
+    type Row = { d: Destination; compute: number[]; warm: number[]; rtt: number[]; evaluated: number; available: number[] };
 
     function render(results: Row[]) {
       const medians = results.map((r) => r.compute.length ? quantile([...r.compute].sort((a, b) => a - b), 0.5) : 0);
@@ -141,6 +146,7 @@ import Base from '../layouts/Base.astro';
         const tr = el('tr');
         const c = [...r.compute].sort((a, b) => a - b);
         const t = [...r.rtt].sort((a, b) => a - b);
+        const wm = r.warm.filter((x) => x > 0).sort((a, b) => a - b);
         const avail = r.available.length ? Math.round(r.available.reduce((a, b) => a + b, 0) / r.available.length) : 0;
         const bar = el('div', 'bar');
         bar.style.width = `${(100 * medians[i]) / top}%`;
@@ -154,6 +160,7 @@ import Base from '../layouts/Base.astro';
           el('td', undefined, c.length ? micros(quantile(c, 0.9)) : '…'),
           el('td', undefined, c.length ? micros(c[0]) : '…'),
           el('td', undefined, c.length ? `${fmt(medians[i] / Math.max(1, r.evaluated))} ns` : '…'),
+          el('td', undefined, wm.length ? micros(quantile(wm, 0.5)) : c.length ? '—' : '…'),
           el('td', undefined, t.length ? `${fmt(quantile(t, 0.5))} ms` : '…'),
           barCell,
         );
@@ -165,7 +172,7 @@ import Base from '../layouts/Base.astro';
       go.disabled = true;
       const n = Number(runs.value);
       const nights = Number(nightsSel.value);
-      const results: Row[] = chosen().map((d) => ({ d, compute: [], rtt: [], evaluated: 0, available: [] }));
+      const results: Row[] = chosen().map((d) => ({ d, compute: [], warm: [], rtt: [], evaluated: 0, available: [] }));
       render(results);
       try {
         // round-robin, so a moment of noise on the server hits every destination alike
@@ -176,6 +183,7 @@ import Base from '../layouts/Base.astro';
             r.evaluated = s.evaluated;
             if (k >= WARMUP) {
               r.compute.push(s.compute);
+              r.warm.push(s.warm);
               r.rtt.push(s.rtt);
               r.available.push(s.available);
             }
