@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  java:
+    name: Java engine, backoffice, search node
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build and test
+        run: mvn -B -q clean install
+      - name: Engine core builds for Java 11 (Raspberry Pi profile)
+        run: mvn -B -q -Ppi -pl engine-core clean package
+      - name: Golden data for the ports
+        run: java -cp engine-bench/target/benchmarks.jar io.mateu.zcbe.bench.GoldenExport ports/golden
+      - uses: actions/upload-artifact@v4
+        with:
+          name: golden
+          path: ports/golden
+          retention-days: 3
+
+  go:
+    name: Go port, golden test
+    needs: java
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden
+          path: ports/golden
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ports/go/go.mod
+      - run: go test ./...
+        working-directory: ports/go
+
+  rust:
+    name: Rust port, golden test
+    needs: java
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden
+          path: ports/golden
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release
+        working-directory: ports/rust
+
+  c:
+    name: C port, golden test and sanitizers
+    needs: java
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden
+          path: ports/golden
+      - run: make test
+        working-directory: ports/c

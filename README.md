@@ -1,5 +1,7 @@
 # Zero-contention booking engine
 
+[![CI](https://github.com/miguelperezcolom/zero-contention-booking-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/miguelperezcolom/zero-contention-booking-engine/actions/workflows/ci.yml)
+
 A hotel availability and pricing engine built to test one thesis: **most of the cost of a hotel
 search is contention, not computation.** Remove the network, the database and the locks from the
 search path, keep everything a search needs in the memory of one process, and a single CPU core
