@@ -2,6 +2,7 @@ package io.mateu.zcbe.backoffice.inventory;
 
 import io.mateu.zcbe.core.InventoryMode;
 import io.mateu.zcbe.core.Limits;
+import io.mateu.zcbe.backoffice.events.ContractEvents;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,9 +37,17 @@ public class InventoryCalendar {
     private static final String ALL = "*";
 
     private final JdbcTemplate jdbc;
+    private final ContractEvents events;
 
-    public InventoryCalendar(JdbcTemplate jdbc) {
+    public InventoryCalendar(JdbcTemplate jdbc, ContractEvents events) {
         this.jdbc = jdbc;
+        this.events = events;
+    }
+
+    /** In the same transaction as the edit: the new inventory goes to the search nodes (outbox). */
+    private void changed(long hotelId) {
+        Long version = jdbc.queryForObject("select contract_version from hotel where id = ?", Long.class, hotelId);
+        events.inventoryChanged(hotelId, version == null ? 0 : version);
     }
 
     /** Per-day inventory of a hotel over {@code [from, to]} (both inclusive). */
@@ -131,6 +140,7 @@ public class InventoryCalendar {
         for (String code : targets(hotelId, room)) {
             rewriteOverriding("allotment_period", "units", hotelId, code, from, to, units);
         }
+        changed(hotelId);
     }
 
     /** Sets the inventory mode of a room ({@code '*'} = every room) on {@code [from, to]}. */
@@ -140,6 +150,7 @@ public class InventoryCalendar {
         for (String code : targets(hotelId, room)) {
             rewriteOverriding("inventory_mode_period", "mode", hotelId, code, from, to, mode.ordinal());
         }
+        changed(hotelId);
     }
 
     /** Stops or reopens the sales of a room ({@code '*'} = every room) on {@code [from, to]}. */
@@ -160,6 +171,7 @@ public class InventoryCalendar {
         for (String code : targets(hotelId, room)) {
             rewriteUnion("room_stop_sales", hotelId, code, from, to, stopped);
         }
+        changed(hotelId);
     }
 
     /** Stops or reopens the whole hotel on {@code [from, to]}. */
@@ -167,6 +179,7 @@ public class InventoryCalendar {
     public void setHotelStop(long hotelId, LocalDate from, LocalDate to, boolean stopped) {
         checkRange(from, to);
         rewriteUnion("stop_sales", hotelId, null, from, to, stopped);
+        changed(hotelId);
     }
 
     // ================================================================ rewriting

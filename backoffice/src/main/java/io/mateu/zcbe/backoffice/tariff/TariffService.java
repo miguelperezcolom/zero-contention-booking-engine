@@ -1,5 +1,6 @@
 package io.mateu.zcbe.backoffice.tariff;
 
+import io.mateu.zcbe.backoffice.events.ContractEvents;
 import io.mateu.zcbe.backoffice.persistence.ContractRepository;
 import io.mateu.zcbe.backoffice.tariff.Tariff.AdultFactor;
 import io.mateu.zcbe.backoffice.tariff.Tariff.ChildSupplement;
@@ -55,16 +56,18 @@ public class TariffService {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final ContractRepository contracts;
+    private final ContractEvents events;
     private final JsonMapper json = JsonMapper.builder().build();
     private final LocalDate horizonFrom;
     private final int horizonDays;
 
-    public TariffService(JdbcTemplate jdbc, TransactionTemplate tx, ContractRepository contracts,
+    public TariffService(JdbcTemplate jdbc, TransactionTemplate tx, ContractRepository contracts, ContractEvents events,
                          @Value("${zcbe.horizon.from:2027-01-01}") String horizonFrom,
                          @Value("${zcbe.horizon.days:365}") int horizonDays) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.contracts = contracts;
+        this.events = events;
         this.horizonFrom = LocalDate.parse(horizonFrom);
         this.horizonDays = horizonDays;
     }
@@ -134,6 +137,7 @@ public class TariffService {
             }
             if (publish) {
                 jdbc.update("update hotel set contract_version = ? where id = ?", version, t.getHotelId());
+                events.contractPublished(t.getHotelId(), version);   // outbox: the search nodes get the new snapshot
                 jdbc.update("delete from tariff_draft where rate_plan_id = ?", t.getRatePlanId());
             } else {
                 status.setRollbackOnly();

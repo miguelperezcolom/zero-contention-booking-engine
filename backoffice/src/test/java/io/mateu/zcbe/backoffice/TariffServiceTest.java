@@ -44,6 +44,11 @@ class TariffServiceTest {
         return jdbc.queryForObject("select contract_version from hotel where id = ?", Long.class, hotel);
     }
 
+    long outbox(long hotel) {
+        return jdbc.queryForObject("select count(*) from event_outbox where hotel_id = ? and topic = 'zcbe.snapshots'",
+                Long.class, hotel);
+    }
+
     List<Long> plansOf(long hotel) {
         return jdbc.queryForList("select id from rate_plan where hotel_id = ? order by idx", Long.class, hotel);
     }
@@ -79,12 +84,16 @@ class TariffServiceTest {
         assertEquals(before, hash(hotel));
 
         // validating does not write either
+        long queued = outbox(hotel);
         assertTrue(tariffs.validate(t).ok());
         assertEquals(before, hash(hotel));
+        assertEquals(queued, outbox(hotel), "drafts and validation send nothing");
 
         long v = version(hotel);
+        long events = outbox(hotel);
         Report r = tariffs.publish(t);
         assertTrue(r.ok(), r.errors().toString());
+        assertEquals(events + 1, outbox(hotel), "publishing sends the new snapshot to the search nodes");
         assertEquals(v + 1, version(hotel));
         assertEquals(v + 1, r.version());
         assertNotEquals(before, hash(hotel));
