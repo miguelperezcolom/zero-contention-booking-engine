@@ -6,6 +6,15 @@
 [build.environment]
   NODE_VERSION = "22"
 
+# TEST bookings (phase 5): /api/booking/* goes to the write side's public booking API, which routes only
+# /v2/hotel/prebook, release, book, booking and cancel (deploy/demo/write-side.yaml). It must come before
+# /api/* (the first matching rule wins).
+[[redirects]]
+  from = "/api/booking/*"
+  to = "https://zcbe-booking.ec1.mateu.io/:splat"
+  status = 200
+  force = true
+
 # The browser only talks HTTPS to this site: /api/* is proxied (status 200 = rewrite, not redirect)
 # to the search node on the Kubernetes cluster. No CORS, no mixed content.
 [[redirects]]

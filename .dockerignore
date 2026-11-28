@@ -1,0 +1,5 @@
+# Images are built from the repository root (deploy/demo/*.Dockerfile) out of jars Maven already built:
+# send only those to the builder.
+*
+!search-node/target/search-node.jar
+!backoffice/target/backoffice-*.jar
