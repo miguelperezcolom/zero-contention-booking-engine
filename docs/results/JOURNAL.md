@@ -1144,3 +1144,24 @@ Raw per-run summaries: `docs/results/shard/results.jsonl` (one JSON line per veg
 `SearchNode`/`CatalogFeed`, `ShardMap` (~230 with the nginx writer), `Router` (~270),
 `SyntheticPublisher` (bench tool, ~110). engine-core untouched. One API-visible change: the
 `rateId` carries the hotel id (equal to the old index for the full synthetic catalogue).
+
+## 2026-11-28 · Public demo with test bookings · deployed (Hetzner cx23, Cloudfleet)
+Write side applied once the sharding benchmark freed the nodes: `deploy/demo/write-side.yaml`
+(Postgres, Kafka, EventConductor orchestrator 2.42.1 running natively on amd64, backoffice
+0.1.0) and the search node 0.1.4 fed by Kafka (`deploy/demo/search-node.yaml`).
+
+- First backoffice start failed (Flyway before Postgres was ready); Kubernetes restarted it.
+- Seed of 1,660 hotels on a cx23: **421 s**; republish of all snapshots: **141 s**. The nightly reset
+  CronJob allows 15 minutes: it fits, with less margin than the local estimate suggested.
+- Search node bootstrap from the compacted topics: **1,660 hotels from 1,660 records in 5.3 s**
+  (ready in 6.8 s), no database involved.
+
+End to end through the public URLs (from the laptop, one run each): search → prebook (HELD, `"test":
+true`, notice) 748 ms round trip → book `TEST-MRFXRW` → **CONFIRMED within 1 s** (saga on the native
+orchestrator, versus 0.4 s to 9 s under emulation on the laptop) → cancel → CANCELLED with the
+non-refundable fee. Second run `TEST-9TK3KQ`: same. From the internet, `/`, `/api/events/*`,
+`/api/admin/reset`, `/actuator/health` and the backoffice UI on the booking host return 404.
+
+Observed once, not reproduced: the response body of the first cancel of `TEST-MRFXRW` failed JSON
+parsing (a control character around offset 1,130); the same booking read again, the idempotent
+second cancel and a full second run were all valid JSON. Kept here in case it shows up again.

@@ -16,8 +16,9 @@ What numbers does yours deliver? Everything here is reproducible.
 
 **Try it:** [zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) (a demo hotel site on a live
 search node) and [the engine in your browser](https://zcbe-demo.netlify.app/try-in-your-browser/)
-(the Rust port compiled to WebAssembly, no server involved). Hotels, prices and any bookings in the
-demo are fictional test data: nothing is ever reserved or charged.
+(the Rust port compiled to WebAssembly, no server involved). You can also make a **test booking** on
+the demo (hold, book, cancel) and watch the room leave the search results. Hotels, prices and
+bookings are fictional test data: nothing is ever reserved or charged, and the demo resets nightly.
 
 ## How it works
 
