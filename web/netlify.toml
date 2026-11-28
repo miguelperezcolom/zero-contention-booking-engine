@@ -14,6 +14,19 @@
   status = 200
   force = true
 
+# Old Spanish routes (links shared before the site was translated): permanent redirects, query kept.
+[[redirects]]
+  from = "/buscar"
+  to = "/search"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/rendimiento"
+  to = "/performance"
+  status = 301
+  force = true
+
 [[headers]]
   for = "/_astro/*"
   [headers.values]

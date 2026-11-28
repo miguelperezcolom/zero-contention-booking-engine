@@ -4,45 +4,45 @@ import Base from '../layouts/Base.astro';
 // Contract (see web/README.md): drop the wasm package into web/public/wasm/ together with a
 // manifest.json; this page finds it at runtime, so no code change is needed when it arrives.
 ---
-<Base title="Pruébalo en tu navegador">
+<Base title="Try it in your browser">
   <div class="wrap page">
-    <h1>El motor, en tu navegador</h1>
+    <h1>The engine, in your browser</h1>
     <p class="lead">
-      La misma búsqueda, compilada a WebAssembly y ejecutándose en tu máquina: el catálogo sintético se carga
-      en la memoria de esta pestaña y cada búsqueda evalúa todos los hoteles del destino sin salir de ella.
-      Sin servidor y sin red: lo que mides es tu CPU.
+      The same search, compiled to WebAssembly and running on your machine: the synthetic catalog is loaded
+      into this tab's memory and every search evaluates every hotel in the destination without leaving it.
+      No server and no network: what you measure is your CPU.
     </p>
 
     <div class="soon" id="w-soon">
-      <h3 style="margin-top:0">Próximamente</h3>
+      <h3 style="margin-top:0">Coming soon</h3>
       <p class="note" style="font-size:14px">
-        La versión WebAssembly del motor está en preparación. Mientras tanto puedes medir el nodo de búsqueda
-        en el servidor desde <a href="/rendimiento">Rendimiento</a>, o clonar el repositorio y ejecutar los
-        benchmarks en tu máquina.
+        The WebAssembly build of the engine is on its way. Meanwhile you can measure the search node on the
+        server from <a href="/performance">Performance</a>, or clone the repository and run the benchmarks on
+        your own machine.
       </p>
     </div>
 
     <div id="w-app" hidden>
       <div class="panel">
         <div class="controls">
-          <label>Destino <select id="w-dest"></select></label>
-          <label>Noches
+          <label>Destination <select id="w-dest"></select></label>
+          <label>Nights
             <select id="w-nights"><option>3</option><option selected>7</option><option>14</option></select>
           </label>
-          <label>Ocupación
+          <label>Occupancy
             <select id="w-occ">
-              <option value="2" selected>2 adultos</option>
-              <option value="2-6">2 adultos + niño de 6</option>
-              <option value="1">1 adulto</option>
+              <option value="2" selected>2 adults</option>
+              <option value="2-6">2 adults + child aged 6</option>
+              <option value="1">1 adult</option>
             </select>
           </label>
-          <label>Iteraciones
+          <label>Iterations
             <select id="w-iter"><option>100</option><option selected>1000</option><option>10000</option></select>
           </label>
-          <button class="btn" id="w-search" type="button">Buscar</button>
+          <button class="btn" id="w-search" type="button">Search</button>
           <button class="btn ghost" id="w-bench" type="button">Benchmark</button>
         </div>
-        <div class="status" id="w-status">Cargando el motor…</div>
+        <div class="status" id="w-status">Loading the engine…</div>
       </div>
       <div class="panel scroll-x"><pre id="w-out" class="note" style="margin:0">—</pre></div>
     </div>
@@ -85,10 +85,10 @@ import Base from '../layouts/Base.astro';
       if (typeof engine.default === 'function') await engine.default(); // wasm-bindgen style init
       const catalog = manifest.catalog ? new Uint8Array(await (await fetch(BASE + manifest.catalog)).arrayBuffer()) : undefined;
       const loaded = await engine.loadCatalog(catalog);
-      status.textContent = `Motor cargado en ${Math.round(performance.now() - t0)} ms.`;
+      status.textContent = `Engine loaded in ${Math.round(performance.now() - t0)} ms.`;
       const list = manifest.destinations
         ?? (loaded as { destinations?: Manifest['destinations'] } | undefined)?.destinations ?? [];
-      dest.replaceChildren(...list.map((d) => new Option(`${d.name} · ${d.hotels} hoteles`, String(d.id))));
+      dest.replaceChildren(...list.map((d) => new Option(`${d.name} · ${d.hotels} hotels`, String(d.id))));
       const first = manifest.firstDate ?? (loaded as { firstDate?: string } | undefined)?.firstDate ?? '2027-01-01';
 
       const params = () => {
@@ -98,14 +98,14 @@ import Base from '../layouts/Base.astro';
       document.getElementById('w-search')!.addEventListener('click', async () => {
         const t = performance.now();
         const r = await engine.search(params());
-        status.textContent = `Búsqueda en ${(performance.now() - t).toFixed(2)} ms (medido en JS, incluye cruzar la frontera wasm).`;
+        status.textContent = `Search in ${(performance.now() - t).toFixed(2)} ms (measured in JS, includes crossing the wasm boundary).`;
         show(r);
       });
       document.getElementById('w-bench')!.addEventListener('click', async () => {
-        status.textContent = 'Midiendo…';
+        status.textContent = 'Measuring…';
         await new Promise((r) => setTimeout(r, 20));
         const r = await engine.bench({ ...params(), iterations: Number(iter.value) });
-        status.textContent = 'Benchmark terminado.';
+        status.textContent = 'Benchmark finished.';
         show(r);
       });
     }
@@ -113,7 +113,7 @@ import Base from '../layouts/Base.astro';
     boot().catch((e) => {
       soon.hidden = false;
       app.hidden = true;
-      soon.querySelector('p')!.textContent = `No se pudo cargar el motor WebAssembly: ${(e as Error).message}`;
+      soon.querySelector('p')!.textContent = `Could not load the WebAssembly engine: ${(e as Error).message}`;
     });
   </script>
 </Base>

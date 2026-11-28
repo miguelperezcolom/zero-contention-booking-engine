@@ -5,13 +5,13 @@ import java.util.SplittableRandom;
 /** Invented, stable names for synthetic destinations, hotels, rooms, boards and plans. */
 public final class SyntheticNames {
 
-    public static final String[] BOARD_NAMES = {"Solo alojamiento", "Alojamiento y desayuno", "Media pensión", "Pensión completa"};
+    public static final String[] BOARD_NAMES = {"Room only", "Bed and breakfast", "Half board", "Full board"};
 
     private static final String[] BEACH = {"Bahía Lumen", "Cala Serena", "Puerto Arena", "Costa Brava Azul", "Isla Marea"};
     private static final String[] CITY = {"Ciudad Alta", "Villa Mercado", "Puerta Norte", "Plaza Mayor Nueva", "Barrio Lumbre"};
     private static final String[] SKI = {"Valle Blanco", "Pico Escarcha", "Collado Nevero", "Sierra Albor", "Cumbre Helada"};
 
-    private static final String[] PREFIX = {"Hotel", "Gran Hotel", "Resort", "Apartahotel", "Hostal", "Suites"};
+    private static final String[] PREFIX = {"Hotel", "Gran Hotel", "Resort", "Aparthotel", "Inn", "Suites"};
     private static final String[] WORD_A = {"Brisa", "Sol", "Luna", "Mar", "Faro", "Olivo", "Coral", "Alba", "Roble", "Jardín",
             "Cielo", "Duna", "Ancla", "Palma", "Mirador", "Cumbre", "Arce", "Lago", "Nube", "Piedra"};
     private static final String[] WORD_B = {"Dorada", "Azul", "Serena", "Clara", "Real", "Antigua", "del Puerto", "Verde",

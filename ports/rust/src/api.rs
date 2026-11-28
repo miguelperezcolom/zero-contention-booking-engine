@@ -13,11 +13,11 @@ use crate::request::SearchRequest;
 use crate::result::SearchResult;
 
 pub const ROOM_NAMES: [(&str, &str); 8] = [
-    ("SGL", "Individual"), ("DBL", "Doble"), ("DBS", "Doble superior"), ("TPL", "Triple"),
-    ("FAM", "Familiar"), ("JSU", "Junior suite"), ("SUI", "Suite"), ("QUA", "Cuádruple"),
+    ("SGL", "Single"), ("DBL", "Double"), ("DBS", "Superior double"), ("TPL", "Triple"),
+    ("FAM", "Family"), ("JSU", "Junior suite"), ("SUI", "Suite"), ("QUA", "Quadruple"),
 ];
 pub const BOARD_NAMES: [(&str, &str); 4] = [
-    ("SA", "Solo alojamiento"), ("AD", "Alojamiento y desayuno"), ("MP", "Media pensión"), ("PC", "Pensión completa"),
+    ("SA", "Room only"), ("AD", "Bed and breakfast"), ("MP", "Half board"), ("PC", "Full board"),
 ];
 
 /// An API error: HTTP status and message.

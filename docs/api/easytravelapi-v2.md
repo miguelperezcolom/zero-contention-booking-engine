@@ -32,8 +32,8 @@ plan is to move it to the easytravelapi repository once settled.
 
 ```json
 {"hotels":[{"hotelId":123,"hotelName":"Hotel Brisa Dorada","stars":4,
-  "bestDeal":{"rateId":"h123.r1.b0.20644.7.20513.2.5","roomId":"DBL","roomName":"Doble",
-    "boardId":"SA","boardName":"Solo alojamiento",
+  "bestDeal":{"rateId":"h123.r1.b0.20644.7.20513.2.5","roomId":"DBL","roomName":"Double",
+    "boardId":"SA","boardName":"Room only",
     "total":{"cents":81900,"amount":819.00,"currency":"EUR"},
     "offer":{"type":"EARLY_BOOKING","discountBp":1000}}}],
  "minPrice":{...},"maxPrice":{...},
@@ -45,8 +45,8 @@ One entry per available hotel: its cheapest option. Not sorted (clients sort).
 Night-by-night breakdown (the engine's valuation grid). Its `total` equals the `bestDeal.total`
 the `rateId` came from, as long as the data has not changed; otherwise `409`.
 ```json
-{"rateId":"...","hotelId":123,"hotelName":"...","roomId":"DBL","roomName":"Doble","boardId":"SA",
- "boardName":"Solo alojamiento","extraAdults":0,"offer":null,
+{"rateId":"...","hotelId":123,"hotelName":"...","roomId":"DBL","roomName":"Double","boardId":"SA",
+ "boardName":"Room only","extraAdults":0,"offer":null,
  "nights":[{"date":"2027-07-10","base":{...},"extraAdultsAmount":{...},"children":{...},"offer":{...},"nightTotal":{...}}],
  "total":{...}}
 ```

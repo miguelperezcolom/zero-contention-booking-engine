@@ -1,71 +1,71 @@
 ---
 import Base from '../layouts/Base.astro';
 ---
-<Base title="Rendimiento">
+<Base title="Performance">
   <div class="wrap page">
-    <h1>¿Cuánto tarda una búsqueda?</h1>
+    <h1>How long does a search take?</h1>
     <p class="lead">
-      Cada búsqueda evalúa <strong>todos</strong> los hoteles del destino: cupo, restricciones noche a noche,
-      tarifas, suplementos y ofertas. El nodo devuelve en cada respuesta cuántos hoteles evaluó y cuánto tardó
-      el cálculo en el servidor (<code>meta.computeNanos</code>, sin red ni HTTP). Aquí lanzas una serie de
-      búsquedas con fechas al azar contra destinos de distinto tamaño y comparas.
+      Every search evaluates <strong>every</strong> hotel in the destination: allotment, night-by-night
+      restrictions, rates, supplements and offers. With each response the node returns how many hotels it
+      evaluated and how long the computation took on the server (<code>meta.computeNanos</code>, no network or
+      HTTP). Here you run a series of searches with random dates against destinations of different sizes and compare.
     </p>
 
     <div class="panel">
       <div class="controls">
-        <label>Búsquedas por destino
+        <label>Searches per destination
           <select id="b-runs">
             <option>10</option><option selected>20</option><option>40</option>
           </select>
         </label>
-        <label>Noches
+        <label>Nights
           <select id="b-nights">
             <option>3</option><option selected>7</option><option>14</option>
           </select>
         </label>
-        <label>Ocupación
+        <label>Occupancy
           <select id="b-occ">
-            <option value="2" selected>2 adultos</option>
-            <option value="2-6">2 adultos + niño de 6</option>
-            <option value="2-4-9">2 adultos + niños de 4 y 9</option>
-            <option value="1">1 adulto</option>
+            <option value="2" selected>2 adults</option>
+            <option value="2-6">2 adults + child aged 6</option>
+            <option value="2-4-9">2 adults + children aged 4 and 9</option>
+            <option value="1">1 adult</option>
           </select>
         </label>
-        <label>Destinos
+        <label>Destinations
           <select id="b-dest">
-            <option value="10,100,1000" selected>10 / 100 / 1000 hoteles</option>
-            <option value="all">Todos</option>
+            <option value="10,100,1000" selected>10 / 100 / 1000 hotels</option>
+            <option value="all">All</option>
           </select>
         </label>
-        <button class="btn" id="b-go" type="button">Medir</button>
+        <button class="btn" id="b-go" type="button">Measure</button>
       </div>
-      <div class="status" id="b-status">Cargando destinos…</div>
+      <div class="status" id="b-status">Loading destinations…</div>
     </div>
 
     <div class="panel scroll-x">
       <table class="bench">
         <thead>
           <tr>
-            <th>Destino</th><th>Hoteles evaluados</th><th>Disponibles</th>
-            <th>Cálculo (mediana)</th><th>p90</th><th>Mínimo</th><th>Por hotel</th>
-            <th>Ida y vuelta (mediana)</th><th></th>
+            <th>Destination</th><th>Hotels evaluated</th><th>Available</th>
+            <th>Compute (median)</th><th>p90</th><th>Minimum</th><th>Per hotel</th>
+            <th>Round trip (median)</th><th></th>
           </tr>
         </thead>
         <tbody id="b-rows">
-          <tr><td colspan="9" class="note">Pulsa «Medir».</td></tr>
+          <tr><td colspan="9" class="note">Press “Measure”.</td></tr>
         </tbody>
       </table>
     </div>
 
     <div class="prose">
       <p class="note">
-        <strong>Cómo leerlo.</strong> «Cálculo» es el tiempo medido dentro del nodo alrededor de la búsqueda:
-        evaluar los hoteles y elegir la opción más barata de cada uno. «Ida y vuelta» lo mide tu navegador e
-        incluye la red hasta el servidor y el proxy de la web, así que casi todo es distancia, no motor.
-        Las dos primeras búsquedas de cada destino se descartan como calentamiento. El nodo de esta demo es
-        un contenedor limitado a 1 núcleo de una máquina virtual pequeña compartida, con 2 hilos y una cola
-        acotada: si hay mucha gente midiendo a la vez verás respuestas 503 o 429 y tiempos peores. Para medir
-        en serio, clona el repositorio y ejecuta los benchmarks en tu máquina.
+        <strong>How to read it.</strong> “Compute” is the time measured inside the node around the search:
+        evaluating the hotels and picking the cheapest option at each one. “Round trip” is measured by your
+        browser and includes the network to the server and the website's proxy, so almost all of it is distance,
+        not engine. The first two searches of each destination are discarded as warm-up. The node behind this demo
+        is a container limited to 1 core of a small shared virtual machine, with 2 threads and a bounded queue:
+        if many people measure at once you will see 503 or 429 responses and worse times. To measure for real,
+        clone the repository and run the benchmarks on your own machine.
       </p>
     </div>
   </div>
@@ -88,7 +88,7 @@ import Base from '../layouts/Base.astro';
     let lastDate = '';
 
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const fmt = (n: number, d = 0) => n.toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d });
+    const fmt = (n: number, d = 0) => n.toLocaleString('en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
     function micros(nanos: number): string {
       return nanos >= 1_000_000 ? `${fmt(nanos / 1_000_000, 2)} ms` : `${fmt(nanos / 1000, nanos < 100_000 ? 1 : 0)} µs`;
     }
@@ -129,7 +129,7 @@ import Base from '../layouts/Base.astro';
         if (!rs.ok) throw new Error(body.error ?? `HTTP ${rs.status}`);
         return { rtt, compute: body.meta.computeNanos as number, evaluated: body.meta.hotelsEvaluated as number, available: body.meta.hotelsAvailable as number };
       }
-      throw new Error('el servidor está saturado, prueba en un momento');
+      throw new Error('the server is saturated, try again in a moment');
     }
 
     type Row = { d: Destination; compute: number[]; rtt: number[]; evaluated: number; available: number[] };
@@ -171,7 +171,7 @@ import Base from '../layouts/Base.astro';
         // round-robin, so a moment of noise on the server hits every destination alike
         for (let k = 0; k < n + WARMUP; k++) {
           for (const r of results) {
-            status.textContent = `Búsqueda ${k + 1} de ${n + WARMUP} · ${r.d.name}`;
+            status.textContent = `Search ${k + 1} of ${n + WARMUP} · ${r.d.name}`;
             const s = await searchOnce(r.d, nights);
             r.evaluated = s.evaluated;
             if (k >= WARMUP) {
@@ -183,7 +183,7 @@ import Base from '../layouts/Base.astro';
             await sleep(PACE_MS);
           }
         }
-        status.textContent = `Hecho: ${n} búsquedas por destino (${nights} noches, fechas al azar), más ${WARMUP} de calentamiento.`;
+        status.textContent = `Done: ${n} searches per destination (${nights} nights, random dates), plus ${WARMUP} warm-up.`;
       } catch (e) {
         status.textContent = `Error: ${(e as Error).message}`;
       } finally {
@@ -196,10 +196,10 @@ import Base from '../layouts/Base.astro';
         destinations = rs.destinations;
         firstDate = rs.firstDate;
         lastDate = rs.lastDate;
-        status.textContent = `${destinations.length} destinos: ${destinations.map((d) => `${d.name} (${d.hotels})`).join(', ')}.`;
+        status.textContent = `${destinations.length} destinations: ${destinations.map((d) => `${d.name} (${d.hotels})`).join(', ')}.`;
       })
       .catch(() => {
-        status.textContent = 'El motor no está disponible ahora mismo.';
+        status.textContent = 'The engine is not available right now.';
         go.disabled = true;
       });
   </script>
