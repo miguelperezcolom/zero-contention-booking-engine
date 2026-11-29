@@ -1292,3 +1292,35 @@ The booking scene is filmed live on the public demo: a last-unit offer (present 
   moved outside the viewport and every frame then took ~30 s, so ~6 s of video took ~15 real minutes
   and the hold really expired. Fix: a filmed wheel scroll brings the button into view before the click.
 - Orphan headless Chromium processes from 22 Nov were still running; killed.
+
+## 2026-11-29 · Cross-language comparison and thread scaling, optimised engine · local-m3max
+
+Laptop not idle but quiet for single-thread work: load average 3.2–5.3 on 16 cores (Docker Desktop
+and a browser running), recorded before and after every run in the raw files. Java jar built clean
+and checked (class checksums inside `benchmarks.jar` equal the freshly compiled classes).
+
+**Latency per search, 1 thread, golden catalog (`DatasetSpec.benchmark(10,100,1000)`), same requests,
+7 nights, A2** — raw: `docs/results/ports/*-local-m3max-quiet.*`
+
+| destination | Java (JMH, Corretto 26) | Go 1.23 | Rust 1.100 | C (clang -O3) |
+|---|---:|---:|---:|---:|
+| 10 hotels | 3.40 µs | 3.52 µs | 2.42 µs | 2.23 µs |
+| 100 hotels | 33.97 µs | 34.85 µs | 24.33 µs | 23.81 µs |
+| 1000 hotels | 620.7 µs | 574.7 µs | 424.9 µs | 454.8 µs |
+| searches/s, 1000 hotels | 1,611 | 1,740 | 2,353 | 2,198 |
+
+Go ≈ Java; Rust and C ≈ 1.4× Java. All four 0 allocations per search. (The earlier noisy runs of
+2026-11-28 gave Java 956 µs and Go 962 µs at 1000 hotels: noise, not language.)
+
+**Thread scaling, optimised engine** (`benchmarks.jar article scaling`, label `local-m3max-v2opt`,
+raw `phase3/scaling-t*-article-local-m3max-v2opt.json.gz`, summary `phase3-article-local-m3max-v2opt.md`):
+10 hotels, 10 threads: lock-free 2,542,280/s (85 %), read-write lock 2,313,919/s (77 %), synchronized
+222,149/s (below 1 thread's 302,805: lock handoff costs more than a 3.4 µs search). 1000 hotels,
+10 threads: lock-free 14,670/s, read-write 15,341/s (same within noise), synchronized 3,719/s.
+Before the optimisation pass (v2) the read-write lock was indistinguishable from lock-free at 10 hotels;
+with searches 2.6× shorter its shared counter now shows.
+
+**Failed attempts / incidents.**
+- `make bench` of the C port did not compile on macOS: the `-D_POSIX_C_SOURCE=200809L` added for the
+  Linux CI hides Darwin's `clock_gettime_nsec_np` and QoS classes. Fixed with `-D_DARWIN_C_SOURCE` on
+  Darwin only; `make test` (golden, fuzz, ASan/UBSan, TSan) passes again.

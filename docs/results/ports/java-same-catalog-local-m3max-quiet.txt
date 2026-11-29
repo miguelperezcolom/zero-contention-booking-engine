@@ -1,0 +1,32 @@
+# Java engine-bench on the golden catalog, local-m3max-quiet, 2026-11-29
+openjdk version "26.0.2" 2026-07-21
+# uptime before:  9:48  up 25 days,  5:52, 1 user, load averages: 3.20 4.75 10.90
+Benchmark                       (hotels)  (nights)  (occupancy)    Mode     Cnt     Score   Error  Units
+SearchBenchmark.search                10         7           A2  sample  555647     3,396 ± 0,010  us/op
+SearchBenchmark.search:p0.00          10         7           A2  sample             0,333          us/op
+SearchBenchmark.search:p0.50          10         7           A2  sample             3,788          us/op
+SearchBenchmark.search:p0.90          10         7           A2  sample             4,576          us/op
+SearchBenchmark.search:p0.95          10         7           A2  sample             5,000          us/op
+SearchBenchmark.search:p0.99          10         7           A2  sample             7,624          us/op
+SearchBenchmark.search:p0.999         10         7           A2  sample            17,184          us/op
+SearchBenchmark.search:p0.9999        10         7           A2  sample            62,236          us/op
+SearchBenchmark.search:p1.00          10         7           A2  sample           648,192          us/op
+SearchBenchmark.search               100         7           A2  sample  292722    33,969 ± 0,090  us/op
+SearchBenchmark.search:p0.00         100         7           A2  sample             9,536          us/op
+SearchBenchmark.search:p0.50         100         7           A2  sample            33,664          us/op
+SearchBenchmark.search:p0.90         100         7           A2  sample            51,072          us/op
+SearchBenchmark.search:p0.95         100         7           A2  sample            54,592          us/op
+SearchBenchmark.search:p0.99         100         7           A2  sample            63,680          us/op
+SearchBenchmark.search:p0.999        100         7           A2  sample           101,667          us/op
+SearchBenchmark.search:p0.9999       100         7           A2  sample           197,775          us/op
+SearchBenchmark.search:p1.00         100         7           A2  sample          1976,320          us/op
+SearchBenchmark.search              1000         7           A2  sample   32253   620,689 ± 4,947  us/op
+SearchBenchmark.search:p0.00        1000         7           A2  sample           156,672          us/op
+SearchBenchmark.search:p0.50        1000         7           A2  sample           575,488          us/op
+SearchBenchmark.search:p0.90        1000         7           A2  sample           976,896          us/op
+SearchBenchmark.search:p0.95        1000         7           A2  sample          1142,784          us/op
+SearchBenchmark.search:p0.99        1000         7           A2  sample          1502,126          us/op
+SearchBenchmark.search:p0.999       1000         7           A2  sample          1956,848          us/op
+SearchBenchmark.search:p0.9999      1000         7           A2  sample          2466,767          us/op
+SearchBenchmark.search:p1.00        1000         7           A2  sample          3518,464          us/op
+# uptime after:  9:50  up 25 days,  5:54, 1 user, load averages: 4.28 4.68 10.19

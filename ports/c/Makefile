@@ -5,8 +5,9 @@
 #   make server  HTTP search node (/v2/hotel/available)
 CC      ?= cc
 GOLDEN  ?= ../golden
-# _POSIX_C_SOURCE: glibc hides posix_memalign, clock_gettime... under -std=c11 (macOS does not)
-WARN     = -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
+# _POSIX_C_SOURCE: glibc hides posix_memalign, clock_gettime... under -std=c11. On macOS it would hide the
+# Darwin extensions the benchmark uses (clock_gettime_nsec_np, QoS classes): _DARWIN_C_SOURCE brings them back.
+WARN     = -std=c11 -D_POSIX_C_SOURCE=200809L $(if $(filter Darwin,$(shell uname -s)),-D_DARWIN_C_SOURCE) -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
 # -march=native: the host CPU (Apple clang on arm64 maps it to the host core, e.g. apple-m3)
 OPT      = -O3 -march=native -DNDEBUG
 SAN      = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
