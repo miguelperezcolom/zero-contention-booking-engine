@@ -339,7 +339,7 @@ None of this is free, and it is not for every booking problem.
 
 ## How this was built
 
-Before AI tools, the booking engines I built already priced a hotel in about 90 µs and served about 1,500 searches per second per core, measured on this same laptop. Six months ago I asked the AI models of the time to improve on that, and none of them managed to.
+Before AI tools, the booking engines I built already priced a hotel in about 90 µs, measured on this same laptop. Six months ago I asked the AI models of the time to improve on that, and none of them managed to.
 
 This time the code was written by an AI, Claude, from Anthropic. I set the goal and the constraints, reviewed every design before it was built, and asked for everything to be measured and written down, failed attempts included. Claude wrote the engine, the backoffice, the event pipeline, the bookings, the ports to Go, Rust and C, the demo and the benchmarks, and it did it very well. The journal in the repository records how it went, step by step, mistakes included.
 
