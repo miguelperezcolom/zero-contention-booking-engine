@@ -343,6 +343,9 @@ Before AI tools, the booking engines I built already priced a hotel in about 140
 
 This time the code was written by an AI, Claude, from Anthropic. I set the goal and the constraints, reviewed every design before it was built, and asked for everything to be measured and written down, failed attempts included. Claude wrote the engine, the backoffice, the event pipeline, the bookings, the ports to Go, Rust and C, the demo and the benchmarks, and it did it very well. The journal in the repository records how it went, step by step, mistakes included.
 
+![this engine: JMH, docs/results/JOURNAL.md, 100-hotel destination, 7 nights, 2 adults](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/before-and-after-ai.png)
+*My earlier engines: my own measurement, before AI tools · this engine: JMH, docs/results/JOURNAL.md, 100-hotel destination, 7 nights, 2 adults*
+
 ## What I take away from it
 
 - **Contention, not computation, is what costs.** Take the network, the database and the locks off the search path and a single 700 MHz core from 2012 answers 130 searches a second with a complete contract model; a laptop core evaluates a hotel in 0.4 µs on a 100-hotel destination, and the whole laptop answers 2.5 million searches per second on a small one.
