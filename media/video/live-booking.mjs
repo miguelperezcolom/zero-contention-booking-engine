@@ -1,6 +1,6 @@
 // The booking scene: a TEST booking on the public demo, filmed in three parts (see README, "Booking scene"):
 //   A (real clock)   the search; the cursor clicks "Book (test)" on a hotel whose offer is a last unit.
-//   B (paused clock) the hold page — the countdown runs at video speed — then the confirmation and the TEST- reference.
+//   B (real clock)   the hold page with its countdown, then the confirmation and the TEST- reference.
 //   C (real clock)   the same search again: that offer is gone.
 // The search page measures its own round trip, so it is filmed on its real clock; the hold page shows a
 // countdown, so it is filmed on a paused clock advanced 1/30 s per frame. A click whose page is filmed in the
@@ -37,8 +37,8 @@ export async function booking(c) {
     s.result = { target, before };
   }, { until: 'c1-0.2' });
 
-  // B: the hold (paused clock: the countdown ticks at video speed), the test booking, its TEST- reference
-  await c.shot('booking', c.open(bookHref, async (p) => (await p.locator('#countdown').count()) > 0 && /expires/.test(await text(p, '#countdown'))), async (s, page) => {
+  // B: the hold (real clock: the countdown ticks in real seconds), the test booking, its TEST- reference
+  await c.shot('booking', c.open(bookHref, async (p) => (await p.locator('.held').count()) > 0 && (await p.locator('#countdown').count()) > 0), async (s, page) => {
     await page.route((u) => u.pathname === '/search', (r) => r.abort());
     await s.cameraNow('full');
     await s.camera(['.held', '#countdown'], { zmax: 1.6, pad: 40, dur: 0.6 });
@@ -46,6 +46,8 @@ export async function booking(c) {
     await s.camera('full', { dur: 0.5 });
     await s.click('input[name="name"]', { dur: 0.5 });
     await s.type('Jane Test');
+    const sb = await s.box('#submit');                      // the button sits below the fold: scroll it into view on camera
+    if (sb.y + sb.height > s.vh - 60) await s.wheel(sb.y + sb.height - s.vh + 160, 0.5);
     await s.click('#submit', { dur: 0.4 });
     await s.waitFor(async () => /confirmed/i.test(await text(page, '#title')), 6);
     await s.camera(['#title', '.reference'], { zmax: 1.7, pad: 40, dur: 0.6 });
@@ -54,7 +56,7 @@ export async function booking(c) {
     backHref = await back.getAttribute('href');
     await s.until(s.cue(3) - 1.0);
     await s.click(back, { dur: 0.6 });
-  }, { clock: 'paused', from: 'c1-0.2', until: 'c3-0.3' });
+  }, { clock: 'real', from: 'c1-0.2', until: 'c3-0.3' });   // real clock: under a paused clock the hold page never finished loading
 
   // C: the same search again: the offer that was a last unit is gone
   await c.shot('booking', c.open(backHref ?? searchUrl, ready), async (s, page) => {

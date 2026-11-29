@@ -1273,3 +1273,22 @@ real browser.
 `ContractEvents` move detection and tombstones (~40), V5 migration (3 statements), `BookingCors` (~40).
 One operational rule: shard sets must be partition-aligned, and P cannot change without recreating
 the topics.
+
+## 2026-11-29 — Narrated video (English) published on YouTube
+
+https://youtu.be/I3mZAJbY_do (1:45, public; English and Spanish subtitles). Master rendered by
+`media/video/render.sh en`; uploaded as an HEVC two-pass re-encode of 9.5 MB (SSIM 0.995 against the
+21.7 MB H.264 master), because the browser upload path takes at most 10 MB per file. ASR check of the
+master (faster-whisper small.en): the narration matches the script; figures on screen (76 µs/hotel and
+~130 searches/s on the Pi; 0.4 µs laptop core; 0.81 µs cloud vCPU) match the latest runs in this journal.
+The booking scene is filmed live on the public demo: a last-unit offer (present for 1 room, absent for
+2) is held, booked (TEST-899WBH, a test booking, wiped at the nightly reset) and is gone when searching again.
+
+**Failed attempts / incidents.**
+- Booking scene, part B on a paused page clock: the hold page never became ready (two hangs). Switched
+  part B to the real clock.
+- An inline `//` comment placed inside an argument list swallowed the rest of the call (SyntaxError).
+- Real clock, then "The hold has expired": the "Confirm" button was below the fold, the scripted mouse
+  moved outside the viewport and every frame then took ~30 s, so ~6 s of video took ~15 real minutes
+  and the hold really expired. Fix: a filmed wheel scroll brings the button into view before the click.
+- Orphan headless Chromium processes from 22 Nov were still running; killed.
