@@ -22,6 +22,9 @@ search node) and [the engine in your browser](https://zcbe-demo.netlify.app/try-
 the demo (hold, book, cancel) and watch the room leave the search results. Hotels, prices and
 bookings are fictional test data: nothing is ever reserved or charged, and the demo resets nightly.
 
+**Read it:** [the full article on dev.to](https://dev.to/miguel_prezcolom_34723e/a-2012-raspberry-pi-prices-a-hotel-in-76-us-and-answers-130-searches-per-second-what-does-your-3936)
+— the method, the numbers, the failures.
+
 **Watch it:** [a 1:45 video](https://youtu.be/I3mZAJbY_do) — the Pi, the numbers, and a live test
 booking on the demo.
 

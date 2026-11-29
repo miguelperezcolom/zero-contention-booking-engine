@@ -1,6 +1,6 @@
 ---
 title: "A 2012 Raspberry Pi prices a hotel in 76 µs and answers 130 searches per second. What does your booking engine do?"
-published: false
+published: true
 description: "How to build a first-class hotel booking engine: eliminate contention. Measured on a laptop, a cloud server and a 2012 Raspberry Pi, with Kafka, a backoffice, test bookings and ports to Go, Rust and C."
 tags: java, performance, architecture, kafka
 cover_image: https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/cover.png
