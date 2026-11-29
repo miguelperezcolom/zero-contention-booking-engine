@@ -138,7 +138,7 @@ The complete model is also compact: about **54 KB per hotel** for a year of cont
 ![optimised engine on both machines](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/cost-per-hotel.png)
 *JMH, docs/results/JOURNAL.md · optimised engine on both machines*
 
-The cost per hotel stays almost flat from 10 to 100 hotels, because the whole destination sits in the CPU caches. At 1,000 hotels (54 MB) it no longer fits and every search waits on main memory: from 100 to 1,000 hotels the cost per hotel rises 50 % on the laptop, whose large caches still hold part of it, and 2.3 times on the cloud server. Put together, a search over 1,000 hotels takes 15 times as long as one over 100 on the laptop (601 µs against 40 µs): ten times as many hotels to evaluate, each about 50 % more expensive because it now comes from main memory. The logic is the same; every hotel gets the same checks and the same pricing, there are simply ten times as many of them. I expected sharding to bring every node back into the cached regime. The measurement below says it does not, and why.
+The cost per hotel rises only slightly from 10 to 100 hotels, because the whole destination sits in the CPU caches. At 1,000 hotels (54 MB) it no longer fits and every search waits on main memory: from 100 to 1,000 hotels the cost per hotel rises 50 % on the laptop, whose large caches still hold part of it, and 2.3 times on the cloud server. Put together, a search over 1,000 hotels takes 15 times as long as one over 100 on the laptop (601 µs against 40 µs): ten times as many hotels to evaluate, each about 50 % more expensive because it now comes from main memory. The logic is the same; every hotel gets the same checks and the same pricing, there are simply ten times as many of them. I expected sharding to bring every node back into the cached regime. The measurement below says it does not, and why.
 
 ## How much readability is a microsecond worth?
 
@@ -169,7 +169,7 @@ Updates never touch a snapshot in place. A writer builds a new snapshot of the o
 
 Because contract and inventory live in separate arrays, a booking or an allotment edit copies only that hotel's inventory:
 
-| Update on the search node (1,000-hotel catalog) | Time | Memory allocated |
+| Update on the search node (1,000-hotel catalog, 2 destinations of 500) | Time | Memory allocated |
 | --- | --- | --- |
 | Allotment change (booking, edit) | 0.77 µs | 12 KB |
 | Inventory event decoded from the wire | 0.66 µs | 13.5 KB |
@@ -221,12 +221,12 @@ Each piece is there for a reason:
 
 A node keeps nothing on disk. Every start, it rebuilds its catalog from Kafka and only then accepts traffic:
 
-1. **Load.** It reads both compacted topics up to the end offsets they had when it started and builds the catalog. An inventory event that arrives before its hotel's snapshot is parked until the snapshot shows up. On the public demo: 1,660 hotels from 2,834 records (168 MB) in 8.1 **s**.
+1. **Load.** It reads both compacted topics up to the end offsets they had when it started and builds the catalog. An inventory event that arrives before its hotel's snapshot is parked until the snapshot shows up. On the public demo: 1,660 hotels in 8.1 s.
 2. **Warm up.** It runs a few seconds of synthetic searches (about 2,500 searches in 5 s on the demo) so the JIT compiler has optimised the search before the first real user arrives.
 3. **Open.** Only then does it listen on its port, and Kubernetes sends it no traffic until its readiness check answers.
 4. **Follow.** From then on, one feed thread applies new events as they come, swapping the catalog atomically.
 
-There are no offsets to commit and no local state to corrupt: a restarted node, a new replica and a new shard all start the same way, in about ten seconds, without asking the database for anything.
+There are no offsets to commit and no local state to corrupt: a restarted node, a new replica and a new shard all start the same way, ready for traffic in about 15 seconds including the warm-up, without asking the database for anything.
 
 Doesn't a node need every event since the beginning of time? No, by design: both topics are compacted by hotel, so Kafka keeps only the latest record of each one, and an inventory event carries the hotel's whole inventory rather than a delta, so the latest one is all a node needs. Bootstrap grows with the number of hotels, not with history. One trap to avoid: Kafka never compacts the segment it is writing to, and by default that segment only closes at 1 GB or after seven days, so a busy system would still make new nodes read a week of changes. Rolling segments every hour and letting the cleaner run early keeps it to about one record per hotel plus at most an hour of changes.
 
@@ -245,7 +245,7 @@ Search can be slightly stale; selling a room cannot. So booking lives entirely o
 | 50 threads competing for the last 5 rooms | exactly 5 succeed, 45 are refused, in 3 runs out of 3 |
 | Pre-booking, one client | 3.9 ms median, 6.1 ms p99 |
 | Pre-booking, 50 concurrent clients | 230 holds per second, 85 ms median |
-| Searches on the same node at the same time | 70,000 per second, 0.64 ms median (same 50 clients, separate run, 10-hotel destination) |
+| Searches on the search node | 70,000 per second, 0.64 ms median (same 50 clients, separate run, 10-hotel destination) |
 | From the hold's commit until the room disappears from search results | 1.2 ms median, 2.8 ms p99 |
 
 The contrast is the point of the whole design. A pre-booking costs milliseconds and a few hundred per second, because it must be right: it takes locks and talks to a database. A search costs microseconds and runs by the tens of thousands, because it never waits for either. The only contention left in the system is the contention that buys correctness.
@@ -265,7 +265,7 @@ In-process numbers are only half the story, so here is a first end-to-end figure
 
 Two lessons came from breaking it first:
 
-- **Page the response.** Returning all ~700 available hotels of a big destination (200 KB of JSON) could not keep up with 1,000 req/s. No website shows them all; a page of 50 is what users see.
+- **Page the response.** Returning all ~700 available hotels of a big destination (200 KB of JSON) could not keep up with 1,000 req/s. No website shows them all; a page of 20 to 50 is what users see.
 - **Bound the queue.** At 6,000 req/s the server's unbounded queue grew until the heap ran out and the node died. With a bounded queue and an immediate 503 when it is full, the node now absorbs three times its capacity, keeps serving at its limit, and recovers on its own.
 
 Caveat: one worker thread is not one core. The dispatcher thread, the garbage collector, the network stack and the load generator share the laptop.
@@ -289,7 +289,7 @@ The same probe answers the question "why not gRPC?". On the demo node, writing t
 
 ## Scaling out: sharding by destination
 
-A search is always about one destination, so destinations are the natural shard key: each node loads only its own, a router sends each request to the node that holds that destination, and no search ever needs answers from two nodes. A node fed by Kafka simply drops the events of destinations it does not serve, and a new node bootstraps from the compacted topics without touching the database: the public demo's node loads its 1,660 hotels from Kafka in about **8 seconds**.
+A search is always about one destination, so destinations are the natural shard key: each node loads only its own, a router sends each request to the node that holds that destination, and no search ever needs answers from two nodes. A node reads only the Kafka partitions of its destinations (shards are aligned to partitions) and drops the few foreign events in them, and a new node bootstraps from the compacted topics without touching the database: the public demo's node loads its 1,660 hotels from Kafka in about **8 seconds**.
 
 Measured on the cloud cluster with a larger catalog (12,600 hotels in 72 destinations, about 800 MB, one node per machine, load at a constant rate from a separate machine):
 
@@ -307,7 +307,7 @@ What sharding did **not** do is make each search faster. I expected a node holdi
 
 Is Java the secret, or the obstacle? To find out, the search was ported to Go, Rust and C: the same packed arrays, the same pruning, the same integer money and tie-breaks. A golden test makes the comparison honest. Java exports a catalog and 1,043 requests (900 from the benchmark mix plus edge cases written to break the ports), and every port must return exactly the Java results, line by line. All three do, and all three allocate nothing per search.
 
-Latency per search on one core of the laptop, same catalog, same requests, 7 nights, 2 adults:
+Latency per search on one core of the laptop, on the golden catalog and requests the ports are tested against (not the benchmark mix of the tables above, hence slightly different Java figures), 7 nights, 2 adults:
 
 | Destination | Java (JMH) | Go | Rust | C |
 | --- | --- | --- | --- | --- |
@@ -375,7 +375,7 @@ Every number here can be checked, three ways:
 
 ![The engine compiled to WebAssembly, benchmarked in the browser](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/demo-wasm.jpg)
 
-*The same engine, compiled from Rust to WebAssembly, running 1,000 searches over 100 hotels inside a browser tab: 34 µs per search on the author's laptop** in this run (30 to 42 µs in others)**. Try it on yours.*
+*The same engine, compiled from Rust to WebAssembly, running 1,000 searches over 100 hotels inside a browser tab: 34 µs per search on the author's laptop** in this run (**29.7 µs in another; 42.5 µs under Node**)**. Try it on yours.*
 
 To reproduce (Java 21, Maven):
 
