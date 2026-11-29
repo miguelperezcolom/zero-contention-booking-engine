@@ -1324,3 +1324,24 @@ with searches 2.6× shorter its shared counter now shows.
 - `make bench` of the C port did not compile on macOS: the `-D_POSIX_C_SOURCE=200809L` added for the
   Linux CI hides Darwin's `clock_gettime_nsec_np` and QoS classes. Fixed with `-D_DARWIN_C_SOURCE` on
   Darwin only; `make test` (golden, fuzz, ASan/UBSan, TSan) passes again.
+
+## 2026-11-29 · Number audit of the article · corrections
+
+An independent pass checked ~115 numeric claims of the article against this journal and the raw
+files; 13 needed fixing. Corrections that also apply to entries above:
+- Optimisation pass, family B (pruning) over A: **×1.6–1.9 for 2 adults** (×1.1–1.4 with 2 children),
+  not "×1.4–1.9" as written in the optimisation entry.
+- First complete version at 1000 hotels: 1,497 µs ≈ **670 searches/s** in the optimisation run
+  (680/s came from the earlier phase-3 run at 1,472 µs).
+- Footprint: 54,188 B/hotel on the snapshot model → ~54 MB per 1,000 hotels, ~2.7 GB per 50,000
+  (live heap of a running node ~64 KB/hotel). On the wire a node bootstraps ~60 KB of snapshot per hotel.
+- Public demo node 0.1.5 bootstrap: 2,834 records, 167.8 MB, 8.1 s (5.3 s was node 0.1.4, before
+  partitioned topics); warm-up 2,496 searches in 5.2 s.
+- The "70,000 searches/s" beside the pre-bookings was a separate run (same 50 clients, 10 hotels),
+  not concurrent load.
+- Unpaged responses (~200 KB): the node could not keep up with 1,000 req/s offered; no "690 req/s" record.
+
+**WebAssembly in the browser (record for the article's screenshot).** `try-in-your-browser`, Chrome on
+local-m3max, destination 100 hotels, 7 nights, 2 adults, 1,000 searches: **34.1 µs per search** in the
+screenshot `docs/article/images/demo-wasm.jpg` (2026-11-28), **29.7 µs** in the run filmed for the video
+(2026-11-29). Node/V8 for comparison: 42.5 µs (Rust port entry). Browser runs vary with tab state.
