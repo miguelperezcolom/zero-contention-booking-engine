@@ -11,8 +11,9 @@ cover_image: https://raw.githubusercontent.com/miguelperezcolom/zero-contention-
 - **So, what numbers does yours deliver?** Time per hotel and searches per second per core are easy to measure on any booking engine. This article shows exactly how I measured mine, so you can compare.
 - This engine keeps everything a search needs in the memory of the process that answers it. No network, no database, no locks on the hot path. Updates arrive as events and swap immutable snapshots atomically.
 - With a complete contract model (rate plans, three pricing modes, offers, packages, markups, restrictions), one core of an Apple M3 Max evaluates a hotel in **0.4 to 0.6 µs (100 and 1,000 hotels)** and answers **1,664 searches per second** on a 1,000-hotel destination.
+- Without locks the search scales with cores: one laptop answers **2.5 million searches per second** on a 10-hotel destination using its 10 performance cores (85 % of perfect scaling), and about 15,000 per second on a 1,000-hotel one. Behind a mutex, the same engine on the same 10 cores answers 222,000.
 - A **Raspberry Pi 1 from 2012** (one 700 MHz core, 512 MB) evaluates a hotel in **about 76 µs** and serves a 100-hotel destination at **~130 searches per second**, on its single core.
-- The search allocates **zero bytes**, scales with cores without locks, and keeps answering while it absorbs **100,000 inventory updates per second (a quick run on a 100-hotel destination)**.
+- The search allocates **zero bytes** and keeps answering while it absorbs **100,000 inventory updates per second (a quick run on a 100-hotel destination)**.
 - Over HTTP, with one worker thread, a laptop serves 8,000 searches per second on a 100-hotel destination with p99 under 3 ms (preliminary). Architecture beats hardware. Everything is open source and reproducible.
 
 
@@ -338,7 +339,7 @@ None of this is free, and it is not for every booking problem.
 
 ## What I take away from it
 
-- **Contention, not computation, is what costs.** Take the network, the database and the locks off the search path and a single 700 MHz core from 2012 answers 130 searches a second with a complete contract model; a laptop core evaluates a hotel in 0.4 µs on a 100-hotel destination.
+- **Contention, not computation, is what costs.** Take the network, the database and the locks off the search path and a single 700 MHz core from 2012 answers 130 searches a second with a complete contract model; a laptop core evaluates a hotel in 0.4 µs on a 100-hotel destination, and the whole laptop answers 2.5 million searches per second on a small one.
 - **Do less work before doing the same work faster.** Pruning gave as much speed as packing the data, at a fraction of the cost in readability.
 - **Put the locks where correctness needs them, and only there.** Bookings lock rows and take milliseconds; searches lock nothing and take microseconds, and a held room leaves the search results about a millisecond later.
 - **Measure, and distrust your measurements.** A stale benchmark jar, a different CPU behind the same cloud instance type and cold caches on an idle server each told a story that was not true until it was checked.
