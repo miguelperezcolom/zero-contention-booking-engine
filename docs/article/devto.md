@@ -138,7 +138,7 @@ The complete model is also compact: about **54 KB per hotel** for a year of cont
 ![optimised engine on both machines](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/cost-per-hotel.png)
 *JMH, docs/results/JOURNAL.md · optimised engine on both machines*
 
-The cost per hotel stays almost flat from 10 to 100 hotels, because the whole destination sits in the CPU caches. At 1,000 hotels (55 MB) it no longer fits and every search waits on main memory: from 100 to 1,000 hotels the cost per hotel rises 50 % on the laptop, whose large caches still hold part of it, and 2.3 times on the cloud server. I expected sharding to bring every node back into the cached regime. The measurement below says it does not, and why.
+The cost per hotel stays almost flat from 10 to 100 hotels, because the whole destination sits in the CPU caches. At 1,000 hotels (54 MB) it no longer fits and every search waits on main memory: from 100 to 1,000 hotels the cost per hotel rises 50 % on the laptop, whose large caches still hold part of it, and 2.3 times on the cloud server. Put together, a search over 1,000 hotels takes 15 times as long as one over 100 on the laptop (601 µs against 40 µs): ten times as many hotels to evaluate, each about 50 % more expensive because it now comes from main memory. The logic is the same; every hotel gets the same checks and the same pricing, there are simply ten times as many of them. I expected sharding to bring every node back into the cached regime. The measurement below says it does not, and why.
 
 ## How much readability is a microsecond worth?
 

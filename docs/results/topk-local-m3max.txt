@@ -1,0 +1,42 @@
+# TopPageBenchmark, local-m3max, 2026-11-29, engine-core 1c7fff6+searchPage
+openjdk version "26.0.2" 2026-07-21
+# uptime before: 10:34  up 25 days,  6:38, 1 user, load averages: 3.41 3.29 4.27
+Benchmark                              (hotels)  (k)  (nights)  (occupancy)    Mode     Cnt     Score   Error  Units
+TopPageBenchmark.fullThenSort                10   20         7           A2  sample  587949     3,395 ± 0,007  us/op
+TopPageBenchmark.fullThenSort:p0.50          10   20         7           A2  sample             3,792          us/op
+TopPageBenchmark.fullThenSort:p0.99          10   20         7           A2  sample             7,496          us/op
+TopPageBenchmark.fullThenSort                10   50         7           A2  sample  630435     3,388 ± 0,007  us/op
+TopPageBenchmark.fullThenSort:p0.50          10   50         7           A2  sample             3,832          us/op
+TopPageBenchmark.fullThenSort:p0.99          10   50         7           A2  sample             7,664          us/op
+TopPageBenchmark.fullThenSort               100   20         7           A2  sample  283017    35,123 ± 0,102  us/op
+TopPageBenchmark.fullThenSort:p0.50         100   20         7           A2  sample            34,752          us/op
+TopPageBenchmark.fullThenSort:p0.99         100   20         7           A2  sample            66,688          us/op
+TopPageBenchmark.fullThenSort               100   50         7           A2  sample  285556    34,799 ± 0,096  us/op
+TopPageBenchmark.fullThenSort:p0.50         100   50         7           A2  sample            34,624          us/op
+TopPageBenchmark.fullThenSort:p0.99         100   50         7           A2  sample            65,216          us/op
+TopPageBenchmark.fullThenSort              1000   20         7           A2  sample   29214   685,396 ± 5,736  us/op
+TopPageBenchmark.fullThenSort:p0.50        1000   20         7           A2  sample           628,736          us/op
+TopPageBenchmark.fullThenSort:p0.99        1000   20         7           A2  sample          1605,325          us/op
+TopPageBenchmark.fullThenSort              1000   50         7           A2  sample   30247   661,485 ± 5,491  us/op
+TopPageBenchmark.fullThenSort:p0.50        1000   50         7           A2  sample           612,352          us/op
+TopPageBenchmark.fullThenSort:p0.99        1000   50         7           A2  sample          1593,344          us/op
+TopPageBenchmark.topK                        10   20         7           A2  sample  465320     5,388 ± 0,011  us/op
+TopPageBenchmark.topK:p0.50                  10   20         7           A2  sample             6,160          us/op
+TopPageBenchmark.topK:p0.99                  10   20         7           A2  sample            10,368          us/op
+TopPageBenchmark.topK                        10   50         7           A2  sample  471509     5,301 ± 0,011  us/op
+TopPageBenchmark.topK:p0.50                  10   50         7           A2  sample             6,080          us/op
+TopPageBenchmark.topK:p0.99                  10   50         7           A2  sample            10,416          us/op
+TopPageBenchmark.topK                       100   20         7           A2  sample  265547    37,505 ± 0,095  us/op
+TopPageBenchmark.topK:p0.50                 100   20         7           A2  sample            37,056          us/op
+TopPageBenchmark.topK:p0.99                 100   20         7           A2  sample            81,152          us/op
+TopPageBenchmark.topK                       100   50         7           A2  sample  207117    47,978 ± 0,140  us/op
+TopPageBenchmark.topK:p0.50                 100   50         7           A2  sample            49,344          us/op
+TopPageBenchmark.topK:p0.99                 100   50         7           A2  sample            92,160          us/op
+TopPageBenchmark.topK                      1000   20         7           A2  sample   55325   361,893 ± 1,895  us/op
+TopPageBenchmark.topK:p0.50                1000   20         7           A2  sample           362,496          us/op
+TopPageBenchmark.topK:p0.99                1000   20         7           A2  sample           760,832          us/op
+TopPageBenchmark.topK                      1000   50         7           A2  sample   47592   420,462 ± 2,513  us/op
+TopPageBenchmark.topK:p0.50                1000   50         7           A2  sample           407,040          us/op
+TopPageBenchmark.topK:p0.99                1000   50         7           A2  sample           929,792          us/op
+Benchmark result is saved to docs/results/phase3/topk-local-m3max.json
+# uptime after: 10:41  up 25 days,  6:45, 1 user, load averages: 2.80 3.33 3.93

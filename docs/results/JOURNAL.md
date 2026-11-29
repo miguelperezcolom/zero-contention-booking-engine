@@ -1345,3 +1345,29 @@ files; 13 needed fixing. Corrections that also apply to entries above:
 local-m3max, destination 100 hotels, 7 nights, 2 adults, 1,000 searches: **34.1 µs per search** in the
 screenshot `docs/article/images/demo-wasm.jpg` (2026-11-28), **29.7 µs** in the run filmed for the video
 (2026-11-29). Node/V8 for comparison: 42.5 µs (Rust port entry). Browser runs vary with tab state.
+
+## 2026-11-29 · Experiment (discarded): top-k page with a lower-bound index · local-m3max
+
+Idea: a page of the k cheapest hotels without pricing every hotel. Phase 1: a lower bound of each
+hotel's total from the cheap checks (stay open, occupancy, inventory, plan sellable) and the per-block
+price bounds, no night priced. Phase 2: price hotels in bound order, each with the k-th best total as
+its ceiling; stop when the next bound cannot beat the k-th best. Implemented in `SearchEngine.searchPage`
+(Java only). Equivalence test: 63,078 ranks equal to "search everything, sort, take k" (k = 1, 5, 20,
+50, 2000; destinations 10/100/1000; 2/7/14 nights; all occupancies); 0 bytes allocated. With k = 20 it
+priced 22 % of the available hotels.
+
+JMH (`TopPageBenchmark`, 7 nights, A2; raw `topk-local-m3max.txt`, `phase3/topk-local-m3max.json`):
+
+| hotels | search all + sort + take k | top-k, k = 20 | top-k, k = 50 |
+|---|---:|---:|---:|
+| 10 | 3.40 µs | 5.39 µs (slower) | 5.30 µs (slower) |
+| 100 | 35.1 µs | 37.5 µs (slower) | 48.0 µs (slower) |
+| 1000 | 685 µs | 362 µs (×1.9) | 420 µs (×1.6) |
+
+**Discarded.** Phase 1 costs nearly as much as pricing (weights per plan and room, classification
+done twice), and the bounds are too loose to stop early on small destinations; the gain appears only
+at 1000 hotels. And it gives up exactness the API promises: the number of available hotels (only an
+upper bound) and the most expensive total. The full search stays; the code was not committed.
+
+Also clarified in the article: a 1,000-hotel search takes 15× a 100-hotel one on the laptop
+(601 vs 40 µs) = 10× the hotels × ~1.5 per hotel (main memory instead of cache); same logic, more hotels.
