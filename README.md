@@ -12,7 +12,8 @@ answers more than a thousand searches per second, with a complete contract model
   ~25,000 per second over a 100-hotel one.
 - Without locks the search scales with cores: one laptop answers **2.5 million searches per second**
   on a 10-hotel destination with its 10 performance cores (about 15,000 per second on a 1,000-hotel one).
-- Over HTTP, one worker thread serves 8,000 searches per second (100 hotels, p99 under 3 ms).
+- Over HTTP on the laptop, one worker thread serves 8,000 searches per second (100 hotels, p99
+  under 3 ms; load generator on the same machine, so no real network).
 
 What numbers does yours deliver? Everything here is reproducible.
 
