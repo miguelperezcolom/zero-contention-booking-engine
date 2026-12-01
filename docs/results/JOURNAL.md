@@ -1371,3 +1371,20 @@ upper bound) and the most expensive total. The full search stays; the code was n
 
 Also clarified in the article: a 1,000-hotel search takes 15× a 100-hotel one on the laptop
 (601 vs 40 µs) = 10× the hotels × ~1.5 per hotel (main memory instead of cache); same logic, more hotels.
+
+## 2026-12-01 · Pending · HTTP capacity of a whole machine and of the Pi (not measured yet)
+Two gaps found while clarifying the HTTP figures (article and README now say the load generator ran
+on the same laptop, over loopback). Planned for the weekend of 2026-12-05/06.
+
+1. **Raspberry Pi over HTTP.** The "~130 searches per second" in the article title, summary and
+   conclusions and in the README is derived from JMH in process (76 µs/hotel × 100 hotels ≈ 7.6 ms
+   → ~131/s); the Pi has never served requests over HTTP. To do: run `search-node` on the Pi
+   (check it builds for Java 11, like the `-Ppi` bench jar), vegeta from the laptop over the LAN
+   (real network), 100-hotel destination, constant-rate ladder up to saturation. If the figure
+   holds, keep the headline; if not, reword it as in-process capacity (article title, summary,
+   conclusions, README, and the published dev.to post).
+2. **Whole M3 Max over HTTP.** Only one worker thread has been measured (saturation ~10,700 req/s at
+   100 hotels, ~1,140 at 1,000; dispatcher, GC, kernel and vegeta on other cores). Estimate, not
+   measured: ~50,000–100,000 req/s at 100 hotels and ~10,000 at 1,000 with 10 worker threads. To
+   do: node with 10 worker threads, vegeta from another machine so it does not compete for CPU.
+   Watch the JDK `HttpServer` single dispatcher thread: it may saturate before the workers.
