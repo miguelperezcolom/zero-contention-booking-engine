@@ -1388,3 +1388,14 @@ on the same laptop, over loopback). Planned for the weekend of 2026-12-05/06.
    measured: ~50,000–100,000 req/s at 100 hotels and ~10,000 at 1,000 with 10 worker threads. To
    do: node with 10 worker threads, vegeta from another machine so it does not compete for CPU.
    Watch the JDK `HttpServer` single dispatcher thread: it may saturate before the workers.
+
+## 2026-12-02 · Pending · more points for when the work resumes
+In addition to the two HTTP measurements of the 2026-12-01 entry (its point 1, real HTTP requests
+against the Raspberry Pi, stays on the list). Nothing here is started.
+
+3. **What would Claude have proposed unprompted?** Check which solution it proposes for the same
+   problem without the author's design directions.
+4. **Compare with solutions from other models.**
+5. **Use this project for an EventConductor workshop.**
+6. **Add a JMeter chart.** To settle: the HTTP figures so far come from vegeta and the in-process
+   ones from JMH, so this is either a new JMeter run or a chart of one of those.
