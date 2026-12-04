@@ -6,6 +6,7 @@ import io.mateu.zcbe.core.HotelSnapshotBuilder;
 import io.mateu.zcbe.core.HotelSnapshotBuilder.OfferDef;
 import io.mateu.zcbe.core.HotelSnapshotBuilder.PackageDef;
 import io.mateu.zcbe.core.InventoryMode;
+import io.mateu.zcbe.core.Limits;
 import io.mateu.zcbe.core.OfferEffect;
 import io.mateu.zcbe.core.OfferType;
 import io.mateu.zcbe.core.PostingRhythm;
@@ -59,6 +60,7 @@ final class GoldenEdgeCases {
         longStaysAndHorizon();
         audience();
         pools();
+        positional();
     }
 
     static int day(int y, int m, int d) {
@@ -609,6 +611,70 @@ final class GoldenEdgeCases {
         SearchRequest r = new SearchRequest().set(destination, checkIn, 3, TODAY, adults).rooms(rooms)
                 .buyer(client, 0, 0, 0);
         requests.add(r);
+    }
+
+    // ================================================================ 13. positional prices (model v3, phase 3)
+
+    /**
+     * Rooms DBL (0: max 2A, 2C, 2 infants, 4 guests) and FAM (1: max 4A, 3C, 5 guests). Infants 0-1,
+     * children 2-11. Plan 0 public, per unit with single use: DBL 200.00 (single 150.00), FAM 260.00,
+     * 3rd adult 60.00, 4th 55.00, children 1st free / 2nd 40.00 / 3rd 50.00, infant 10.00. Plan 1
+     * for client 7, per person: adults 100 / 90 / 70 / 70 (FAM +20.00 each), children 50 / 30. Plan
+     * 2 for client 8, per unit with its own bands 2-11 and 12-15: DBL 210.00, FAM 270.00, 3rd adult
+     * 90.00, 1st child 40.00 (2-11) or 80.00 (12-15).
+     */
+    private void positional() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 1, 3)
+                .infants(1)
+                .childBand(2, 11)
+                .room(0, 1, 2, 2, 2, 1, 4, 2)
+                .room(1, 1, 4, 3, 2, 1, 5, 2)
+                .allotment(ALL, FIRST_DAY, END, 5);
+        for (int p = 0; p < 3; p++) {
+            b.plan(p, PricingMode.POSITIONAL, CommercialModel.NET);
+        }
+        b.positional(0, true, true);
+        b.positional(1, false, false).audience(1, 7, 0, -1L, -1L);
+        b.positional(2, true, false).planBands(2, 1, 11, 15).audience(2, 8, 0, -1L, -1L);
+        for (int room = 0; room < 2; room++) {
+            int[] s0 = new int[Limits.MAX_SLOTS];
+            s0[HotelSnapshotBuilder.POS_UNIT] = room == 0 ? 20_000 : 26_000;
+            s0[HotelSnapshotBuilder.POS_SINGLE] = room == 0 ? 15_000 : 0;
+            s0[HotelSnapshotBuilder.posAdult(3)] = 6_000;
+            s0[HotelSnapshotBuilder.posAdult(4)] = 5_500;
+            s0[HotelSnapshotBuilder.posChild(0, 2)] = 4_000;
+            s0[HotelSnapshotBuilder.posChild(0, 3)] = 5_000;
+            s0[HotelSnapshotBuilder.POS_INFANT] = 1_000;
+            b.price(0, room, SA, FIRST_DAY, END, s0);
+            int[] s1 = new int[Limits.MAX_SLOTS];
+            int plus = room == 0 ? 0 : 2_000;
+            s1[HotelSnapshotBuilder.posAdult(1)] = 10_000 + plus;
+            s1[HotelSnapshotBuilder.posAdult(2)] = 9_000 + plus;
+            s1[HotelSnapshotBuilder.posAdult(3)] = 7_000 + plus;
+            s1[HotelSnapshotBuilder.posAdult(4)] = 7_000 + plus;
+            s1[HotelSnapshotBuilder.posChild(0, 1)] = 5_000;
+            s1[HotelSnapshotBuilder.posChild(0, 2)] = 3_000;
+            b.price(1, room, SA, FIRST_DAY, END, s1);
+            int[] s2 = new int[Limits.MAX_SLOTS];
+            s2[HotelSnapshotBuilder.POS_UNIT] = room == 0 ? 21_000 : 27_000;
+            s2[HotelSnapshotBuilder.posAdult(3)] = 9_000;
+            s2[HotelSnapshotBuilder.posChild(0, 1)] = 4_000;
+            s2[HotelSnapshotBuilder.posChild(1, 1)] = 8_000;
+            b.price(2, room, SA, FIRST_DAY, END, s2);
+        }
+        int d = add(b.build());
+        int in = day(2027, 7, 1);
+        int[][] guests = {{1}, {2}, {3}, {4}, {2, 7}, {2, 7, 5}, {2, 9, 7, 4}, {2, 10, 2}, {2, 7, 5, 1}, {2, 13},
+                {2, 16}, {4, 13}};
+        for (int client : new int[]{0, 7, 8}) {
+            for (int[] g : guests) {
+                SearchRequest r = new SearchRequest().set(d, in, 2, TODAY, g[0]).buyer(client, 0, 0, 0);
+                for (int k = 1; k < g.length; k++) {
+                    r.addChild(g[k]);
+                }
+                requests.add(r);
+            }
+        }
     }
 
     // ================================================================ helpers

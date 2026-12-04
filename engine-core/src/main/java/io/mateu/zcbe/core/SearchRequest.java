@@ -35,6 +35,15 @@ public final class SearchRequest {
     int taxPayers;
     /** Bands of the (non-infant) children, oldest first: position 0 is the "first child". */
     final int[] childBands = new int[Limits.MAX_CHILDREN];
+    /**
+     * The same classification for prices: the hotel's, or that of a plan with its own bands
+     * ({@code priceClassOf} = that plan, -1 = the hotel's).
+     */
+    int priceAdults;
+    int priceChildren;
+    int priceInfants;
+    final int[] priceBands = new int[Limits.MAX_CHILDREN];
+    int priceClassOf;
     final long[] weights = new long[Limits.MAX_SLOTS];
     final int[] nonZeroSlots = new int[Limits.MAX_SLOTS];
     int nonZeroCount;

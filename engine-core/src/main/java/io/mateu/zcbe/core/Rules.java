@@ -63,6 +63,70 @@ final class Rules {
         req.effChildren = children;
         req.effInfants = infants;
         req.taxPayers = payers;
+        hotelPriceClasses(req);
+    }
+
+    /** Prices use the hotel's classification (plans without their own bands). */
+    private static void hotelPriceClasses(SearchRequest req) {
+        req.priceAdults = req.effAdults;
+        req.priceChildren = req.effChildren;
+        req.priceInfants = req.effInfants;
+        System.arraycopy(req.childBands, 0, req.priceBands, 0, req.effChildren);
+        req.priceClassOf = -1;
+    }
+
+    /**
+     * Classification for the prices of plan {@code p} (model v3 §2): the plan's own bands if it has
+     * them, else the hotel's. Occupancy and inventory always use the hotel's.
+     */
+    static void priceClasses(HotelSnapshot h, int p, SearchRequest req) {
+        int o = h.planBase + p * PLAN_STRIDE;
+        int[] hdr = h.hdr;
+        int own = hdr[o + PL_OWN_BANDS];
+        if (own == 0) {
+            if (req.priceClassOf != -1) {
+                hotelPriceClasses(req);
+            }
+            return;
+        }
+        if (req.priceClassOf == p) {
+            return;
+        }
+        int infantMax = hdr[o + PL_INFANT_MAX];
+        int adults = req.adults;
+        int children = 0;
+        int infants = 0;
+        int[] bands = req.priceBands;
+        for (int i = 0; i < req.childCount; i++) {
+            int age = req.childAges[i];
+            int c = -2;
+            if (age <= infantMax) {
+                c = -1;
+            } else {
+                for (int k = 0; k < own; k++) {
+                    if (age <= hdr[o + PL_BAND_TO + k]) {
+                        c = k;
+                        break;
+                    }
+                }
+            }
+            if (c == -2) {
+                adults++;
+            } else if (c == -1) {
+                infants++;
+            } else {
+                int j = children++;                     // keep oldest (highest band) first
+                while (j > 0 && bands[j - 1] < c) {
+                    bands[j] = bands[j - 1];
+                    j--;
+                }
+                bands[j] = c;
+            }
+        }
+        req.priceAdults = adults;
+        req.priceChildren = children;
+        req.priceInfants = infants;
+        req.priceClassOf = p;
     }
 
     // ================================================================ room level (shared by plans)
@@ -275,6 +339,7 @@ final class Rules {
      *         price the occupancy
      */
     static int weights(HotelSnapshot h, int p, int r, SearchRequest req) {
+        priceClasses(h, p, req);
         int[] hdr = h.hdr;
         int o = h.planBase + p * PLAN_STRIDE;
         long[] w = req.weights;
@@ -282,10 +347,10 @@ final class Rules {
         for (int k = 0; k < slots; k++) {
             w[k] = 0;
         }
-        int adults = req.effAdults;
-        int children = req.effChildren;
-        int infants = req.effInfants;
-        int[] bands = req.childBands;
+        int adults = req.priceAdults;
+        int children = req.priceChildren;
+        int infants = req.priceInfants;
+        int[] bands = req.priceBands;
         int main;
         switch (hdr[o + PL_MODE]) {
             case 0: { // PER_ROOM
@@ -314,6 +379,28 @@ final class Rules {
                 }
                 f += (long) infants * hdr[o + PL_INFANT_FACTOR];
                 w[0] = f;
+                break;
+            }
+            case 3: { // POSITIONAL: every occupied position weighs 1
+                int flags = hdr[o + PL_POS_FLAGS];
+                if ((flags & POS_SINGLE_USE) != 0 && adults == 1 && children == 0) {
+                    main = 1;                           // a lone adult pays the single-use price
+                    w[1] = Money.BP;
+                } else {
+                    main = (flags & POS_PER_UNIT) != 0 ? 0 : 2;
+                    if (main == 0) {
+                        w[0] = Money.BP;
+                    }
+                    for (int a = 1; a <= adults; a++) {
+                        w[1 + Math.min(a, Limits.POS_ADULTS)] += Money.BP;
+                    }
+                    for (int c = 0; c < children; c++) {
+                        w[2 + Limits.POS_ADULTS + bands[c] * Limits.POS_CHILDREN + Math.min(c, Limits.POS_CHILDREN - 1)] += Money.BP;
+                    }
+                }
+                if (infants > 0) {
+                    w[slots - 1] += (long) infants * Money.BP;
+                }
                 break;
             }
             default: { // OCCUPANCY_TABLE

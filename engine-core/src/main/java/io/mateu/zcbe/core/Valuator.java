@@ -57,19 +57,19 @@ public final class Valuator {
         long adultW0 = w[0];
         int mode = h.plan(plan, HotelSnapshot.PL_MODE);
         if (mode == 0) {
-            extraAdults = Math.max(0, req.effAdults - h.includedAdults(room));
+            extraAdults = Math.max(0, req.priceAdults - h.includedAdults(room));
             extraW1 = (long) extraAdults * Money.BP;
         } else if (mode == 1) {
             adultW0 = 0;
-            if (req.effAdults == 1) {
+            if (req.priceAdults == 1) {
                 adultW0 = h.adultFactor(plan, 0);
             } else {
-                for (int a = 1; a <= req.effAdults; a++) {
+                for (int a = 1; a <= req.priceAdults; a++) {
                     adultW0 += h.adultFactor(plan, Math.min(a, 4));
                 }
             }
-        } else {
-            extraAdults = Math.max(0, req.effAdults - 5);
+        } else if (mode == 2) {
+            extraAdults = Math.max(0, req.priceAdults - 5);
         }
 
         final int[] values = h.hdr;
@@ -91,10 +91,17 @@ public final class Valuator {
             } else if (mode == 1) {
                 b = adultW0 * values[v];
                 c = (w[0] - adultW0) * values[v];
-            } else {
+            } else if (mode == 2) {
                 b = w[main] * values[v + main];
                 e = w[5] * values[v + 5];
                 for (int k = 6; k < slots; k++) {
+                    c += w[k] * values[v + k];
+                }
+            } else {                                    // positional: unit and adults / children and infants
+                for (int k = 0; k < 2 + Limits.POS_ADULTS; k++) {
+                    b += w[k] * values[v + k];
+                }
+                for (int k = 2 + Limits.POS_ADULTS; k < slots; k++) {
                     c += w[k] * values[v + k];
                 }
             }

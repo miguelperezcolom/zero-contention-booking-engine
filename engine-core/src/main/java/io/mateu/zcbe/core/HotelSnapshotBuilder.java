@@ -62,6 +62,10 @@ public final class HotelSnapshotBuilder {
     private final int[] planClientGroup;
     private final int[] planPool;
     private final int[] planShare;
+    private final int[] planPosFlags;
+    private final int[] planBandCount;
+    private final int[] planInfantMax;
+    private final int[] planBandTo;
     private final int[] planSellFrom;      // epoch minutes
     private final int[] planSellTo;
     private final short[] planCommissionBp;
@@ -130,6 +134,10 @@ public final class HotelSnapshotBuilder {
         planClientGroup = new int[plans];
         planPool = new int[plans];
         planShare = new int[plans];
+        planPosFlags = new int[plans];
+        planBandCount = new int[plans];
+        planInfantMax = new int[plans];
+        planBandTo = new int[plans * Limits.MAX_BANDS];
         planSellFrom = new int[plans];
         planSellTo = new int[plans];
         planCommissionBp = new short[plans];
@@ -334,6 +342,59 @@ public final class HotelSnapshotBuilder {
         return this;
     }
 
+    // ================================================================ positional prices and plan bands (model v3 §2, §6)
+
+    /** Slot of the unit price in a positional tariff. */
+    public static final int POS_UNIT = 0;
+    /** Slot of the single-use unit price. */
+    public static final int POS_SINGLE = 1;
+    /** Slot of the per-infant price. */
+    public static final int POS_INFANT = 2 + Limits.POS_ADULTS + Limits.MAX_BANDS * Limits.POS_CHILDREN;
+
+    /** Slot of the adult in {@code position} (1..POS_ADULTS) of a positional tariff. */
+    public static int posAdult(int position) {
+        require(position >= 1 && position <= Limits.POS_ADULTS, "adult position out of range");
+        return 1 + position;
+    }
+
+    /** Slot of the child of {@code band} in {@code position} (1..POS_CHILDREN) of a positional tariff. */
+    public static int posChild(int band, int position) {
+        require(band >= 0 && band < Limits.MAX_BANDS && position >= 1 && position <= Limits.POS_CHILDREN,
+                "child band or position out of range");
+        return 2 + Limits.POS_ADULTS + band * Limits.POS_CHILDREN + position - 1;
+    }
+
+    /**
+     * A positional plan is priced per unit (slot {@link #POS_UNIT} is the room and positions add to
+     * it) or per person (the unit slot is 0 and the first adult is the main price); with
+     * {@code singleUse} a lone adult pays slot {@link #POS_SINGLE} instead.
+     */
+    public HotelSnapshotBuilder positional(int plan, boolean perUnit, boolean singleUse) {
+        checkDeclared(plan);
+        require(planMode[plan] == PricingMode.POSITIONAL.ordinal(), "plan is not positional");
+        planPosFlags[plan] = (perUnit ? HotelSnapshot.POS_PER_UNIT : 0) | (singleUse ? HotelSnapshot.POS_SINGLE_USE : 0);
+        return this;
+    }
+
+    /**
+     * Child bands of the plan itself (prices only; occupancy uses the hotel's): infants up to
+     * {@code infantMaxAge} (-1 = none), then contiguous bands ending at each of {@code bandToAges}.
+     */
+    public HotelSnapshotBuilder planBands(int plan, int infantMaxAge, int... bandToAges) {
+        checkDeclared(plan);
+        require(infantMaxAge >= -1 && infantMaxAge <= 5, "infant max age out of range");
+        require(bandToAges.length >= 1 && bandToAges.length <= Limits.MAX_BANDS, "1 to " + Limits.MAX_BANDS + " bands");
+        int from = infantMaxAge + 1;
+        for (int k = 0; k < bandToAges.length; k++) {
+            require(bandToAges[k] >= from && bandToAges[k] <= 17, "band ages must grow and end by 17");
+            planBandTo[plan * Limits.MAX_BANDS + k] = bandToAges[k];
+            from = bandToAges[k] + 1;
+        }
+        planBandCount[plan] = bandToAges.length;
+        planInfantMax[plan] = infantMaxAge;
+        return this;
+    }
+
     /** The plan sells from {@code pool}, at most {@code shareBp} of its units each night ({@link Money#BP} = all). */
     public HotelSnapshotBuilder planPool(int plan, int pool, int shareBp) {
         checkDeclared(plan);
@@ -398,6 +459,9 @@ public final class HotelSnapshotBuilder {
         planSaleScopes[plan] = -1L;
         planPool[plan] = 0;
         planShare[plan] = (int) Money.BP;
+        planPosFlags[plan] = mode == PricingMode.POSITIONAL ? HotelSnapshot.POS_PER_UNIT : 0;
+        planBandCount[plan] = 0;
+        planInfantMax[plan] = -1;
         planSellFrom[plan] = OPEN_START;
         planSellTo[plan] = OPEN_END;
         prices[plan] = new int[rooms * days * boards * slotsOf(mode)];
@@ -710,6 +774,10 @@ public final class HotelSnapshotBuilder {
         a.planClientGroup = planClientGroup.clone();
         a.planPool = planPool.clone();
         a.planShare = planShare.clone();
+        a.planPosFlags = planPosFlags.clone();
+        a.planBandCount = planBandCount.clone();
+        a.planInfantMax = planInfantMax.clone();
+        a.planBandTo = planBandTo.clone();
         a.planSellFrom = planSellFrom.clone();
         a.planSellTo = planSellTo.clone();
         a.planCommissionBp = planCommissionBp.clone();
@@ -872,7 +940,9 @@ public final class HotelSnapshotBuilder {
         a.boardOrder = new int[plans * boards];
         for (int p = 0; p < plans; p++) {
             int s = a.planSlots[p];
-            int mains = planMode[p] == PricingMode.OCCUPANCY_TABLE.ordinal() ? 5 : 1;
+            // slots that can be the main one: the 1..5-adult prices, or unit / single use / first adult
+            int mains = planMode[p] == PricingMode.OCCUPANCY_TABLE.ordinal() ? 5
+                    : planMode[p] == PricingMode.POSITIONAL.ordinal() ? 3 : 1;
             int[] pr = prices[p];
             double[] roomSum = new double[rooms];
             double[] boardSum = new double[boards];
@@ -1138,6 +1208,12 @@ public final class HotelSnapshotBuilder {
             b.planClientGroup[p] = s.planClientGroup(p);
             b.planPool[p] = s.planPool(p);
             b.planShare[p] = s.planShareBp(p);
+            b.planPosFlags[p] = s.plan(p, HotelSnapshot.PL_POS_FLAGS);
+            b.planBandCount[p] = s.planBands(p);
+            b.planInfantMax[p] = s.planInfantMaxAge(p);
+            for (int band = 0; band < Limits.MAX_BANDS; band++) {
+                b.planBandTo[p * Limits.MAX_BANDS + band] = s.planBandToAge(p, band);
+            }
             b.planSellFrom[p] = s.planSellFromMinute(p);
             b.planSellTo[p] = s.planSellToMinute(p);
             b.planCommissionBp[p] = (short) s.commissionBp(p);
@@ -1202,6 +1278,8 @@ public final class HotelSnapshotBuilder {
                 return 2;
             case PER_PERSON:
                 return 1;
+            case POSITIONAL:
+                return Limits.MAX_SLOTS;
             default:
                 return 6 + Limits.MAX_BANDS;
         }
@@ -1358,6 +1436,10 @@ public final class HotelSnapshotBuilder {
         long[] planMarkets;
         int[] planPool;
         int[] planShare;
+        int[] planPosFlags;
+        int[] planBandCount;
+        int[] planInfantMax;
+        int[] planBandTo;
         int lines;
         int pools;
         short[] lineRoom;

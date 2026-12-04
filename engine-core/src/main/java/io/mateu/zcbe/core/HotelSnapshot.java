@@ -39,7 +39,7 @@ public final class HotelSnapshot {
     static final int RM_MAX_OCC = 5;
     static final int RM_INCLUDED = 6;
 
-    static final int PLAN_STRIDE = 35;
+    static final int PLAN_STRIDE = 42;
     static final int PL_MODE = 0;
     static final int PL_COMMERCIAL = 1;
     static final int PL_SELL_FROM = 2;     // epoch minutes, [from, to)
@@ -61,6 +61,13 @@ public final class HotelSnapshot {
     static final int PL_CLIENT_GROUP = 32;  // 0 = any client group
     static final int PL_POOL = 33;          // inventory pool the plan consumes (0 = house)
     static final int PL_SHARE = 34;         // share of the pool's units the plan may sell, bp (BP = all)
+    static final int PL_POS_FLAGS = 35;     // positional plans: POS_PER_UNIT, POS_SINGLE_USE
+    static final int PL_OWN_BANDS = 36;     // number of the plan's own child bands, 0 = the hotel's
+    static final int PL_INFANT_MAX = 37;    // the plan's infant max age (-1 = none) when it has own bands
+    static final int PL_BAND_TO = 38;       // + band (MAX_BANDS): last age of each own band
+
+    static final int POS_PER_UNIT = 1;
+    static final int POS_SINGLE_USE = 2;
 
     static final int RS_STRIDE = 8;
     static final int RS_FLAGS = 0;
@@ -242,6 +249,12 @@ public final class HotelSnapshot {
             hdr[o + PL_CLIENT_GROUP] = a.planClientGroup[p];
             hdr[o + PL_POOL] = a.planPool[p];
             hdr[o + PL_SHARE] = a.planShare[p];
+            hdr[o + PL_POS_FLAGS] = a.planPosFlags[p];
+            hdr[o + PL_OWN_BANDS] = a.planBandCount[p];
+            hdr[o + PL_INFANT_MAX] = a.planInfantMax[p];
+            for (int band = 0; band < Limits.MAX_BANDS; band++) {
+                hdr[o + PL_BAND_TO + band] = a.planBandTo[p * Limits.MAX_BANDS + band];
+            }
         }
         for (int s = 0; s < restrictionSets; s++) {
             int o = rsBase + s * RS_STRIDE;
@@ -907,6 +920,29 @@ public final class HotelSnapshot {
         return plan(plan, PL_SHARE);
     }
 
+    /** Positional plans: priced per unit (true) or per person. */
+    public boolean positionalPerUnit(int plan) {
+        return (plan(plan, PL_POS_FLAGS) & POS_PER_UNIT) != 0;
+    }
+
+    /** Positional plans: a single adult pays the single-use slot. */
+    public boolean positionalSingleUse(int plan) {
+        return (plan(plan, PL_POS_FLAGS) & POS_SINGLE_USE) != 0;
+    }
+
+    /** Child bands of the plan itself, 0 = it uses the hotel's. */
+    public int planBands(int plan) {
+        return plan(plan, PL_OWN_BANDS);
+    }
+
+    public int planInfantMaxAge(int plan) {
+        return plan(plan, PL_INFANT_MAX);
+    }
+
+    public int planBandToAge(int plan, int band) {
+        return plan(plan, PL_BAND_TO + band);
+    }
+
     /** Client the plan is reserved to; 0 = any client. */
     public int planClient(int plan) {
         return plan(plan, PL_CLIENT);
@@ -1230,6 +1266,12 @@ public final class HotelSnapshot {
                     && hdr[o + PL_SLOTS] == HotelSnapshotBuilder.slotsOf(PricingMode.values()[mode]), "plan mode");
             check(in(hdr[o + PL_INFANT_PCT], 0, Money.BP) && in(hdr[o + PL_INFANT_FACTOR], 0, Money.BP), "plan infants");
             check(hdr[o + PL_CLIENT] >= 0 && hdr[o + PL_CLIENT_GROUP] >= 0, "plan client");
+            check(in(hdr[o + PL_POS_FLAGS], 0, 3) && in(hdr[o + PL_OWN_BANDS], 0, Limits.MAX_BANDS)
+                    && in(hdr[o + PL_INFANT_MAX], -1, 5), "plan positional and bands");
+            for (int band = 0, from = hdr[o + PL_INFANT_MAX] + 1; band < hdr[o + PL_OWN_BANDS]; band++) {
+                check(in(hdr[o + PL_BAND_TO + band], from, 17), "plan band ages");
+                from = hdr[o + PL_BAND_TO + band] + 1;
+            }
             check(hdr[o + PL_SELL_FROM] < hdr[o + PL_SELL_TO], "plan sell window");
             check(valuesIn(o + PL_CHILD_PCT, Limits.MAX_BANDS, 0, Money.BP), "plan child %");
             check(valuesIn(o + PL_ADULT_FACTOR, 5, 0, 3 * Money.BP), "plan adult factors");

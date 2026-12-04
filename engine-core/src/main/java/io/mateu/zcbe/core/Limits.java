@@ -54,8 +54,12 @@ public final class Limits {
     /** Child age bands per hotel. */
     public static final int MAX_BANDS = 4;
 
-    /** Price slots per board in a tariff (occupancy table: 5 levels + extra adult + one per band). */
-    public static final int MAX_SLOTS = 6 + MAX_BANDS;
+    /** Positions with their own price in positional tariffs (model v3 §6). */
+    public static final int POS_ADULTS = 4;
+    public static final int POS_CHILDREN = 3;
+
+    /** Price slots per board in a tariff: positional (unit, single use, adults, children by band, infant). */
+    public static final int MAX_SLOTS = 2 + POS_ADULTS + MAX_BANDS * POS_CHILDREN + 1;
 
     /** Offers and packages per hotel. */
     public static final int MAX_OFFERS = 32;
