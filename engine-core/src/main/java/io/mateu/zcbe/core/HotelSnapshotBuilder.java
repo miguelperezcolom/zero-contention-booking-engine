@@ -50,8 +50,12 @@ public final class HotelSnapshotBuilder {
     private final byte[] planMode;
     private final byte[] planCommercial;
     private final long[] planChannels;
-    private final long[] planMarkets;
-    private final int[] planSellFrom;
+    private final long[] planMarkets;      // MARKET_WORDS per plan
+    private final long[] planAgentTypes;
+    private final long[] planSaleScopes;
+    private final int[] planClient;
+    private final int[] planClientGroup;
+    private final int[] planSellFrom;      // epoch minutes
     private final int[] planSellTo;
     private final short[] planCommissionBp;
     private final short[] markupBp;
@@ -86,7 +90,7 @@ public final class HotelSnapshotBuilder {
         require(days > 0, "days must be > 0");
         require(rooms > 0 && rooms <= Limits.MAX_ROOM_TYPES, "rooms must be in [1, 64]");
         require(boards > 0 && boards <= 8, "boards must be in [1, 8]");
-        require(plans > 0 && plans <= Limits.MAX_PLANS, "plans must be in [1, 16]");
+        require(plans > 0 && plans <= Limits.MAX_PLANS, "plans must be in [1, " + Limits.MAX_PLANS + "]");
         this.hotelId = hotelId;
         this.destinationId = destinationId;
         this.firstDay = firstDay;
@@ -112,7 +116,11 @@ public final class HotelSnapshotBuilder {
         planMode = new byte[plans];
         planCommercial = new byte[plans];
         planChannels = new long[plans];
-        planMarkets = new long[plans];
+        planMarkets = new long[plans * Limits.MARKET_WORDS];
+        planAgentTypes = new long[plans];
+        planSaleScopes = new long[plans];
+        planClient = new int[plans];
+        planClientGroup = new int[plans];
         planSellFrom = new int[plans];
         planSellTo = new int[plans];
         planCommissionBp = new short[plans];
@@ -252,7 +260,9 @@ public final class HotelSnapshotBuilder {
         planMode[plan] = (byte) mode.ordinal();
         planCommercial[plan] = (byte) commercial.ordinal();
         planChannels[plan] = -1L;
-        planMarkets[plan] = -1L;
+        java.util.Arrays.fill(planMarkets, plan * Limits.MARKET_WORDS, (plan + 1) * Limits.MARKET_WORDS, -1L);
+        planAgentTypes[plan] = -1L;
+        planSaleScopes[plan] = -1L;
         planSellFrom[plan] = OPEN_START;
         planSellTo[plan] = OPEN_END;
         prices[plan] = new int[rooms * days * boards * slotsOf(mode)];
@@ -264,20 +274,67 @@ public final class HotelSnapshotBuilder {
         return this;
     }
 
+    /**
+     * Channels and markets 0..63 of a plan. A market mask of -1 means every market (0..255);
+     * otherwise markets 64..255 are closed (see {@link #markets} for those).
+     */
     public HotelSnapshotBuilder channels(int plan, long channelMask, long marketMask) {
         checkDeclared(plan);
         planChannels[plan] = channelMask;
-        planMarkets[plan] = marketMask;
+        int o = plan * Limits.MARKET_WORDS;
+        planMarkets[o] = marketMask;
+        for (int w = 1; w < Limits.MARKET_WORDS; w++) {
+            planMarkets[o + w] = marketMask == -1L ? -1L : 0L;
+        }
         return this;
     }
 
-    /** Booking days on which the plan is sold, {@code [from, to)}. */
+    /** Markets (0..255) the plan is sold to, replacing the current ones. */
+    public HotelSnapshotBuilder markets(int plan, int... markets) {
+        checkDeclared(plan);
+        int o = plan * Limits.MARKET_WORDS;
+        java.util.Arrays.fill(planMarkets, o, o + Limits.MARKET_WORDS, 0L);
+        for (int m : markets) {
+            require(m >= 0 && m < Limits.MAX_MARKETS, "market out of range (0..255)");
+            planMarkets[o + (m >>> 6)] |= 1L << (m & 63);
+        }
+        return this;
+    }
+
+    /**
+     * Who can buy the plan (docs/design/model-v3.md §4): a client id and a client group id
+     * (0 = any), and masks of agent types and sale scopes (-1 = all).
+     */
+    public HotelSnapshotBuilder audience(int plan, int client, int clientGroup, long agentTypes, long saleScopes) {
+        checkDeclared(plan);
+        require(client >= 0 && clientGroup >= 0, "client ids must be >= 0");
+        planClient[plan] = client;
+        planClientGroup[plan] = clientGroup;
+        planAgentTypes[plan] = agentTypes;
+        planSaleScopes[plan] = saleScopes;
+        return this;
+    }
+
+    /** Booking days on which the plan is sold, {@code [from, to)} (from midnight to midnight). */
     public HotelSnapshotBuilder sellWindow(int plan, int from, int to) {
+        require(from < to, "empty sell window");
+        return sellWindowMinutes(plan, from == OPEN_START ? OPEN_START : dayToMinute(from),
+                to == OPEN_END ? OPEN_END : dayToMinute(to));
+    }
+
+    /** Booking instants (epoch minutes) at which the plan is sold, {@code [from, to)}. */
+    public HotelSnapshotBuilder sellWindowMinutes(int plan, int from, int to) {
         checkDeclared(plan);
         require(from < to, "empty sell window");
         planSellFrom[plan] = from;
         planSellTo[plan] = to;
         return this;
+    }
+
+    private static int dayToMinute(int epochDay) {
+        long m = (long) epochDay * Limits.MINUTES_PER_DAY;
+        require(m > Integer.MIN_VALUE && m < Integer.MAX_VALUE, "sell window day out of range");
+        return (int) m;
     }
 
     public HotelSnapshotBuilder commission(int plan, int bp) {
@@ -514,6 +571,10 @@ public final class HotelSnapshotBuilder {
         a.planCommercial = planCommercial.clone();
         a.planChannels = planChannels.clone();
         a.planMarkets = planMarkets.clone();
+        a.planAgentTypes = planAgentTypes.clone();
+        a.planSaleScopes = planSaleScopes.clone();
+        a.planClient = planClient.clone();
+        a.planClientGroup = planClientGroup.clone();
         a.planSellFrom = planSellFrom.clone();
         a.planSellTo = planSellTo.clone();
         a.planCommissionBp = planCommissionBp.clone();
@@ -830,9 +891,15 @@ public final class HotelSnapshotBuilder {
         for (int p = 0; p < s.plans; p++) {
             b.plan(p, s.pricingMode(p), s.commercialModel(p));
             b.planChannels[p] = s.planChannels(p);
-            b.planMarkets[p] = s.planMarkets(p);
-            b.planSellFrom[p] = s.planSellFrom(p);
-            b.planSellTo[p] = s.planSellTo(p);
+            for (int w = 0; w < Limits.MARKET_WORDS; w++) {
+                b.planMarkets[p * Limits.MARKET_WORDS + w] = s.planMarkets(p, w);
+            }
+            b.planAgentTypes[p] = s.planAgentTypes(p);
+            b.planSaleScopes[p] = s.planSaleScopes(p);
+            b.planClient[p] = s.planClient(p);
+            b.planClientGroup[p] = s.planClientGroup(p);
+            b.planSellFrom[p] = s.planSellFromMinute(p);
+            b.planSellTo[p] = s.planSellToMinute(p);
             b.planCommissionBp[p] = (short) s.commissionBp(p);
             b.infantPct[p] = (short) s.infantPct(p);
             b.infantFactor[p] = (short) s.infantFactor(p);
@@ -1049,6 +1116,10 @@ public final class HotelSnapshotBuilder {
         byte[] planCommercial;
         long[] planChannels;
         long[] planMarkets;
+        long[] planAgentTypes;
+        long[] planSaleScopes;
+        int[] planClient;
+        int[] planClientGroup;
         int[] planSellFrom;
         int[] planSellTo;
         short[] planCommissionBp;

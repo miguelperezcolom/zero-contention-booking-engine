@@ -57,6 +57,7 @@ final class GoldenEdgeCases {
         guests();
         offers();
         longStaysAndHorizon();
+        audience();
     }
 
     static int day(int y, int m, int d) {
@@ -480,6 +481,67 @@ final class GoldenEdgeCases {
         req(d, END - 59, 60, TODAY, 2);          // one night too far -> no result
     }
 
+    // ================================================================ 11. audience (model v3, phase 1)
+
+    /**
+     * 41 net per-room plans; the cheapest one a buyer may see wins. Plan 0 is public at 100.00 and
+     * plans 8-39 public at 120.00; plan 40 (beyond the v2 limit of 16 plans) public at 95.00 is the
+     * anonymous answer. Cheaper plans are reserved: plan 1 to client 7 (80.00), plan 2 to client
+     * group 3 (85.00), plan 3 to agent type 1 (82.00), plan 4 to sale scope 2 (81.00), plan 5 to
+     * market 200 (79.00), plan 6 to bookings made 10:00-18:00 of 2026-12-01 (78.00), plan 7 to
+     * client 7 in market 70 (70.00).
+     */
+    private void audience() {
+        int plans = 41;
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 1, 1, plans)
+                .childBand(0, 11)
+                .room(0, 3, 2, 4, 2)
+                .allotment(ALL, FIRST_DAY, END, 9);
+        int[] price = new int[plans];
+        java.util.Arrays.fill(price, 12_000);
+        price[0] = 10_000;
+        price[1] = 8_000;
+        price[2] = 8_500;
+        price[3] = 8_200;
+        price[4] = 8_100;
+        price[5] = 7_900;
+        price[6] = 7_800;
+        price[7] = 7_000;
+        price[40] = 9_500;
+        for (int p = 0; p < plans; p++) {
+            b.plan(p, PricingMode.PER_ROOM, CommercialModel.NET).childPct(p, 0, 5_000);
+            b.price(p, 0, SA, FIRST_DAY, END, price[p], 3_000);
+        }
+        b.audience(1, 7, 0, -1L, -1L);
+        b.audience(2, 0, 3, -1L, -1L);
+        b.audience(3, 0, 0, 1L << 1, -1L);
+        b.audience(4, 0, 0, -1L, 1L << 2);
+        b.markets(5, 200);
+        int open = TODAY * 1440 + 10 * 60;
+        b.sellWindowMinutes(6, open, open + 8 * 60);
+        b.audience(7, 7, 0, -1L, -1L).markets(7, 70);
+        int d = add(b.build());
+        int in = day(2027, 5, 10);
+        buyer(d, in, TODAY * 1440, 0, 0, 0, 0, 0);            // anonymous: plan 40 (95.00)
+        buyer(d, in, TODAY * 1440, 7, 0, 0, 0, 0);            // client 7: plan 1 (80.00)
+        buyer(d, in, TODAY * 1440, 8, 0, 0, 0, 0);            // another client: plan 40
+        buyer(d, in, TODAY * 1440, 8, 3, 0, 0, 0);            // group 3: plan 2 (85.00)
+        buyer(d, in, TODAY * 1440, 0, 0, 1, 0, 0);            // agent type 1: plan 3 (82.00)
+        buyer(d, in, TODAY * 1440, 0, 0, 0, 2, 0);            // sale scope 2: plan 4 (81.00)
+        buyer(d, in, TODAY * 1440, 0, 0, 1, 2, 0);            // both: plan 4
+        buyer(d, in, TODAY * 1440, 0, 0, 0, 0, 200);          // market 200: plan 5 (79.00)
+        buyer(d, in, TODAY * 1440, 0, 0, 0, 0, 199);          // market 199: plan 40
+        buyer(d, in, TODAY * 1440, 0, 0, 0, 0, 63);           // market 63 (v2 range): plan 40
+        buyer(d, in, open - 1, 0, 0, 0, 0, 0);                // 09:59: plan 40
+        buyer(d, in, open, 0, 0, 0, 0, 0);                    // 10:00: plan 6 (78.00)
+        buyer(d, in, open + 8 * 60 - 1, 0, 0, 0, 0, 0);       // 17:59: plan 6
+        buyer(d, in, open + 8 * 60, 0, 0, 0, 0, 0);           // 18:00 (exclusive): plan 40
+        buyer(d, in, open, 7, 0, 0, 0, 70);                   // client 7 in market 70: plan 7 (70.00)
+        buyer(d, in, open, 7, 0, 0, 0, 71);                   // client 7 in market 71, 10:00: plan 6
+        buyer(d, in, TODAY * 1440, 7, 3, 1, 2, 200);          // every audience at once: plan 5 (79.00)
+        buyer(d, in, (in + 1) * 1440, 0, 0, 0, 0, 0);         // booked after arrival: no result
+    }
+
     // ================================================================ helpers
 
     /** {@code rooms} x {@code boards} hotel, one net per-room plan at {@code price} (room 0 board 0; others too until overridden). */
@@ -509,6 +571,13 @@ final class GoldenEdgeCases {
     private int add(HotelSnapshot h) {
         hotels.add(h);
         return h.destinationId();
+    }
+
+    private void buyer(int destination, int checkIn, int bookingMinute, int client, int group, int agentType, int saleScope,
+                       int market) {
+        SearchRequest r = new SearchRequest().set(destination, checkIn, 2, TODAY, 2).bookingTime(bookingMinute)
+                .buyer(client, group, agentType, saleScope).channel(0, market);
+        requests.add(r);
     }
 
     private void req(int destination, int checkIn, int nights, int bookingDay, int adults) {

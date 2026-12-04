@@ -35,8 +35,9 @@ import java.util.List;
  * <ul>
  *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
  *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
- *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market
- *       (days are epoch days);</li>
+ *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
+ *       bookingMinute,client,clientGroup,agentType,saleScope (days are epoch days, bookingMinute epoch minutes;
+ *       bookingDay is the day of bookingMinute);</li>
  *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable
  *       — one line per available hotel, in result order.</li>
  * </ul>
@@ -81,7 +82,8 @@ public final class GoldenExport {
         int id = 0;
         long lines = 0;
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
-            requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market");
+            requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
+                    + "bookingMinute,client,clientGroup,agentType,saleScope");
             expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable");
             for (int d = 0; d < spec.destinations(); d++) {
                 for (int nights : NIGHTS) {
@@ -108,7 +110,8 @@ public final class GoldenExport {
         }
         requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
                 + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
-                + req.channel() + "," + req.market());
+                + req.channel() + "," + req.market() + "," + req.bookingMinute() + "," + req.client() + ","
+                + req.clientGroup() + "," + req.agentType() + "," + req.saleScope());
         int found = engine.search(req, result);
         for (int i = 0; i < found; i++) {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","

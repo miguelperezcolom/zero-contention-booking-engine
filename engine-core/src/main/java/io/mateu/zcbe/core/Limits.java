@@ -24,11 +24,22 @@ public final class Limits {
     /** Room types per hotel (they index a 64-bit mask). */
     public static final int MAX_ROOM_TYPES = 64;
 
-    /** Rate plans per hotel. */
-    public static final int MAX_PLANS = 16;
+    /** Rate plans per hotel (they index a 64-bit mask): contracts with many clients need many plans. */
+    public static final int MAX_PLANS = 64;
 
     /** Channels with their own markup (channel ids 0..MAX_CHANNELS-1). Masks cover 64 ids. */
     public static final int MAX_CHANNELS = 16;
+
+    /** Markets (e.g. countries of origin): ids 0..MAX_MARKETS-1, a plan holds them in MARKET_WORDS longs. */
+    public static final int MAX_MARKETS = 256;
+    public static final int MARKET_WORDS = MAX_MARKETS / 64;
+
+    /** Agent types and sale scopes: ids 0..63 (64-bit masks). */
+    public static final int MAX_AGENT_TYPES = 64;
+    public static final int MAX_SALE_SCOPES = 64;
+
+    /** Minutes per day: sell windows are in epoch minutes. */
+    public static final int MINUTES_PER_DAY = 1440;
 
     /** Child age bands per hotel. */
     public static final int MAX_BANDS = 4;

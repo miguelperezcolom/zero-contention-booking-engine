@@ -121,11 +121,22 @@ final class Rules {
 
     // ================================================================ plan level
 
+    /**
+     * Audience of a plan (docs/design/model-v3.md §4): client and client group (0 = any), agent
+     * type, sale scope, channel, market and sell window (epoch minutes).
+     */
     static boolean planSellable(HotelSnapshot h, int p, SearchRequest req) {
         int o = h.planBase + p * PLAN_STRIDE;
-        return (h.masks[h.maskPlanChannels + p] & (1L << req.channel)) != 0
-                && (h.masks[h.maskPlanMarkets + p] & (1L << req.market)) != 0
-                && req.bookingDay >= h.hdr[o + PL_SELL_FROM] && req.bookingDay < h.hdr[o + PL_SELL_TO];
+        int[] hdr = h.hdr;
+        long[] masks = h.masks;
+        int client = hdr[o + PL_CLIENT];
+        int group = hdr[o + PL_CLIENT_GROUP];
+        return (masks[h.maskPlanChannels + p] & (1L << req.channel)) != 0
+                && (masks[h.maskPlanMarkets + p * Limits.MARKET_WORDS + (req.market >>> 6)] & (1L << (req.market & 63))) != 0
+                && (client == 0 || client == req.client) && (group == 0 || group == req.clientGroup)
+                && (masks[h.maskPlanAgentTypes + p] & (1L << req.agentType)) != 0
+                && (masks[h.maskPlanSaleScopes + p] & (1L << req.saleScope)) != 0
+                && req.bookingMinute >= hdr[o + PL_SELL_FROM] && req.bookingMinute < hdr[o + PL_SELL_TO];
     }
 
     /**

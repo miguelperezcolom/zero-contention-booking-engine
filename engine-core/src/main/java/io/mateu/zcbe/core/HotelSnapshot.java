@@ -13,8 +13,9 @@ import java.util.Arrays;
  *       plan's tariff table, contiguous;</li>
  *   <li>{@code cal} ({@code short[]}): per plan × room × day, the tariff index and the restriction
  *       set index side by side ({@code cal[((p*R+r)*D+d)*2]} and {@code +1});</li>
- *   <li>{@code masks} ({@code long[]}): allowed occupancies, plan channels and markets, closed
- *       channels of each restriction set;</li>
+ *   <li>{@code masks} ({@code long[]}): allowed occupancies, plan channels, markets (256 bits,
+ *       {@link Limits#MARKET_WORDS} words per plan), agent types and sale scopes, closed channels of
+ *       each restriction set;</li>
  *   <li>inventory, kept apart because it changes with every booking: {@code allotment}
  *       ({@code short[R*D]}) and {@code bits} ({@code long[]}: hotel stop sales, room stop sales,
  *       free sale, on request). An inventory update copies only these (see {@link #withInventory}).</li>
@@ -34,10 +35,10 @@ public final class HotelSnapshot {
     static final int RM_MAX_OCC = 5;
     static final int RM_INCLUDED = 6;
 
-    static final int PLAN_STRIDE = 31;
+    static final int PLAN_STRIDE = 33;
     static final int PL_MODE = 0;
     static final int PL_COMMERCIAL = 1;
-    static final int PL_SELL_FROM = 2;
+    static final int PL_SELL_FROM = 2;     // epoch minutes, [from, to)
     static final int PL_SELL_TO = 3;
     static final int PL_SLOTS = 4;
     static final int PL_TARIFFS = 5;        // absolute index of the plan's tariff table in hdr
@@ -52,6 +53,8 @@ public final class HotelSnapshot {
     static final int PL_BLOCK_MIN = 28;     // absolute index in hdr of [room][board][block] minimums
     static final int PL_ROOM_ORDER = 29;    // absolute index in hdr of the rooms, cheapest first
     static final int PL_BOARD_ORDER = 30;   // absolute index in hdr of the boards, cheapest first
+    static final int PL_CLIENT = 31;        // 0 = any client
+    static final int PL_CLIENT_GROUP = 32;  // 0 = any client group
 
     static final int RS_STRIDE = 8;
     static final int RS_FLAGS = 0;
@@ -100,7 +103,9 @@ public final class HotelSnapshot {
     final int boundBlocks;           // 28-day blocks of the price lower bounds
     final int restrictionSets;
     final int maskPlanChannels;      // masks offset of plan channels
-    final int maskPlanMarkets;
+    final int maskPlanMarkets;       // MARKET_WORDS words per plan
+    final int maskPlanAgentTypes;
+    final int maskPlanSaleScopes;
     final int maskClosedChannels;    // masks offset of restriction set closed channels
     final short[] markupBp;          // [p*MAX_CHANNELS + channel]
     final int[] markupFixed;
@@ -214,6 +219,8 @@ public final class HotelSnapshot {
             hdr[o + PL_BLOCK_MIN] = boundBase + p * rooms * boards * boundBlocks;
             hdr[o + PL_ROOM_ORDER] = orderBase + plans + p * rooms;
             hdr[o + PL_BOARD_ORDER] = orderBase + plans + plans * rooms + p * boards;
+            hdr[o + PL_CLIENT] = a.planClient[p];
+            hdr[o + PL_CLIENT_GROUP] = a.planClientGroup[p];
         }
         for (int s = 0; s < restrictionSets; s++) {
             int o = rsBase + s * RS_STRIDE;
@@ -240,14 +247,18 @@ public final class HotelSnapshot {
             cal[2 * i + 1] = a.restrictionIndex[i];
         }
 
-        // masks: allowed occupancy | plan channels | plan markets | closed channels per set
+        // masks: allowed occupancy | plan channels | plan markets | agent types | sale scopes | closed channels per set
         maskPlanChannels = rooms;
         maskPlanMarkets = rooms + plans;
-        maskClosedChannels = rooms + 2 * plans;
+        maskPlanAgentTypes = maskPlanMarkets + plans * Limits.MARKET_WORDS;
+        maskPlanSaleScopes = maskPlanAgentTypes + plans;
+        maskClosedChannels = maskPlanSaleScopes + plans;
         masks = new long[maskClosedChannels + restrictionSets];
         System.arraycopy(a.allowedOccupancy, 0, masks, 0, rooms);
         System.arraycopy(a.planChannels, 0, masks, maskPlanChannels, plans);
-        System.arraycopy(a.planMarkets, 0, masks, maskPlanMarkets, plans);
+        System.arraycopy(a.planMarkets, 0, masks, maskPlanMarkets, plans * Limits.MARKET_WORDS);
+        System.arraycopy(a.planAgentTypes, 0, masks, maskPlanAgentTypes, plans);
+        System.arraycopy(a.planSaleScopes, 0, masks, maskPlanSaleScopes, plans);
         System.arraycopy(a.rsClosedChannels, 0, masks, maskClosedChannels, restrictionSets);
         markupBp = a.markupBp;
         markupFixed = a.markupFixed;
@@ -327,6 +338,8 @@ public final class HotelSnapshot {
         restrictionSets = base.restrictionSets;
         maskPlanChannels = base.maskPlanChannels;
         maskPlanMarkets = base.maskPlanMarkets;
+        maskPlanAgentTypes = base.maskPlanAgentTypes;
+        maskPlanSaleScopes = base.maskPlanSaleScopes;
         maskClosedChannels = base.maskClosedChannels;
         markupBp = base.markupBp;
         markupFixed = base.markupFixed;
@@ -471,6 +484,8 @@ public final class HotelSnapshot {
         out.writeInt(restrictionSets);
         out.writeInt(maskPlanChannels);
         out.writeInt(maskPlanMarkets);
+        out.writeInt(maskPlanAgentTypes);
+        out.writeInt(maskPlanSaleScopes);
         out.writeInt(maskClosedChannels);
         out.writeShorts(markupBp);
         out.writeInts(markupFixed);
@@ -542,6 +557,8 @@ public final class HotelSnapshot {
         restrictionSets = in.readInt();
         maskPlanChannels = in.readInt();
         maskPlanMarkets = in.readInt();
+        maskPlanAgentTypes = in.readInt();
+        maskPlanSaleScopes = in.readInt();
         maskClosedChannels = in.readInt();
         markupBp = in.readShorts();
         markupFixed = in.readInts();
@@ -733,17 +750,48 @@ public final class HotelSnapshot {
         return masks[maskPlanChannels + plan];
     }
 
-    public long planMarkets(int plan) {
-        return masks[maskPlanMarkets + plan];
+    /** Markets {@code 64*word .. 64*word+63} the plan is sold to ({@code word} in {@code [0, MARKET_WORDS)}). */
+    public long planMarkets(int plan, int word) {
+        return masks[maskPlanMarkets + plan * Limits.MARKET_WORDS + word];
     }
 
-    /** Booking-day window, epoch days {@code [from, to)}; unbounded ends are MIN/MAX_VALUE. */
-    public int planSellFrom(int plan) {
+    public long planAgentTypes(int plan) {
+        return masks[maskPlanAgentTypes + plan];
+    }
+
+    public long planSaleScopes(int plan) {
+        return masks[maskPlanSaleScopes + plan];
+    }
+
+    /** Client the plan is reserved to; 0 = any client. */
+    public int planClient(int plan) {
+        return plan(plan, PL_CLIENT);
+    }
+
+    /** Client group the plan is reserved to; 0 = any group. */
+    public int planClientGroup(int plan) {
+        return plan(plan, PL_CLIENT_GROUP);
+    }
+
+    /** Sell window, epoch minutes {@code [from, to)}; unbounded ends are MIN/MAX_VALUE. */
+    public int planSellFromMinute(int plan) {
         return plan(plan, PL_SELL_FROM);
     }
 
-    public int planSellTo(int plan) {
+    public int planSellToMinute(int plan) {
         return plan(plan, PL_SELL_TO);
+    }
+
+    /** First booking day touched by the sell window (MIN_VALUE if unbounded). */
+    public int planSellFrom(int plan) {
+        int m = planSellFromMinute(plan);
+        return m == Integer.MIN_VALUE ? m : Math.floorDiv(m, Limits.MINUTES_PER_DAY);
+    }
+
+    /** Day after the last booking day touched by the sell window (MAX_VALUE if unbounded). */
+    public int planSellTo(int plan) {
+        int m = planSellToMinute(plan);
+        return m == Integer.MAX_VALUE ? m : Math.floorDiv(m + Limits.MINUTES_PER_DAY - 1, Limits.MINUTES_PER_DAY);
     }
 
     public int commissionBp(int plan) {
@@ -940,7 +988,7 @@ public final class HotelSnapshot {
      */
     public long footprintBytes() {
         Object[] all = arrays();
-        long total = align(12 + 27 * 4 + (all.length + 1) * 4L);   // shell: ints + references
+        long total = align(12 + 29 * 4 + (all.length + 1) * 4L);   // shell: ints + references
         total += align(16 + 2L * currency.length()) + align(24);   // currency String
         for (Object o : all) {
             total += align(16 + (long) java.lang.reflect.Array.getLength(o) * elementBytes(o));
@@ -1036,6 +1084,8 @@ public final class HotelSnapshot {
             check(in(mode, 0, PricingMode.values().length - 1)
                     && hdr[o + PL_SLOTS] == HotelSnapshotBuilder.slotsOf(PricingMode.values()[mode]), "plan mode");
             check(in(hdr[o + PL_INFANT_PCT], 0, Money.BP) && in(hdr[o + PL_INFANT_FACTOR], 0, Money.BP), "plan infants");
+            check(hdr[o + PL_CLIENT] >= 0 && hdr[o + PL_CLIENT_GROUP] >= 0, "plan client");
+            check(hdr[o + PL_SELL_FROM] < hdr[o + PL_SELL_TO], "plan sell window");
             check(valuesIn(o + PL_CHILD_PCT, Limits.MAX_BANDS, 0, Money.BP), "plan child %");
             check(valuesIn(o + PL_ADULT_FACTOR, 5, 0, 3 * Money.BP), "plan adult factors");
             check(valuesIn(o + PL_CHILD_FACTOR, 2 * Limits.MAX_BANDS, 0, Money.BP), "plan child factors");
@@ -1061,8 +1111,10 @@ public final class HotelSnapshot {
                 check(in(cal[(int) (2 * i)], 0, tariffs - 1) && in(cal[(int) (2 * i + 1)], 0, restrictionSets - 1), "cal index");
             }
         }
-        check(maskPlanChannels == r && maskPlanMarkets == r + p && maskClosedChannels == r + 2 * p
-                && masks.length == r + 2 * p + restrictionSets, "masks layout");
+        long planMaskWords = p * (3 + Limits.MARKET_WORDS);
+        check(maskPlanChannels == r && maskPlanMarkets == r + p && maskPlanAgentTypes == r + p + p * Limits.MARKET_WORDS
+                && maskPlanSaleScopes == maskPlanAgentTypes + p && maskClosedChannels == r + planMaskWords
+                && masks.length == r + planMaskWords + restrictionSets, "masks layout");
         check(markupBp.length == p * Limits.MAX_CHANNELS && markupFixed.length == p * Limits.MAX_CHANNELS, "markups");
         for (int k = 0; k < markupBp.length; k++) {
             check(in(markupBp[k], 0, Money.BP) && in(markupFixed[k], 0, Limits.MAX_PRICE_CENTS), "markup value");

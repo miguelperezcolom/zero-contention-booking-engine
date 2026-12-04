@@ -1,7 +1,8 @@
 package io.mateu.zcbe.core;
 
 /**
- * A search: {@code rooms} identical rooms with the same occupancy, for a channel and market.
+ * A search: {@code rooms} identical rooms with the same occupancy, for a buyer (client, client
+ * group, agent type, sale scope), a channel and a market (docs/design/model-v3.md §1).
  * Mutable and reusable: owned by the caller, one per thread, never shared by concurrent searches.
  *
  * <p>It also carries the per-hotel working state of the search (guest classification, eligible
@@ -13,12 +14,19 @@ public final class SearchRequest {
     int checkIn;
     int nights;
     int bookingDay;
+    /** Booking instant in epoch minutes; {@code bookingDay} is its day. */
+    int bookingMinute;
     int adults;
     final int[] childAges = new int[Limits.MAX_CHILDREN];
     int childCount;
     int roomsRequested = 1;
     int channel;
     int market;
+    /** Buyer: client and client group ids (0 = anonymous / none), agent type and sale scope (0..63). */
+    int client;
+    int clientGroup;
+    int agentType;
+    int saleScope;
 
     // ---------------------------------------------------------------- working state (per hotel)
     int effAdults;
@@ -69,11 +77,44 @@ public final class SearchRequest {
         this.checkIn = checkInEpochDay;
         this.nights = nights;
         this.bookingDay = bookingEpochDay;
+        this.bookingMinute = bookingEpochDay * Limits.MINUTES_PER_DAY;
         this.adults = adults;
         this.childCount = 0;
         this.roomsRequested = 1;
         this.channel = 0;
         this.market = 0;
+        this.client = 0;
+        this.clientGroup = 0;
+        this.agentType = 0;
+        this.saleScope = 0;
+        return this;
+    }
+
+    /**
+     * Booking instant in epoch minutes (sell windows have a time); also sets the booking day. Without
+     * it the booking is made at midnight of the booking day given to {@link #set}.
+     */
+    public SearchRequest bookingTime(int epochMinute) {
+        this.bookingMinute = epochMinute;
+        this.bookingDay = Math.floorDiv(epochMinute, Limits.MINUTES_PER_DAY);
+        return this;
+    }
+
+    /**
+     * Who buys: client and client group ids (0 = anonymous, sees only plans open to any client),
+     * agent type and sale scope (0..63).
+     */
+    public SearchRequest buyer(int client, int clientGroup, int agentType, int saleScope) {
+        if (client < 0 || clientGroup < 0) {
+            throw new IllegalArgumentException("client ids must be >= 0");
+        }
+        if (agentType < 0 || agentType >= Limits.MAX_AGENT_TYPES || saleScope < 0 || saleScope >= Limits.MAX_SALE_SCOPES) {
+            throw new IllegalArgumentException("agent type and sale scope must be in 0..63");
+        }
+        this.client = client;
+        this.clientGroup = clientGroup;
+        this.agentType = agentType;
+        this.saleScope = saleScope;
         return this;
     }
 
@@ -98,10 +139,10 @@ public final class SearchRequest {
         return this;
     }
 
-    /** Sales channel (0..63; markup is defined for 0..15) and market (0..63). */
+    /** Sales channel (0..63; markup is defined for 0..15) and market (0..255). */
     public SearchRequest channel(int channel, int market) {
-        if (channel < 0 || channel > 63 || market < 0 || market > 63) {
-            throw new IllegalArgumentException("channel and market must be in 0..63");
+        if (channel < 0 || channel > 63 || market < 0 || market >= Limits.MAX_MARKETS) {
+            throw new IllegalArgumentException("channel must be in 0..63 and market in 0..255");
         }
         this.channel = channel;
         this.market = market;
@@ -122,6 +163,10 @@ public final class SearchRequest {
 
     public int bookingDay() {
         return bookingDay;
+    }
+
+    public int bookingMinute() {
+        return bookingMinute;
     }
 
     public int adults() {
@@ -146,5 +191,21 @@ public final class SearchRequest {
 
     public int market() {
         return market;
+    }
+
+    public int client() {
+        return client;
+    }
+
+    public int clientGroup() {
+        return clientGroup;
+    }
+
+    public int agentType() {
+        return agentType;
+    }
+
+    public int saleScope() {
+        return saleScope;
     }
 }

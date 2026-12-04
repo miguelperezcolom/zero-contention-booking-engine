@@ -22,7 +22,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class SnapshotCodec {
 
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
     private static final int SNAPSHOT_MAGIC = 0x5342435A;   // "ZCBS" little-endian
     private static final int INVENTORY_MAGIC = 0x4942435A;  // "ZCBI"
 
