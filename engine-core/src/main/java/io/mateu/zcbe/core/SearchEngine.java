@@ -38,6 +38,28 @@ public final class SearchEngine {
         return out.size();
     }
 
+    /** Rooms of {@code roomsFit} that {@code pool} can sell for the stay, memoized in the request for this hotel. */
+    private static void poolInventory(HotelSnapshot h, int pool, long roomsFit, SearchRequest req, int d0, int nights,
+                                      int units, int stamp) {
+        long ok = 0;
+        long onRequest = 0;
+        final int base = pool * Limits.MAX_ROOM_TYPES;
+        for (long left = roomsFit; left != 0; left &= left - 1) {
+            int r = Long.numberOfTrailingZeros(left);
+            int line = Rules.poolRoomLine(h, pool, r, req, d0, nights, units, (int) Money.BP);
+            if (line >= 0) {
+                ok |= 1L << r;
+                req.poolLine[base + r] = (short) line;
+                if (req.lineStatus == Rules.AVAILABLE_ON_REQUEST) {
+                    onRequest |= 1L << r;
+                }
+            }
+        }
+        req.poolOk[pool] = ok;
+        req.poolOnRequest[pool] = onRequest;
+        req.poolStamp[pool] = stamp;
+    }
+
     private static void searchHotel(HotelSnapshot h, int hi, SearchRequest req, int lead, SearchResult out) {
         final int nights = req.nights;
         final int d0 = Rules.openDayIndex(h, req.checkIn, nights);
@@ -47,23 +69,23 @@ public final class SearchEngine {
         Rules.classify(h, req);
         final int units = req.roomsRequested;
 
-        // rooms: occupancy and shared inventory, once for every plan
-        long roomsOk = 0;
-        long roomsOnRequest = 0;
+        // rooms whose occupancy fits, then the house inventory (pool 0), once for every plan
+        long roomsFit = 0;
         for (int r = 0, rooms = h.rooms; r < rooms; r++) {
-            if (!Rules.occupancyFits(h, r, req.effAdults, req.effChildren, req.effInfants)) {
-                continue;
-            }
-            int status = Rules.inventory(h, r, d0, nights, units);
-            if (status == Rules.UNAVAILABLE) {
-                continue;
-            }
-            roomsOk |= 1L << r;
-            if (status == Rules.AVAILABLE_ON_REQUEST) {
-                roomsOnRequest |= 1L << r;
+            if (Rules.occupancyFits(h, r, req.effAdults, req.effChildren, req.effInfants)) {
+                roomsFit |= 1L << r;
             }
         }
-        if (roomsOk == 0) {
+        if (roomsFit == 0) {
+            return;
+        }
+        int stamp = ++req.hotelStamp;
+        if (stamp == 0) {                               // wrapped: forget every memo
+            java.util.Arrays.fill(req.poolStamp, 0);
+            stamp = ++req.hotelStamp;
+        }
+        poolInventory(h, 0, roomsFit, req, d0, nights, units, stamp);
+        if (req.poolOk[0] == 0 && h.pools == 1) {
             return;
         }
         if (h.offType.length > 0) {
@@ -100,6 +122,8 @@ public final class SearchEngine {
         long bestSelling = Long.MAX_VALUE;
         long bestNet = 0;
         long bestOffers = 0;
+        int bestLine = -1;
+        boolean bestOnRequest = false;
         int bestKey = Integer.MAX_VALUE;            // (plan, room, board): breaks ties as catalog order
 
         // cheapest plans, rooms and boards first: a good winner early lets the bounds prune the rest
@@ -109,6 +133,43 @@ public final class SearchEngine {
                 continue;
             }
             final int planAt = h.planBase + p * HotelSnapshot.PLAN_STRIDE;
+            // inventory of the plan's pool: memoized per pool, or for this plan alone if it has a share
+            final int pool = hdr[planAt + HotelSnapshot.PL_POOL];
+            final int share = hdr[planAt + HotelSnapshot.PL_SHARE];
+            final long roomsOk;
+            final long roomsOnRequest;
+            final short[] lineOf;
+            final int lineBase;
+            if (share == Money.BP) {
+                if (req.poolStamp[pool] != stamp) {
+                    poolInventory(h, pool, roomsFit, req, d0, nights, units, stamp);
+                }
+                roomsOk = req.poolOk[pool];
+                roomsOnRequest = req.poolOnRequest[pool];
+                lineOf = req.poolLine;
+                lineBase = pool * Limits.MAX_ROOM_TYPES;
+            } else {
+                long ok = 0;
+                long onRequest = 0;
+                for (long left = roomsFit; left != 0; left &= left - 1) {
+                    int r = Long.numberOfTrailingZeros(left);
+                    int line = Rules.poolRoomLine(h, pool, r, req, d0, nights, units, share);
+                    if (line >= 0) {
+                        ok |= 1L << r;
+                        req.shareLine[r] = (short) line;
+                        if (req.lineStatus == Rules.AVAILABLE_ON_REQUEST) {
+                            onRequest |= 1L << r;
+                        }
+                    }
+                }
+                roomsOk = ok;
+                roomsOnRequest = onRequest;
+                lineOf = req.shareLine;
+                lineBase = 0;
+            }
+            if (roomsOk == 0) {
+                continue;
+            }
             final int slots = hdr[planAt + HotelSnapshot.PL_SLOTS];
             final int roomOrder = hdr[planAt + HotelSnapshot.PL_ROOM_ORDER];
             final int boardOrder = hdr[planAt + HotelSnapshot.PL_BOARD_ORDER];
@@ -205,6 +266,8 @@ public final class SearchEngine {
                         bestNet = net;
                         bestOffers = mask;
                         bestKey = key;
+                        bestLine = lineOf[lineBase + r];
+                        bestOnRequest = ((roomsOnRequest >>> r) & 1L) != 0;
                     }
                 }
             }
@@ -213,11 +276,11 @@ public final class SearchEngine {
         final int bestRoom = bestPlan < 0 ? -1 : (bestKey / 8) % Limits.MAX_ROOM_TYPES;
         final int bestBoard = bestPlan < 0 ? -1 : bestKey % 8;
         if (bestPlan >= 0) {
-            int flags = ((roomsOnRequest >>> bestRoom) & 1L) != 0 ? SearchResult.ON_REQUEST : 0;
+            int flags = bestOnRequest ? SearchResult.ON_REQUEST : 0;
             if (hdr[h.planBase + bestPlan * HotelSnapshot.PLAN_STRIDE + HotelSnapshot.PL_REFUNDABLE] != 0) {
                 flags |= SearchResult.REFUNDABLE;
             }
-            out.add(hi, h.hotelId, bestPlan, bestRoom, bestBoard, bestOffers, bestNet, bestSelling,
+            out.add(hi, h.hotelId, bestPlan, bestRoom, bestBoard, bestLine, bestOffers, bestNet, bestSelling,
                     Rules.touristTax(h, req), flags);
         }
     }

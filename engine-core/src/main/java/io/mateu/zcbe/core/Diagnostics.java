@@ -40,7 +40,7 @@ public final class Diagnostics {
         if (Bits.anySet(h.bits, h.bitsRoomStop + room * h.words, d0, d0 + n)) {
             return DiscardReason.STOP_SALES;
         }
-        if (Rules.inventory(h, room, d0, n, req.roomsRequested) == Rules.UNAVAILABLE) {
+        if (Rules.planRoomLine(h, plan, room, req, d0, n, req.roomsRequested) < 0) {
             return DiscardReason.NO_INVENTORY;
         }
         if (!Rules.planSellable(h, plan, req)) {

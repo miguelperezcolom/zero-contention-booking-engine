@@ -23,6 +23,7 @@ public final class ValuationGrid {
     int plan;
     int room;
     int board;
+    int line;
     long offers;
     int extraAdultCount;
     long stayOffer;
@@ -57,6 +58,11 @@ public final class ValuationGrid {
 
     public int board() {
         return board;
+    }
+
+    /** Inventory line the option sells from. */
+    public int line() {
+        return line;
     }
 
     /** Applied offers: bit {@code o} = offer index {@code o} of the hotel. */

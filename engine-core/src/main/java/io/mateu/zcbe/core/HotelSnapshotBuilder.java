@@ -40,11 +40,16 @@ public final class HotelSnapshotBuilder {
     private final byte[] includedAdults;
     private final long[] allowedOccupancy;
 
-    private final short[] allotment;
+    private final short[] allotment;       // house lines (pool 0, use 0), one per room
     private final long[] freeSale;
     private final long[] onRequest;
     private final long[] roomStopSales;
     private final long[] hotelStopSales;
+
+    // pools and uses (model v3 §3, §5): pool 0 and use 0 always exist
+    private final List<Boolean> poolBound = new ArrayList<>(java.util.Collections.singletonList(false));
+    private final List<Long> uses = new ArrayList<>(java.util.Collections.singletonList(0L));
+    private final List<LineDef> extraLines = new ArrayList<>();
 
     private final boolean[] planDefined;
     private final byte[] planMode;
@@ -55,6 +60,8 @@ public final class HotelSnapshotBuilder {
     private final long[] planSaleScopes;
     private final int[] planClient;
     private final int[] planClientGroup;
+    private final int[] planPool;
+    private final int[] planShare;
     private final int[] planSellFrom;      // epoch minutes
     private final int[] planSellTo;
     private final short[] planCommissionBp;
@@ -121,6 +128,8 @@ public final class HotelSnapshotBuilder {
         planSaleScopes = new long[plans];
         planClient = new int[plans];
         planClientGroup = new int[plans];
+        planPool = new int[plans];
+        planShare = new int[plans];
         planSellFrom = new int[plans];
         planSellTo = new int[plans];
         planCommissionBp = new short[plans];
@@ -250,6 +259,130 @@ public final class HotelSnapshotBuilder {
         return this;
     }
 
+    // ================================================================ pools and uses (model v3 §3, §5)
+
+    /** Declares inventory pool {@code pool} (1, 2, ... in order; pool 0 is the house). */
+    public HotelSnapshotBuilder pool(int pool, boolean boundToHouse) {
+        require(pool == poolBound.size(), "pools must be declared in order, next is " + poolBound.size());
+        require(pool < Limits.MAX_POOLS, "too many pools");
+        poolBound.add(boundToHouse);
+        return this;
+    }
+
+    /**
+     * Declares use {@code use} (1, 2, ... in order; use 0 is "any occupancy"): the (adults, children)
+     * combinations it allows, bit {@link #occupancyBit}.
+     */
+    public HotelSnapshotBuilder use(int use, long occupancyMask) {
+        require(use == uses.size(), "uses must be declared in order, next is " + uses.size());
+        require(use < Limits.MAX_USES, "too many uses");
+        require(occupancyMask != 0, "a use must allow some occupancy (use 0 allows any)");
+        uses.add(occupancyMask);
+        return this;
+    }
+
+    /**
+     * Declares a distribution: the inventory line of {@code room} and {@code use} in {@code pool}.
+     * The house line of each room (pool 0, use 0) exists already. Within a pool and room, lines are
+     * matched against the occupancy in declaration order, specific uses before use 0.
+     */
+    public HotelSnapshotBuilder distribution(int pool, int room, int use) {
+        checkPool(pool);
+        checkRoom(room);
+        require(use >= 0 && use < uses.size(), "use not declared");
+        require(findLine(pool, room, use) == null && !(pool == 0 && use == 0), "distribution already declared");
+        require(rooms + extraLines.size() < Limits.MAX_LINES, "too many inventory lines");
+        extraLines.add(new LineDef(pool, room, use, days, words));
+        return this;
+    }
+
+    /** Units of a distribution for epoch days {@code [from, to)}. */
+    public HotelSnapshotBuilder allotment(int pool, int room, int use, int from, int to, int units) {
+        if (pool == 0 && use == 0) {
+            return allotment(room, from, to, units);
+        }
+        require(units >= 0 && units <= Limits.MAX_ALLOTMENT, "allotment out of range");
+        LineDef l = line(pool, room, use);
+        java.util.Arrays.fill(l.allotment, day(from), dayEnd(from, to), (short) units);
+        return this;
+    }
+
+    public HotelSnapshotBuilder inventoryMode(int pool, int room, int use, int from, int to, InventoryMode mode) {
+        if (pool == 0 && use == 0) {
+            return inventoryMode(room, from, to, mode);
+        }
+        LineDef l = line(pool, room, use);
+        for (int d = day(from), e = dayEnd(from, to); d < e; d++) {
+            Bits.set(l.freeSale, 0, d, mode == InventoryMode.FREE_SALE);
+            Bits.set(l.onRequest, 0, d, mode == InventoryMode.ON_REQUEST);
+        }
+        return this;
+    }
+
+    /**
+     * When the distribution of ({@code room}, {@code use}) in {@code pool} cannot sell a stay, the
+     * stay is sold from the distribution of ({@code toRoom}, {@code toUse}) of the same pool (a base
+     * room). The guest still gets {@code room}; the units come from the fallback.
+     */
+    public HotelSnapshotBuilder fallback(int pool, int room, int use, int toRoom, int toUse) {
+        require(!(pool == 0 && use == 0), "the house lines have no fallback; declare a distribution");
+        LineDef l = line(pool, room, use);
+        require(toRoom != room || toUse != use, "a distribution cannot fall back on itself");
+        require((pool == 0 && toUse == 0) || findLine(pool, toRoom, toUse) != null, "fallback distribution not declared");
+        l.fallbackRoom = toRoom;
+        l.fallbackUse = toUse;
+        return this;
+    }
+
+    /** The plan sells from {@code pool}, at most {@code shareBp} of its units each night ({@link Money#BP} = all). */
+    public HotelSnapshotBuilder planPool(int plan, int pool, int shareBp) {
+        checkDeclared(plan);
+        checkPool(pool);
+        require(shareBp >= 1 && shareBp <= Money.BP, "share out of range (1..10000 bp)");
+        planPool[plan] = pool;
+        planShare[plan] = shareBp;
+        return this;
+    }
+
+    private void checkPool(int pool) {
+        require(pool >= 0 && pool < poolBound.size(), "pool not declared");
+    }
+
+    private LineDef findLine(int pool, int room, int use) {
+        for (LineDef l : extraLines) {
+            if (l.pool == pool && l.room == room && l.use == use) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    private LineDef line(int pool, int room, int use) {
+        LineDef l = findLine(pool, room, use);
+        require(l != null, "distribution not declared: pool " + pool + ", room " + room + ", use " + use);
+        return l;
+    }
+
+    private static final class LineDef {
+        final int pool;
+        final int room;
+        final int use;
+        final short[] allotment;
+        final long[] freeSale;
+        final long[] onRequest;
+        int fallbackRoom = -1;
+        int fallbackUse = -1;
+
+        LineDef(int pool, int room, int use, int days, int words) {
+            this.pool = pool;
+            this.room = room;
+            this.use = use;
+            this.allotment = new short[days];
+            this.freeSale = new long[words];
+            this.onRequest = new long[words];
+        }
+    }
+
     // ================================================================ rate plans
 
     /** Declares a rate plan. Must precede its prices. Sold on every channel and market by default. */
@@ -263,6 +396,8 @@ public final class HotelSnapshotBuilder {
         java.util.Arrays.fill(planMarkets, plan * Limits.MARKET_WORDS, (plan + 1) * Limits.MARKET_WORDS, -1L);
         planAgentTypes[plan] = -1L;
         planSaleScopes[plan] = -1L;
+        planPool[plan] = 0;
+        planShare[plan] = (int) Money.BP;
         planSellFrom[plan] = OPEN_START;
         planSellTo[plan] = OPEN_END;
         prices[plan] = new int[rooms * days * boards * slotsOf(mode)];
@@ -562,9 +697,7 @@ public final class HotelSnapshotBuilder {
         a.maxOccupancy = maxOccupancy.clone();
         a.includedAdults = includedAdults.clone();
         a.allowedOccupancy = allowedOccupancy.clone();
-        a.allotment = allotment.clone();
-        a.freeSale = freeSale.clone();
-        a.onRequest = onRequest.clone();
+        encodeLines(a);
         a.roomStopSales = roomStopSales.clone();
         a.hotelStopSales = hotelStopSales.clone();
         a.planMode = planMode.clone();
@@ -575,6 +708,8 @@ public final class HotelSnapshotBuilder {
         a.planSaleScopes = planSaleScopes.clone();
         a.planClient = planClient.clone();
         a.planClientGroup = planClientGroup.clone();
+        a.planPool = planPool.clone();
+        a.planShare = planShare.clone();
         a.planSellFrom = planSellFrom.clone();
         a.planSellTo = planSellTo.clone();
         a.planCommissionBp = planCommissionBp.clone();
@@ -595,6 +730,85 @@ public final class HotelSnapshotBuilder {
         a.taxMinAge = taxMinAge;
         a.taxMaxNights = taxMaxNights;
         return new HotelSnapshot(a);
+    }
+
+    /**
+     * Inventory lines: the house lines first (line r = room r), then the declared distributions in
+     * declaration order; per (pool, room) the matching order puts specific uses first, use 0 last.
+     */
+    private void encodeLines(Arrays a) {
+        int n = rooms + extraLines.size();
+        a.lines = n;
+        a.pools = poolBound.size();
+        a.allotment = java.util.Arrays.copyOf(allotment, n * days);
+        a.freeSale = java.util.Arrays.copyOf(freeSale, n * words);
+        a.onRequest = java.util.Arrays.copyOf(onRequest, n * words);
+        a.lineRoom = new short[n];
+        a.lineUse = new short[n];
+        a.lineFallback = new short[n];
+        java.util.Arrays.fill(a.lineFallback, (short) -1);
+        int[] linePool = new int[n];
+        for (int r = 0; r < rooms; r++) {
+            a.lineRoom[r] = (short) r;
+        }
+        for (int k = 0; k < extraLines.size(); k++) {
+            LineDef l = extraLines.get(k);
+            int line = rooms + k;
+            a.lineRoom[line] = (short) l.room;
+            a.lineUse[line] = (short) l.use;
+            linePool[line] = l.pool;
+            System.arraycopy(l.allotment, 0, a.allotment, line * days, days);
+            System.arraycopy(l.freeSale, 0, a.freeSale, line * words, words);
+            System.arraycopy(l.onRequest, 0, a.onRequest, line * words, words);
+        }
+        for (int k = 0; k < extraLines.size(); k++) {
+            LineDef l = extraLines.get(k);
+            if (l.fallbackRoom >= 0) {
+                int target = l.pool == 0 && l.fallbackUse == 0 ? l.fallbackRoom
+                        : rooms + extraLines.indexOf(findLine(l.pool, l.fallbackRoom, l.fallbackUse));
+                a.lineFallback[rooms + k] = (short) target;
+            }
+        }
+        for (int line = 0; line < n; line++) {          // chains end within MAX_FALLBACK_HOPS hops, no cycles
+            int at = a.lineFallback[line];
+            int hops = 0;
+            while (at >= 0) {
+                require(++hops <= Limits.MAX_FALLBACK_HOPS && at != line, "fallback chain too long or cyclic");
+                at = a.lineFallback[at];
+            }
+        }
+        int pools = poolBound.size();
+        a.poolRoomStart = new int[pools * rooms + 1];
+        a.lineOrder = new short[n];
+        int pos = 0;
+        for (int p = 0; p < pools; p++) {
+            for (int r = 0; r < rooms; r++) {
+                a.poolRoomStart[p * rooms + r] = pos;
+                for (int line = rooms; line < n; line++) {      // specific uses, in declaration order
+                    if (linePool[line] == p && a.lineRoom[line] == r && a.lineUse[line] != 0) {
+                        a.lineOrder[pos++] = (short) line;
+                    }
+                }
+                if (p == 0) {
+                    a.lineOrder[pos++] = (short) r;              // the house line: any occupancy, last
+                } else {
+                    for (int line = rooms; line < n; line++) {
+                        if (linePool[line] == p && a.lineRoom[line] == r && a.lineUse[line] == 0) {
+                            a.lineOrder[pos++] = (short) line;
+                        }
+                    }
+                }
+            }
+        }
+        a.poolRoomStart[pools * rooms] = pos;
+        a.useMasks = new long[uses.size()];
+        for (int u = 0; u < uses.size(); u++) {
+            a.useMasks[u] = uses.get(u);
+        }
+        a.poolFlags = new byte[pools];
+        for (int p = 0; p < pools; p++) {
+            a.poolFlags[p] = (byte) (poolBound.get(p) ? HotelSnapshot.POOL_BOUND_TO_HOUSE : 0);
+        }
     }
 
     private void encodeTariffs(Arrays a) {
@@ -888,6 +1102,30 @@ public final class HotelSnapshotBuilder {
         for (int d = 0; d < s.days; d++) {
             Bits.set(b.hotelStopSales, 0, d, s.stopSales(d));
         }
+        for (int p = 1; p < s.pools; p++) {
+            b.pool(p, s.poolBoundToHouse(p));
+        }
+        for (int u = 1; u < s.uses(); u++) {
+            b.use(u, s.useMask(u));
+        }
+        for (int line = s.rooms; line < s.lines; line++) {
+            int pool = s.linePool(line);
+            int room = s.lineRoom(line);
+            int use = s.lineUse(line);
+            b.distribution(pool, room, use);
+            LineDef l = b.line(pool, room, use);
+            for (int d = 0; d < s.days; d++) {
+                l.allotment[d] = (short) s.lineAllotment(line, d);
+                Bits.set(l.freeSale, 0, d, s.lineInventoryMode(line, d) == InventoryMode.FREE_SALE);
+                Bits.set(l.onRequest, 0, d, s.lineInventoryMode(line, d) == InventoryMode.ON_REQUEST);
+            }
+        }
+        for (int line = s.rooms; line < s.lines; line++) {
+            int to = s.lineFallback(line);
+            if (to >= 0) {
+                b.fallback(s.linePool(line), s.lineRoom(line), s.lineUse(line), s.lineRoom(to), s.lineUse(to));
+            }
+        }
         for (int p = 0; p < s.plans; p++) {
             b.plan(p, s.pricingMode(p), s.commercialModel(p));
             b.planChannels[p] = s.planChannels(p);
@@ -898,6 +1136,8 @@ public final class HotelSnapshotBuilder {
             b.planSaleScopes[p] = s.planSaleScopes(p);
             b.planClient[p] = s.planClient(p);
             b.planClientGroup[p] = s.planClientGroup(p);
+            b.planPool[p] = s.planPool(p);
+            b.planShare[p] = s.planShareBp(p);
             b.planSellFrom[p] = s.planSellFromMinute(p);
             b.planSellTo[p] = s.planSellToMinute(p);
             b.planCommissionBp[p] = (short) s.commissionBp(p);
@@ -1116,6 +1356,17 @@ public final class HotelSnapshotBuilder {
         byte[] planCommercial;
         long[] planChannels;
         long[] planMarkets;
+        int[] planPool;
+        int[] planShare;
+        int lines;
+        int pools;
+        short[] lineRoom;
+        short[] lineUse;
+        short[] lineFallback;
+        int[] poolRoomStart;
+        short[] lineOrder;
+        long[] useMasks;
+        byte[] poolFlags;
         long[] planAgentTypes;
         long[] planSaleScopes;
         int[] planClient;

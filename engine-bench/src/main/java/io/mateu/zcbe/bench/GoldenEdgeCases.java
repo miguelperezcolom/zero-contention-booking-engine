@@ -58,6 +58,7 @@ final class GoldenEdgeCases {
         offers();
         longStaysAndHorizon();
         audience();
+        pools();
     }
 
     static int day(int y, int m, int d) {
@@ -540,6 +541,74 @@ final class GoldenEdgeCases {
         buyer(d, in, open, 7, 0, 0, 0, 71);                   // client 7 in market 71, 10:00: plan 6
         buyer(d, in, TODAY * 1440, 7, 3, 1, 2, 200);          // every audience at once: plan 5 (79.00)
         buyer(d, in, (in + 1) * 1440, 0, 0, 0, 0, 0);         // booked after arrival: no result
+    }
+
+    // ================================================================ 12. pools and uses (model v3, phase 2)
+
+    /**
+     * Rooms DBL (0) and FAM (1), house allotment 2 each. Plan 0 public at 100.00 (DBL) / 150.00
+     * (FAM) from the house. Plan 1 for client 7 at 80.00 / 120.00 from pool 1: DBL single use
+     * (use 1 = 1 adult) 2 units, DBL any use 1 unit, FAM any use 0 units falling back on the DBL
+     * any-use line. Plan 2 for client 8 at 70.00 / 110.00 from pool 2, bound to the house: DBL 4
+     * units, FAM 4 units. Plan 3 for client 9 at 60.00 from pool 2 with a 50 % share. Extra adult
+     * 30.00. Periods: house DBL full (2027-06-10), pool 1 DBL any-use line on request
+     * (2027-06-20), room stop sales of the FAM (2027-06-30).
+     */
+    private void pools() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 1, 4)
+                .childBand(0, 11)
+                .room(0, 2, 1, 3, 2)
+                .room(1, 4, 2, 5, 2)
+                .allotment(ALL, FIRST_DAY, END, 2)
+                .pool(1, false)
+                .pool(2, true)
+                .use(1, HotelSnapshotBuilder.occupancyBit(1, 0))
+                .distribution(1, 0, 1)
+                .distribution(1, 0, 0)
+                .distribution(1, 1, 0)
+                .distribution(2, 0, 0)
+                .distribution(2, 1, 0)
+                .allotment(1, 0, 1, FIRST_DAY, END, 2)
+                .allotment(1, 0, 0, FIRST_DAY, END, 1)
+                .allotment(1, 1, 0, FIRST_DAY, END, 0)
+                .fallback(1, 1, 0, 0, 0)
+                .allotment(2, 0, 0, FIRST_DAY, END, 4)
+                .allotment(2, 1, 0, FIRST_DAY, END, 4);
+        int[][] prices = {{10_000, 15_000}, {8_000, 12_000}, {7_000, 11_000}, {6_000, 6_000}};
+        for (int p = 0; p < 4; p++) {
+            b.plan(p, PricingMode.PER_ROOM, CommercialModel.NET).childPct(p, 0, 5_000);
+            b.price(p, 0, SA, FIRST_DAY, END, prices[p][0], 3_000);
+            b.price(p, 1, SA, FIRST_DAY, END, prices[p][1], 3_000);
+        }
+        b.audience(1, 7, 0, -1L, -1L).planPool(1, 1, 10_000);
+        b.audience(2, 8, 0, -1L, -1L).planPool(2, 2, 10_000);
+        b.audience(3, 9, 0, -1L, -1L).planPool(3, 2, 5_000);
+        int full = day(2027, 6, 10);
+        b.allotment(0, full, full + 1, 0);
+        int onRequest = day(2027, 6, 20);
+        b.inventoryMode(1, 0, 0, onRequest, onRequest + 1, InventoryMode.ON_REQUEST);
+        b.allotment(1, 0, 0, onRequest, onRequest + 1, 0);
+        int stop = day(2027, 6, 30);
+        b.roomStopSales(1, stop, stop + 1, true);
+        int d = add(b.build());
+        int in = day(2027, 6, 1);
+        for (int client : new int[]{0, 7, 8, 9}) {
+            pool(d, in, client, 2, 1);                  // ordinary night
+            pool(d, in, client, 1, 1);                  // one adult: pool 1 single-use line
+            pool(d, in, client, 1, 3);                  // 3 single rooms: 2 single-use units
+            pool(d, in, client, 2, 2);                  // 2 rooms of 2 adults: pool 1 DBL has 1
+            pool(d, in, client, 3, 1);                  // 3 adults: FAM, pool 1 falls back on the DBL line
+            pool(d, in, client, 2, 3);                  // 3 rooms: house 2, pool 2 bound to the house
+            pool(d, full - 1, client, 2, 1);            // house DBL full on one night
+            pool(d, onRequest - 1, client, 2, 1);       // pool 1 DBL on request on one night
+            pool(d, stop - 1, client, 3, 1);            // FAM stopped: every pool
+        }
+    }
+
+    private void pool(int destination, int checkIn, int client, int adults, int rooms) {
+        SearchRequest r = new SearchRequest().set(destination, checkIn, 3, TODAY, adults).rooms(rooms)
+                .buyer(client, 0, 0, 0);
+        requests.add(r);
     }
 
     // ================================================================ helpers

@@ -36,8 +36,9 @@ public final class Valuator {
         if (!Rules.occupancyFits(h, room, req.effAdults, req.effChildren, req.effInfants)) {
             return false;
         }
-        final int inventory = Rules.inventory(h, room, d0, nights, req.roomsRequested);
-        if (inventory == Rules.UNAVAILABLE || !Rules.planSellable(h, plan, req)
+        final int line = Rules.planRoomLine(h, plan, room, req, d0, nights, req.roomsRequested);
+        final int inventory = req.lineStatus;
+        if (line < 0 || !Rules.planSellable(h, plan, req)
                 || !Rules.restrictionsOk(h, plan, room, d0, nights, lead, req.channel)) {
             return false;
         }
@@ -150,6 +151,7 @@ public final class Valuator {
         out.plan = plan;
         out.room = room;
         out.board = board;
+        out.line = line;
         out.offers = mask;
         out.extraAdultCount = extraAdults;
         out.onRequest = inventory == Rules.AVAILABLE_ON_REQUEST;

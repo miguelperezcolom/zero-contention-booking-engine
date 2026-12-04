@@ -41,6 +41,16 @@ public final class Limits {
     /** Minutes per day: sell windows are in epoch minutes. */
     public static final int MINUTES_PER_DAY = 1440;
 
+    /** Inventory pools per hotel (pool 0 is the house), uses per hotel (use 0 is "any occupancy"). */
+    public static final int MAX_POOLS = 64;
+    public static final int MAX_USES = 64;
+
+    /** Inventory lines per hotel: one per (pool, room, use) distribution; the house has one per room. */
+    public static final int MAX_LINES = 4096;
+
+    /** Longest chain of fallback lines tried when a distribution is exhausted. */
+    public static final int MAX_FALLBACK_HOPS = 4;
+
     /** Child age bands per hotel. */
     public static final int MAX_BANDS = 4;
 

@@ -15,6 +15,7 @@ public final class SearchResult {
     private final byte[] plan;
     private final byte[] room;
     private final byte[] board;
+    private final short[] line;
     private final long[] offers;
     private final long[] netCents;
     private final long[] sellingCents;
@@ -29,6 +30,7 @@ public final class SearchResult {
         plan = new byte[capacity];
         room = new byte[capacity];
         board = new byte[capacity];
+        line = new short[capacity];
         offers = new long[capacity];
         netCents = new long[capacity];
         sellingCents = new long[capacity];
@@ -41,7 +43,7 @@ public final class SearchResult {
         this.size = 0;
     }
 
-    void add(int hotelIndex, int hotelId, int plan, int room, int board, long offers,
+    void add(int hotelIndex, int hotelId, int plan, int room, int board, int line, long offers,
              long netCents, long sellingCents, long taxCents, int flags) {
         int i = size;
         if (i == this.hotelIndex.length) {
@@ -52,6 +54,7 @@ public final class SearchResult {
         this.plan[i] = (byte) plan;
         this.room[i] = (byte) room;
         this.board[i] = (byte) board;
+        this.line[i] = (short) line;
         this.offers[i] = offers;
         this.netCents[i] = netCents;
         this.sellingCents[i] = sellingCents;
@@ -86,6 +89,11 @@ public final class SearchResult {
 
     public int board(int i) {
         return board[i];
+    }
+
+    /** Inventory line the option sells from (the room's house line when the plan uses no pool). */
+    public int line(int i) {
+        return line[i];
     }
 
     /** Applied offers: bit {@code o} = offer index {@code o} of the hotel (0 = none). */

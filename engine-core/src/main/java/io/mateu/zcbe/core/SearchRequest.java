@@ -39,6 +39,16 @@ public final class SearchRequest {
     final int[] nonZeroSlots = new int[Limits.MAX_SLOTS];
     int nonZeroCount;
     long roomOnRequest;
+    /** Status of the last line chosen by {@code Rules.poolRoomLine}. */
+    int lineStatus;
+    /** Per pool, memo of one hotel's inventory (rooms available, on request, line per room). */
+    int hotelStamp;
+    final int[] poolStamp = new int[Limits.MAX_POOLS];
+    final long[] poolOk = new long[Limits.MAX_POOLS];
+    final long[] poolOnRequest = new long[Limits.MAX_POOLS];
+    final short[] poolLine = new short[Limits.MAX_POOLS * Limits.MAX_ROOM_TYPES];
+    /** The same for a plan limited to a share of its pool (not memoized: shares are per plan). */
+    final short[] shareLine = new short[Limits.MAX_ROOM_TYPES];
 
     final int[] eligibleOffers = new int[Limits.MAX_OFFERS];
     final int[] offerFirstNight = new int[Limits.MAX_OFFERS];

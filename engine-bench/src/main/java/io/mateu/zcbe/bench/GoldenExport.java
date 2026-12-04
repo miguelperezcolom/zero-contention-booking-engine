@@ -38,8 +38,8 @@ import java.util.List;
  *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
  *       bookingMinute,client,clientGroup,agentType,saleScope (days are epoch days, bookingMinute epoch minutes;
  *       bookingDay is the day of bookingMinute);</li>
- *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable
- *       — one line per available hotel, in result order.</li>
+ *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line
+ *       — one line per available hotel, in result order ({@code line}: the inventory line sold from).</li>
  * </ul>
  * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
  * in destinations 100+, requests with the next ids): rules the synthetic data does not exercise.
@@ -84,7 +84,7 @@ public final class GoldenExport {
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
             requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
                     + "bookingMinute,client,clientGroup,agentType,saleScope");
-            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable");
+            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line");
             for (int d = 0; d < spec.destinations(); d++) {
                 for (int nights : NIGHTS) {
                     for (Occupancy occupancy : Occupancy.values()) {
@@ -117,7 +117,7 @@ public final class GoldenExport {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
                     + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
                     + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
-                    + "," + (result.refundable(i) ? 1 : 0));
+                    + "," + (result.refundable(i) ? 1 : 0) + "," + result.line(i));
         }
         return found;
     }

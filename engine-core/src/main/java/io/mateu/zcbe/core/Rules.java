@@ -82,21 +82,31 @@ final class Rules {
         return allowed == 0 || (adults < 8 && children < 8 && (allowed & (1L << (8 * adults + children))) != 0);
     }
 
-    /** Inventory of a room type over the stay for {@code units} rooms (range checks on the bitsets first). */
+    /** Inventory of a room type's house line over the stay for {@code units} rooms (v2 behaviour). */
     static int inventory(HotelSnapshot h, int r, int d0, int nights, int units) {
-        long[] bits = h.bits;
-        int w = r * h.words;
-        int end = d0 + nights;
-        if (Bits.anySet(bits, h.bitsRoomStop + w, d0, end)) {
+        if (Bits.anySet(h.bits, h.bitsRoomStop + r * h.words, d0, d0 + nights)) {
             return UNAVAILABLE;
         }
+        return lineInventory(h, r, d0, nights, units, (int) Money.BP);
+    }
+
+    /**
+     * Inventory of one line over the stay for {@code units} rooms (range checks on the bitsets
+     * first). A plan limited to a share of the pool sees {@code units * shareBp / BP} (rounded down).
+     */
+    static int lineInventory(HotelSnapshot h, int line, int d0, int nights, int units, int shareBp) {
+        long[] bits = h.bits;
+        int w = line * h.words;
+        int end = d0 + nights;
         short[] allotment = h.allotment;
-        int base = r * h.days + d0;
+        int base = line * h.days + d0;
         boolean freeSale = Bits.anySet(bits, h.bitsFreeSale + w, d0, end);
         boolean onRequest = Bits.anySet(bits, h.bitsOnRequest + w, d0, end);
+        boolean share = shareBp < Money.BP;
         if (!freeSale && !onRequest) {
             for (int i = 0; i < nights; i++) {          // the common case: plain allotment
-                if (allotment[base + i] < units) {
+                int a = share ? (int) (allotment[base + i] * shareBp / Money.BP) : allotment[base + i];
+                if (a < units) {
                     return UNAVAILABLE;
                 }
             }
@@ -112,11 +122,66 @@ final class Rules {
                 status = AVAILABLE_ON_REQUEST;
                 continue;
             }
-            if (allotment[base + i] < units) {
+            int a = share ? (int) (allotment[base + i] * shareBp / Money.BP) : allotment[base + i];
+            if (a < units) {
                 return UNAVAILABLE;
             }
         }
         return status;
+    }
+
+    /**
+     * The inventory line that sells room {@code r} to plan {@code p} for the classified occupancy
+     * (docs/design/model-v3.md §5), or -1; its status goes to {@code req.lineStatus}.
+     */
+    static int planRoomLine(HotelSnapshot h, int p, int r, SearchRequest req, int d0, int nights, int units) {
+        int o = h.planBase + p * PLAN_STRIDE;
+        return poolRoomLine(h, h.hdr[o + PL_POOL], r, req, d0, nights, units, h.hdr[o + PL_SHARE]);
+    }
+
+    /**
+     * The line of {@code pool} that sells room {@code r}: the first of the pool's lines for the room
+     * whose use allows the occupancy; if it cannot sell the stay, its fallbacks in turn. A pool bound
+     * to the house also needs the house to have the room. Room stop sales close every pool.
+     */
+    static int poolRoomLine(HotelSnapshot h, int pool, int r, SearchRequest req, int d0, int nights, int units, int shareBp) {
+        if (Bits.anySet(h.bits, h.bitsRoomStop + r * h.words, d0, d0 + nights)) {
+            req.lineStatus = UNAVAILABLE;
+            return -1;
+        }
+        int line = matchingLine(h, pool, r, req.effAdults, req.effChildren);
+        for (int hop = 0; line >= 0 && hop <= Limits.MAX_FALLBACK_HOPS; hop++) {
+            int status = lineInventory(h, line, d0, nights, units, shareBp);
+            if (status != UNAVAILABLE) {
+                if (pool != 0 && (h.poolFlags[pool] & POOL_BOUND_TO_HOUSE) != 0) {
+                    int house = matchingLine(h, 0, r, req.effAdults, req.effChildren);
+                    int houseStatus = house < 0 ? UNAVAILABLE : lineInventory(h, house, d0, nights, units, (int) Money.BP);
+                    if (houseStatus == UNAVAILABLE) {
+                        break;
+                    }
+                    status = Math.max(status, houseStatus);
+                }
+                req.lineStatus = status;
+                return line;
+            }
+            line = h.lineFallback[line];
+        }
+        req.lineStatus = UNAVAILABLE;
+        return -1;
+    }
+
+    /** First line of (pool, room) whose use allows the occupancy, or -1. */
+    static int matchingLine(HotelSnapshot h, int pool, int r, int adults, int children) {
+        long bit = adults < 8 && children < 8 ? 1L << (8 * adults + children) : 0;
+        int at = pool * h.rooms + r;
+        for (int k = h.poolRoomStart[at], end = h.poolRoomStart[at + 1]; k < end; k++) {
+            int line = h.lineOrder[k];
+            long mask = h.useMasks[h.lineUse[line]];
+            if (mask == 0 || (mask & bit) != 0) {
+                return line;
+            }
+        }
+        return -1;
     }
 
     // ================================================================ plan level
