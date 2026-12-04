@@ -62,7 +62,7 @@ public final class Limits {
     public static final int MAX_SLOTS = 2 + POS_ADULTS + MAX_BANDS * POS_CHILDREN + 1;
 
     /** Offers and packages per hotel. */
-    public static final int MAX_OFFERS = 32;
+    public static final int MAX_OFFERS = 64;
     public static final int MAX_PACKAGES = 32;
 
     /** Distinct tariffs per plan and distinct restriction sets per hotel (indexes are shorts). */

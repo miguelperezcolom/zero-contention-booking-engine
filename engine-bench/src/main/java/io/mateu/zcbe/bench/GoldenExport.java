@@ -36,9 +36,10 @@ import java.util.List;
  *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
  *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
  *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
- *       bookingMinute,client,clientGroup,agentType,saleScope (days are epoch days, bookingMinute epoch minutes;
+ *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty (days are epoch days, bookingMinute epoch minutes;
  *       bookingDay is the day of bookingMinute);</li>
- *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line
+ *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,
+ *       pricedRoom,pricedBoard
  *       — one line per available hotel, in result order ({@code line}: the inventory line sold from).</li>
  * </ul>
  * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
@@ -83,8 +84,9 @@ public final class GoldenExport {
         long lines = 0;
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
             requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
-                    + "bookingMinute,client,clientGroup,agentType,saleScope");
-            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line");
+                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty");
+            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,"
+                    + "pricedRoom,pricedBoard");
             for (int d = 0; d < spec.destinations(); d++) {
                 for (int nights : NIGHTS) {
                     for (Occupancy occupancy : Occupancy.values()) {
@@ -111,13 +113,15 @@ public final class GoldenExport {
         requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
                 + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
                 + req.channel() + "," + req.market() + "," + req.bookingMinute() + "," + req.client() + ","
-                + req.clientGroup() + "," + req.agentType() + "," + req.saleScope());
+                + req.clientGroup() + "," + req.agentType() + "," + req.saleScope() + "," + req.promo() + ","
+                + req.loyaltyTier());
         int found = engine.search(req, result);
         for (int i = 0; i < found; i++) {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
                     + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
                     + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
-                    + "," + (result.refundable(i) ? 1 : 0) + "," + result.line(i));
+                    + "," + (result.refundable(i) ? 1 : 0) + "," + result.line(i)
+                    + "," + result.pricedRoom(i) + "," + result.pricedBoard(i));
         }
         return found;
     }

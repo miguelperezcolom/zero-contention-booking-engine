@@ -27,6 +27,9 @@ public final class SearchRequest {
     int clientGroup;
     int agentType;
     int saleScope;
+    /** Promo code (its index, 0 = none) and loyalty tier (0 = not a member, 1..63). */
+    int promo;
+    int loyaltyTier;
 
     // ---------------------------------------------------------------- working state (per hotel)
     int effAdults;
@@ -60,9 +63,14 @@ public final class SearchRequest {
     final short[] shareLine = new short[Limits.MAX_ROOM_TYPES];
 
     final int[] eligibleOffers = new int[Limits.MAX_OFFERS];
-    final int[] offerFirstNight = new int[Limits.MAX_OFFERS];
-    final int[] offerEndNight = new int[Limits.MAX_OFFERS];
+    /** Nights of the stay (bit i = night i) each eligible offer applies to: travel window and weekdays. */
+    final long[] offerNights = new long[Limits.MAX_OFFERS];
     int eligibleCount;
+    /** Rooms the plan of the candidate can sell (upgrades need their room available). */
+    long offerRoomsOk;
+    /** Room and board the best offer outcome sells (-1 = the requested ones). */
+    int upgradeRoom;
+    int upgradeBoard;
     long boundBp;
     long boundFixed;
 
@@ -106,7 +114,35 @@ public final class SearchRequest {
         this.clientGroup = 0;
         this.agentType = 0;
         this.saleScope = 0;
+        this.promo = 0;
+        this.loyaltyTier = 0;
         return this;
+    }
+
+    /** Promo code the request carries, as its index (0 = none; unknown codes map to 0). */
+    public SearchRequest promo(int code) {
+        if (code < 0) {
+            throw new IllegalArgumentException("promo code index must be >= 0");
+        }
+        this.promo = code;
+        return this;
+    }
+
+    /** Loyalty tier of the buyer: 0 = not a member, 1..63. */
+    public SearchRequest loyalty(int tier) {
+        if (tier < 0 || tier > 63) {
+            throw new IllegalArgumentException("loyalty tier must be in 0..63");
+        }
+        this.loyaltyTier = tier;
+        return this;
+    }
+
+    public int promo() {
+        return promo;
+    }
+
+    public int loyaltyTier() {
+        return loyaltyTier;
     }
 
     /**

@@ -11,7 +11,8 @@ public final class Valuator {
 
     /** Valuates option {@code i} of a search result, against the same catalog the search used. */
     public static boolean valuate(SearchRequest req, SearchResult result, int i, ValuationGrid out) {
-        return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.room(i), result.board(i), req, out);
+        return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.pricedRoom(i), result.pricedBoard(i),
+                req, out);
     }
 
     /**
@@ -36,8 +37,18 @@ public final class Valuator {
         if (!Rules.occupancyFits(h, room, req.effAdults, req.effChildren, req.effInfants)) {
             return false;
         }
-        final int line = Rules.planRoomLine(h, plan, room, req, d0, nights, req.roomsRequested);
-        final int inventory = req.lineStatus;
+        // rooms the plan can sell (a room upgrade needs its room available), then the requested one
+        long roomsOk = 0;
+        if (h.offType.length > 0) {
+            for (int t = 0; t < h.rooms; t++) {
+                if (Rules.occupancyFits(h, t, req.effAdults, req.effChildren, req.effInfants)
+                        && Rules.planRoomLine(h, plan, t, req, d0, nights, req.roomsRequested) >= 0) {
+                    roomsOk |= 1L << t;
+                }
+            }
+        }
+        int line = Rules.planRoomLine(h, plan, room, req, d0, nights, req.roomsRequested);
+        int inventory = req.lineStatus;
         if (line < 0 || !Rules.planSellable(h, plan, req)
                 || !Rules.restrictionsOk(h, plan, room, d0, nights, lead, req.channel)) {
             return false;
@@ -118,10 +129,21 @@ public final class Valuator {
         long afterOffers = accommodation;
         long mask = 0;
         long stay = 0;
+        int soldRoom = room;
+        int soldBoard = board;
         if (req.eligibleCount > 0) {
+            req.offerRoomsOk = roomsOk;
             afterOffers = Rules.applyOffers(h, req, plan, room, board, accommodation, true);
             mask = req.offerMask;
             stay = req.stayDiscount;
+            if (req.upgradeRoom >= 0) {
+                soldRoom = req.upgradeRoom;
+                line = Rules.planRoomLine(h, plan, soldRoom, req, d0, nights, req.roomsRequested);
+                inventory = req.lineStatus;
+            }
+            if (req.upgradeBoard >= 0) {
+                soldBoard = req.upgradeBoard;
+            }
         }
         for (int n = 0; n < nights; n++) {
             out.offer[n] = req.eligibleCount > 0 ? (req.bestNights[n] - req.nightUnits[n]) * units : 0;
@@ -156,8 +178,11 @@ public final class Valuator {
         out.rooms = units;
         out.hotelId = h.hotelId;
         out.plan = plan;
-        out.room = room;
-        out.board = board;
+        out.room = soldRoom;
+        out.board = soldBoard;
+        out.pricedRoom = room;
+        out.pricedBoard = board;
+        out.points = h.offType.length > 0 ? Rules.points(h, req, plan, room, board, lead) : 0;
         out.line = line;
         out.offers = mask;
         out.extraAdultCount = extraAdults;

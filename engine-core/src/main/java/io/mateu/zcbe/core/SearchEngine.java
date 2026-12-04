@@ -124,6 +124,8 @@ public final class SearchEngine {
         long bestOffers = 0;
         int bestLine = -1;
         boolean bestOnRequest = false;
+        int bestSoldRoom = -1;
+        int bestSoldBoard = -1;
         int bestKey = Integer.MAX_VALUE;            // (plan, room, board): breaks ties as catalog order
 
         // cheapest plans, rooms and boards first: a good winner early lets the bounds prune the rest
@@ -249,13 +251,22 @@ public final class SearchEngine {
                     }
                     final long packageUnits = packages ? Rules.packageUnits(h, req, p, r, b) : 0;
                     long mask = 0;
+                    int soldRoom = r;
+                    int soldBoard = b;
                     if (offers) {
                         // offers only if the best they could do might beat the current winner
                         long lower = Math.max(0, accommodation * keepBp / Money.BP - minusFixed);
                         long lowerSelling = Rules.selling(h, p, req.channel, Rules.toCents((lower + packageUnits) * units), units);
                         if (lowerSelling <= bestSelling) {
+                            req.offerRoomsOk = roomsOk;
                             accommodation = Rules.applyOffers(h, req, p, r, b, accommodation, false);
                             mask = req.offerMask;
+                            if (req.upgradeRoom >= 0) {
+                                soldRoom = req.upgradeRoom;
+                            }
+                            if (req.upgradeBoard >= 0) {
+                                soldBoard = req.upgradeBoard;
+                            }
                         }
                     }
                     final long net = Rules.toCents((accommodation + packageUnits) * units);
@@ -266,8 +277,10 @@ public final class SearchEngine {
                         bestNet = net;
                         bestOffers = mask;
                         bestKey = key;
-                        bestLine = lineOf[lineBase + r];
-                        bestOnRequest = ((roomsOnRequest >>> r) & 1L) != 0;
+                        bestLine = lineOf[lineBase + soldRoom];
+                        bestOnRequest = ((roomsOnRequest >>> soldRoom) & 1L) != 0;
+                        bestSoldRoom = soldRoom;
+                        bestSoldBoard = soldBoard;
                     }
                 }
             }
@@ -280,7 +293,8 @@ public final class SearchEngine {
             if (hdr[h.planBase + bestPlan * HotelSnapshot.PLAN_STRIDE + HotelSnapshot.PL_REFUNDABLE] != 0) {
                 flags |= SearchResult.REFUNDABLE;
             }
-            out.add(hi, h.hotelId, bestPlan, bestRoom, bestBoard, bestLine, bestOffers, bestNet, bestSelling,
+            out.add(hi, h.hotelId, bestPlan, bestSoldRoom, bestSoldBoard, bestRoom, bestBoard, bestLine, bestOffers,
+                    bestNet, bestSelling,
                     Rules.touristTax(h, req), flags);
         }
     }

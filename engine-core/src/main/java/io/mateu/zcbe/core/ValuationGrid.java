@@ -23,6 +23,9 @@ public final class ValuationGrid {
     int plan;
     int room;
     int board;
+    int pricedRoom;
+    int pricedBoard;
+    long points;
     int line;
     long offers;
     int extraAdultCount;
@@ -58,6 +61,21 @@ public final class ValuationGrid {
 
     public int board() {
         return board;
+    }
+
+    /** Room the option is priced as ({@link #room()} is the room sold, after a room upgrade). */
+    public int pricedRoom() {
+        return pricedRoom;
+    }
+
+    /** Board the option is priced as ({@link #board()} is the board sold, after a board upgrade). */
+    public int pricedBoard() {
+        return pricedBoard;
+    }
+
+    /** Informative price in loyalty points (0 = none). */
+    public long points() {
+        return points;
     }
 
     /** Inventory line the option sells from. */

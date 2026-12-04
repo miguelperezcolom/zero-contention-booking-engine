@@ -16,6 +16,8 @@ public final class SearchResult {
     private final byte[] room;
     private final byte[] board;
     private final short[] line;
+    private final byte[] pricedRoom;
+    private final byte[] pricedBoard;
     private final long[] offers;
     private final long[] netCents;
     private final long[] sellingCents;
@@ -31,6 +33,8 @@ public final class SearchResult {
         room = new byte[capacity];
         board = new byte[capacity];
         line = new short[capacity];
+        pricedRoom = new byte[capacity];
+        pricedBoard = new byte[capacity];
         offers = new long[capacity];
         netCents = new long[capacity];
         sellingCents = new long[capacity];
@@ -43,7 +47,8 @@ public final class SearchResult {
         this.size = 0;
     }
 
-    void add(int hotelIndex, int hotelId, int plan, int room, int board, int line, long offers,
+    void add(int hotelIndex, int hotelId, int plan, int room, int board, int pricedRoom, int pricedBoard, int line,
+             long offers,
              long netCents, long sellingCents, long taxCents, int flags) {
         int i = size;
         if (i == this.hotelIndex.length) {
@@ -55,6 +60,8 @@ public final class SearchResult {
         this.room[i] = (byte) room;
         this.board[i] = (byte) board;
         this.line[i] = (short) line;
+        this.pricedRoom[i] = (byte) pricedRoom;
+        this.pricedBoard[i] = (byte) pricedBoard;
         this.offers[i] = offers;
         this.netCents[i] = netCents;
         this.sellingCents[i] = sellingCents;
@@ -89,6 +96,16 @@ public final class SearchResult {
 
     public int board(int i) {
         return board[i];
+    }
+
+    /** Room the option is priced as: {@link #room} unless a room upgrade applies. */
+    public int pricedRoom(int i) {
+        return pricedRoom[i];
+    }
+
+    /** Board the option is priced as: {@link #board} unless a board upgrade applies. */
+    public int pricedBoard(int i) {
+        return pricedBoard[i];
     }
 
     /** Inventory line the option sells from (the room's house line when the plan uses no pool). */

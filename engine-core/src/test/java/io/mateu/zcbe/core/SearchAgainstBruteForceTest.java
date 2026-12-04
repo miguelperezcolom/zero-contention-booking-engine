@@ -47,6 +47,8 @@ class SearchAgainstBruteForceTest {
                 assertEquals(best.plan, r.plan(0), what);
                 assertEquals(best.room, r.room(0), what);
                 assertEquals(best.board, r.board(0), what);
+                assertEquals(best.pricedRoom, r.pricedRoom(0), what);
+                assertEquals(best.pricedBoard, r.pricedBoard(0), what);
                 assertEquals(best.selling, r.sellingCents(0), what);
                 assertEquals(best.net, r.netCents(0), what);
                 assertEquals(best.offers, r.offers(0), what);
@@ -60,7 +62,7 @@ class SearchAgainstBruteForceTest {
         assertTrue(compared > 0);
     }
 
-    private record Best(int plan, int room, int board, long selling, long net, long offers, int line, boolean onRequest) {
+    private record Best(int plan, int room, int board, int pricedRoom, int pricedBoard, long selling, long net, long offers, int line, boolean onRequest) {
     }
 
     /** Values every (plan, room, board) and keeps the cheapest; ties go to the lowest plan, room, board. */
@@ -72,7 +74,7 @@ class SearchAgainstBruteForceTest {
                 for (int b = 0; b < h.boards(); b++) {
                     if (Valuator.valuate(catalog, 0, p, room, b, req, g)
                             && (best == null || g.sellingCents() < best.selling)) {
-                        best = new Best(p, room, b, g.sellingCents(), g.netCents(), g.offers(), g.line(), g.onRequest());
+                        best = new Best(p, g.room(), g.board(), room, b, g.sellingCents(), g.netCents(), g.offers(), g.line(), g.onRequest());
                     }
                 }
             }
@@ -207,13 +209,43 @@ class SearchAgainstBruteForceTest {
             }
         }
 
-        // offers that the bounds must account for
-        for (int o = rnd.nextInt(3); o > 0; o--) {
-            HotelSnapshotBuilder.OfferDef offer = rnd.nextInt(4) == 0
-                    ? HotelSnapshotBuilder.OfferDef.freeNights(3 + rnd.nextInt(3), 2)
-                    : new HotelSnapshotBuilder.OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 500 + rnd.nextInt(2_000));
-            offer.plans(rnd.nextBoolean() ? -1L : 1L << rnd.nextInt(plans)).combinable(rnd.nextBoolean())
-                    .priority(rnd.nextInt(3));
+        // offers that the bounds must account for; some with several benefits (a group)
+        int groupOf = -1;
+        boolean groupCombinable = false;
+        int groupPriority = 0;
+        for (int o = rnd.nextInt(5); o > 0; o--) {
+            HotelSnapshotBuilder.OfferDef offer = switch (rnd.nextInt(7)) {
+                case 0 -> HotelSnapshotBuilder.OfferDef.freeNights(3 + rnd.nextInt(3), 2);
+                case 1 -> HotelSnapshotBuilder.OfferDef.roomUpgrade(rnd.nextInt(rooms));
+                case 2 -> HotelSnapshotBuilder.OfferDef.boardUpgrade(rnd.nextInt(boards));
+                case 3 -> new HotelSnapshotBuilder.OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_NIGHT, 500 + rnd.nextInt(3_000));
+                case 4 -> new HotelSnapshotBuilder.OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_STAY, 1_000 + rnd.nextInt(5_000));
+                default -> new HotelSnapshotBuilder.OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 500 + rnd.nextInt(2_000));
+            };
+            boolean sameOffer = groupOf >= 0 && rnd.nextBoolean();
+            if (!sameOffer) {
+                groupOf = rnd.nextInt(3) == 0 ? -1 : o;
+                groupCombinable = rnd.nextBoolean();
+                groupPriority = rnd.nextInt(3);
+            }
+            offer.plans(rnd.nextBoolean() ? -1L : 1L << rnd.nextInt(plans)).combinable(groupCombinable)
+                    .priority(groupPriority).group(groupOf);
+            if (rnd.nextInt(3) == 0) {
+                offer.rooms(1L << rnd.nextInt(rooms));
+            }
+            if (rnd.nextInt(4) == 0) {
+                offer.weekdays(rnd.nextInt(128));
+            }
+            switch (rnd.nextInt(8)) {
+                case 0 -> offer.promo(1);
+                case 1 -> offer.loyalty(1L << 1 | 1L << 2);
+                case 2 -> offer.audience(1 + rnd.nextInt(3), 0, -1L, -1L);
+                case 3 -> offer.guestType(1 + rnd.nextInt(2));
+                case 4 -> offer.requestRooms(2, 0);
+                case 5 -> offer.guestsPerRoom(1, 2);
+                default -> {
+                }
+            }
             if (rnd.nextBoolean()) {
                 offer.minNights(2 + rnd.nextInt(4));
             }
@@ -236,6 +268,8 @@ class SearchAgainstBruteForceTest {
         r.rooms(rnd.nextInt(5) == 0 ? 2 : 1);
         r.buyer(rnd.nextInt(4), 0, 0, 0);
         r.channel(rnd.nextInt(3), 0);
+        r.promo(rnd.nextInt(2));
+        r.loyalty(rnd.nextInt(3));
         return r;
     }
 

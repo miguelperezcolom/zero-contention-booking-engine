@@ -142,6 +142,23 @@ public final class HotelSnapshot {
     final short[] lineOrder;         // lines of each (pool, room), in matching order (specific uses first)
     final long[] useMasks;           // allowed (adults, children): bit 8*adults + children; 0 = any
     final byte[] poolFlags;          // POOL_BOUND_TO_HOUSE
+    // offers v3 (model-v3 §9), one entry per benefit; markets: MARKET_WORDS per offer
+    final short[] offGroup;
+    final byte[] offWeekdays;
+    final int[] offClient;
+    final int[] offClientGroup;
+    final long[] offAgentTypes;
+    final long[] offSaleScopes;
+    final long[] offMarkets;
+    final int[] offPromo;
+    final long[] offLoyalty;
+    final byte[] offMinRooms;
+    final byte[] offMaxRooms;
+    final byte[] offMinGuests;
+    final byte[] offMaxGuests;
+    final byte[] offGuestType;
+    final long[] offOccupancy;
+    final byte[] offTarget;
 
     // ---------------------------------------------------------------- packages
     final long[] pkgPlans;
@@ -316,6 +333,22 @@ public final class HotelSnapshot {
         lineOrder = a.lineOrder;
         useMasks = a.useMasks;
         poolFlags = a.poolFlags;
+        offGroup = a.offGroup;
+        offWeekdays = a.offWeekdays;
+        offClient = a.offClient;
+        offClientGroup = a.offClientGroup;
+        offAgentTypes = a.offAgentTypes;
+        offSaleScopes = a.offSaleScopes;
+        offMarkets = a.offMarkets;
+        offPromo = a.offPromo;
+        offLoyalty = a.offLoyalty;
+        offMinRooms = a.offMinRooms;
+        offMaxRooms = a.offMaxRooms;
+        offMinGuests = a.offMinGuests;
+        offMaxGuests = a.offMaxGuests;
+        offGuestType = a.offGuestType;
+        offOccupancy = a.offOccupancy;
+        offTarget = a.offTarget;
 
         pkgPlans = a.pkgPlans;
         pkgRooms = a.pkgRooms;
@@ -400,6 +433,22 @@ public final class HotelSnapshot {
         lineOrder = base.lineOrder;
         useMasks = base.useMasks;
         poolFlags = base.poolFlags;
+        offGroup = base.offGroup;
+        offWeekdays = base.offWeekdays;
+        offClient = base.offClient;
+        offClientGroup = base.offClientGroup;
+        offAgentTypes = base.offAgentTypes;
+        offSaleScopes = base.offSaleScopes;
+        offMarkets = base.offMarkets;
+        offPromo = base.offPromo;
+        offLoyalty = base.offLoyalty;
+        offMinRooms = base.offMinRooms;
+        offMaxRooms = base.offMaxRooms;
+        offMinGuests = base.offMinGuests;
+        offMaxGuests = base.offMaxGuests;
+        offGuestType = base.offGuestType;
+        offOccupancy = base.offOccupancy;
+        offTarget = base.offTarget;
         pkgPlans = base.pkgPlans;
         pkgRooms = base.pkgRooms;
         pkgBoards = base.pkgBoards;
@@ -602,6 +651,22 @@ public final class HotelSnapshot {
         out.writeShorts(lineOrder);
         out.writeLongs(useMasks);
         out.writeBytes(poolFlags);
+        out.writeShorts(offGroup);
+        out.writeBytes(offWeekdays);
+        out.writeInts(offClient);
+        out.writeInts(offClientGroup);
+        out.writeLongs(offAgentTypes);
+        out.writeLongs(offSaleScopes);
+        out.writeLongs(offMarkets);
+        out.writeInts(offPromo);
+        out.writeLongs(offLoyalty);
+        out.writeBytes(offMinRooms);
+        out.writeBytes(offMaxRooms);
+        out.writeBytes(offMinGuests);
+        out.writeBytes(offMaxGuests);
+        out.writeBytes(offGuestType);
+        out.writeLongs(offOccupancy);
+        out.writeBytes(offTarget);
     }
 
     HotelSnapshot(SnapshotCodec.In in) {
@@ -684,6 +749,22 @@ public final class HotelSnapshot {
         lineOrder = in.readShorts();
         useMasks = in.readLongs();
         poolFlags = in.readBytes();
+        offGroup = in.readShorts();
+        offWeekdays = in.readBytes();
+        offClient = in.readInts();
+        offClientGroup = in.readInts();
+        offAgentTypes = in.readLongs();
+        offSaleScopes = in.readLongs();
+        offMarkets = in.readLongs();
+        offPromo = in.readInts();
+        offLoyalty = in.readLongs();
+        offMinRooms = in.readBytes();
+        offMaxRooms = in.readBytes();
+        offMinGuests = in.readBytes();
+        offMaxGuests = in.readBytes();
+        offGuestType = in.readBytes();
+        offOccupancy = in.readLongs();
+        offTarget = in.readBytes();
     }
 
     // ---------------------------------------------------------------- index helpers (package)
@@ -1108,10 +1189,27 @@ public final class HotelSnapshot {
     }
 
     public HotelSnapshotBuilder.OfferDef offerDef(int i) {
-        return new HotelSnapshotBuilder.OfferDef(OFFER_TYPES[offType[i]], OFFER_EFFECTS[offEffect[i]], offValue[i],
-                offStay[i], offPay[i], offCombinable[i], i, offPlans[i], offRooms[i], offBoards[i], offChannels[i],
+        HotelSnapshotBuilder.OfferDef o = new HotelSnapshotBuilder.OfferDef(OFFER_TYPES[offType[i]],
+                OFFER_EFFECTS[offEffect[i]], offValue[i],
+                offStay[i], offPay[i], offCombinable[i], offGroup[i], offPlans[i], offRooms[i], offBoards[i], offChannels[i],
                 offBookFrom[i], offBookTo[i], offTravelFrom[i], offTravelTo[i], offMinNights[i], offMaxNights[i],
                 offMinAdvance[i], offMaxAdvance[i]);
+        long[] markets = new long[Limits.MARKET_WORDS];
+        System.arraycopy(offMarkets, i * Limits.MARKET_WORDS, markets, 0, Limits.MARKET_WORDS);
+        return o.group(offGroup[i]).weekdays(offWeekdays[i]).audience(offClient[i], offClientGroup[i], offAgentTypes[i],
+                        offSaleScopes[i]).marketWords(markets).promo(offPromo[i]).loyalty(offLoyalty[i])
+                .requestRooms(offMinRooms[i], offMaxRooms[i]).guestsPerRoom(offMinGuests[i], offMaxGuests[i])
+                .guestType(offGuestType[i]).occupancy(offOccupancy[i]).target(offTarget[i]);
+    }
+
+    /** Offer entries that are benefits of the same offer share a group. */
+    public int offerGroup(int offer) {
+        return offGroup[offer];
+    }
+
+    /** Room or board an upgrade benefit sells. */
+    public int offerTarget(int offer) {
+        return offTarget[offer];
     }
 
     // ---------------------------------------------------------------- cancellation and taxes
@@ -1160,7 +1258,8 @@ public final class HotelSnapshot {
                 pkgPerChild, pkgFlat, offType, offEffect, offCombinable, offPlans, offRooms, offBoards, offChannels,
                 offBookFrom, offBookTo, offTravelFrom, offTravelTo, offMinNights, offMaxNights, offMinAdvance,
                 offMaxAdvance, offValue, offStay, offPay, cxPlanStart, cxFrom, cxDays, cxDate, cxBasis, cxValue,
-                lineRoom, lineUse, lineFallback, poolRoomStart, lineOrder, useMasks, poolFlags};
+                lineRoom, lineUse, lineFallback, poolRoomStart, lineOrder, useMasks, poolFlags,
+                offGroup, offWeekdays, offClient, offClientGroup, offAgentTypes, offSaleScopes, offMarkets, offPromo, offLoyalty, offMinRooms, offMaxRooms, offMinGuests, offMaxGuests, offGuestType, offOccupancy, offTarget};
     }
 
     /**
@@ -1344,11 +1443,27 @@ public final class HotelSnapshot {
                 && offBookTo.length == no && offTravelFrom.length == no && offTravelTo.length == no
                 && offMinNights.length == no && offMaxNights.length == no && offMinAdvance.length == no
                 && offMaxAdvance.length == no && offValue.length == no && offStay.length == no && offPay.length == no, "offers");
+        check(offGroup.length == no && offWeekdays.length == no && offClient.length == no && offClientGroup.length == no
+                && offAgentTypes.length == no && offSaleScopes.length == no && offMarkets.length == no * Limits.MARKET_WORDS
+                && offPromo.length == no && offLoyalty.length == no && offMinRooms.length == no && offMaxRooms.length == no
+                && offMinGuests.length == no && offMaxGuests.length == no && offGuestType.length == no
+                && offOccupancy.length == no && offTarget.length == no, "offers v3");
         for (int k = 0; k < no; k++) {
             check(in(offType[k], 0, OfferType.values().length - 1) && in(offEffect[k], 0, OfferEffect.values().length - 1),
                     "offer kind");
+            check(in(offGroup[k], 0, no - 1) && in(offWeekdays[k], 0, 127) && offClient[k] >= 0 && offClientGroup[k] >= 0
+                    && offPromo[k] >= 0 && in(offMinRooms[k], 0, Limits.MAX_ROOMS)
+                    && in(offMaxRooms[k], 0, Limits.MAX_ROOMS) && in(offMinGuests[k], 0, 127)
+                    && in(offMaxGuests[k], 0, 127) && in(offGuestType[k], 0, 2), "offer conditions");
+            if (offEffect[k] == OfferEffect.ROOM_UPGRADE.ordinal()) {
+                check(in(offTarget[k], 0, rooms - 1), "offer upgrade room");
+            } else if (offEffect[k] == OfferEffect.BOARD_UPGRADE.ordinal()) {
+                check(in(offTarget[k], 0, boards - 1), "offer upgrade board");
+            }
             if (offEffect[k] == OfferEffect.PERCENT.ordinal()) {
                 check(in(offValue[k], 0, Money.BP), "offer percent");
+            } else if (offEffect[k] >= OfferEffect.ROOM_UPGRADE.ordinal()) {
+                check(in(offValue[k], 0, Limits.MAX_PRICE_CENTS), "offer points");
             } else if (offEffect[k] == OfferEffect.FREE_NIGHTS.ordinal()) {
                 check(in(offStay[k], 1, Limits.MAX_NIGHTS) && in(offPay[k], 0, offStay[k]), "offer free nights");
             } else {

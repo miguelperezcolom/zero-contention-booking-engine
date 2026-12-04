@@ -1066,9 +1066,77 @@ public final class HotelSnapshotBuilder {
     }
 
     private void encodeOffers(Arrays a) {
-        List<OfferDef> sorted = new ArrayList<>(offers);
-        sorted.sort((x, y) -> Integer.compare(x.priority, y.priority));   // stable: index order = priority
+        // benefits of one offer are kept together, at the place of the first one: stable sort by
+        // (priority, first declaration of the group); index order = priority
+        int[] rank = new int[offers.size()];
+        Integer[] order = new Integer[offers.size()];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        // a group ranks by its first member's declaration index
+        Map<Integer, Integer> groupFirst = new HashMap<>();
+        for (int i = 0; i < offers.size(); i++) {
+            OfferDef o = offers.get(i);
+            rank[i] = i;
+            if (o.group >= 0) {
+                groupFirst.putIfAbsent(o.group, i);
+                OfferDef head = offers.get(groupFirst.get(o.group));
+                require(head.priority == o.priority && head.combinable == o.combinable,
+                        "benefits of one offer must share priority and combinability");
+                rank[i] = groupFirst.get(o.group);
+            }
+        }
+        java.util.Arrays.sort(order, (x, y) -> {
+            int c = Integer.compare(offers.get(x).priority, offers.get(y).priority);
+            return c != 0 ? c : Integer.compare(rank[x], rank[y]);
+        });
+        List<OfferDef> sorted = new ArrayList<>();
+        for (Integer i : order) {
+            sorted.add(offers.get(i));
+        }
         int n = sorted.size();
+        a.offGroup = new short[n];
+        a.offWeekdays = new byte[n];
+        a.offClient = new int[n];
+        a.offClientGroup = new int[n];
+        a.offAgentTypes = new long[n];
+        a.offSaleScopes = new long[n];
+        a.offMarkets = new long[n * Limits.MARKET_WORDS];
+        a.offPromo = new int[n];
+        a.offLoyalty = new long[n];
+        a.offMinRooms = new byte[n];
+        a.offMaxRooms = new byte[n];
+        a.offMinGuests = new byte[n];
+        a.offMaxGuests = new byte[n];
+        a.offGuestType = new byte[n];
+        a.offOccupancy = new long[n];
+        a.offTarget = new byte[n];
+        Map<Integer, Integer> groupIndex = new HashMap<>();     // group id -> index of its first benefit
+        for (int i = 0; i < n; i++) {
+            OfferDef o = sorted.get(i);
+            final int first = i;
+            a.offGroup[i] = (short) (o.group < 0 ? i : groupIndex.computeIfAbsent(o.group, g -> first));
+            a.offWeekdays[i] = (byte) o.weekdays;
+            a.offClient[i] = o.client;
+            a.offClientGroup[i] = o.clientGroup;
+            a.offAgentTypes[i] = o.agentTypes;
+            a.offSaleScopes[i] = o.saleScopes;
+            System.arraycopy(o.markets, 0, a.offMarkets, i * Limits.MARKET_WORDS, Limits.MARKET_WORDS);
+            a.offPromo[i] = o.promo;
+            a.offLoyalty[i] = o.loyalty;
+            a.offMinRooms[i] = (byte) o.minRooms;
+            a.offMaxRooms[i] = (byte) o.maxRooms;
+            a.offMinGuests[i] = (byte) o.minGuests;
+            a.offMaxGuests[i] = (byte) o.maxGuests;
+            a.offGuestType[i] = (byte) o.guestType;
+            a.offOccupancy[i] = o.occupancy;
+            a.offTarget[i] = (byte) o.target;
+            if (o.effect == OfferEffect.ROOM_UPGRADE) {
+                require(o.target < rooms, "upgrade room out of range");
+            } else if (o.effect == OfferEffect.BOARD_UPGRADE) {
+                require(o.target < boards, "upgrade board out of range");
+            }
+        }
         a.offType = new byte[n];
         a.offEffect = new byte[n];
         a.offCombinable = new boolean[n];
@@ -1449,6 +1517,23 @@ public final class HotelSnapshotBuilder {
         short[] lineOrder;
         long[] useMasks;
         byte[] poolFlags;
+        short[] offGroup;
+        byte[] offWeekdays;
+        int[] offClient;
+        int[] offClientGroup;
+        long[] offAgentTypes;
+        long[] offSaleScopes;
+        long[] offMarkets;
+        int[] offPromo;
+        long[] offLoyalty;
+        byte[] offMinRooms;
+        byte[] offMaxRooms;
+        byte[] offMinGuests;
+        byte[] offMaxGuests;
+        byte[] offGuestType;
+        long[] offOccupancy;
+        byte[] offTarget;
+
         long[] planAgentTypes;
         long[] planSaleScopes;
         int[] planClient;
@@ -1618,6 +1703,26 @@ public final class HotelSnapshotBuilder {
         int maxNights;
         int minAdvance;
         int maxAdvance = -1;
+        // model v3 §9
+        int group = -1;                     // -1 = its own offer
+        int weekdays = 0x7F;
+        int client;
+        int clientGroup;
+        long agentTypes = -1L;
+        long saleScopes = -1L;
+        long[] markets = {-1L, -1L, -1L, -1L};
+        int promo;
+        long loyalty = -1L;
+        int minRooms;
+        int maxRooms;
+        int minGuests;
+        int maxGuests;
+        int guestType;
+        long occupancy;
+        int target;
+
+        public static final int WITH_CHILDREN = 1;
+        public static final int ADULTS_ONLY = 2;
 
         /** Percent ({@code value} bp) or fixed ({@code value} cents) offer. */
         public OfferDef(OfferType type, OfferEffect effect, int value) {
@@ -1657,6 +1762,77 @@ public final class HotelSnapshotBuilder {
             this.minAdvance = minAdvance;
             this.maxAdvance = maxAdvance;
         }
+
+        /** Room upgrade: priced as the requested room, sold as {@code room} (model-v3 §9). */
+        public static OfferDef roomUpgrade(int room) {
+            return new OfferDef(OfferType.OTHER, OfferEffect.ROOM_UPGRADE, 0).target(room);
+        }
+
+        /** Board upgrade: priced as the requested board, sold as {@code board}. */
+        public static OfferDef boardUpgrade(int board) {
+            return new OfferDef(OfferType.OTHER, OfferEffect.BOARD_UPGRADE, 0).target(board);
+        }
+
+        /** Informative price in loyalty points per night of the window. */
+        public static OfferDef points(int perNight) {
+            return new OfferDef(OfferType.OTHER, OfferEffect.POINTS, perNight);
+        }
+
+        /**
+         * Benefits of one offer share a group (any id ≥ 0, the same for all of them; they must share
+         * priority and combinability): they apply together. Default: an offer of its own.
+         */
+        public OfferDef group(int g) { this.group = g; return this; }
+        /** Nights on these weekdays only (bit 0 = Monday). */
+        public OfferDef weekdays(int mask) { this.weekdays = mask & 0x7F; return this; }
+        /** Client (0 = any), client group (0 = any), agent types and sale scopes masks. */
+        public OfferDef audience(int client, int clientGroup, long agentTypes, long saleScopes) {
+            this.client = client;
+            this.clientGroup = clientGroup;
+            this.agentTypes = agentTypes;
+            this.saleScopes = saleScopes;
+            return this;
+        }
+        /** Only these markets (0..255). */
+        public OfferDef markets(int... list) {
+            markets = new long[Limits.MARKET_WORDS];
+            for (int m : list) {
+                require(m >= 0 && m < Limits.MAX_MARKETS, "market out of range (0..255)");
+                markets[m >>> 6] |= 1L << (m & 63);
+            }
+            return this;
+        }
+        OfferDef marketWords(long[] words) { this.markets = words.clone(); return this; }
+        /** Only requests carrying this promo code (its index; 0 = no code needed). */
+        public OfferDef promo(int code) { this.promo = code; return this; }
+        /** Loyalty tiers (bit 0 = not a member). */
+        public OfferDef loyalty(long tiers) { this.loyalty = tiers; return this; }
+        /** Rooms in the request, min and max (0 = no max). */
+        public OfferDef requestRooms(int min, int max) { this.minRooms = min; this.maxRooms = max; return this; }
+        /** Guests per room (adults and children, not infants), min and max (0 = no max). */
+        public OfferDef guestsPerRoom(int min, int max) { this.minGuests = min; this.maxGuests = max; return this; }
+        /** 0 = any, {@link #WITH_CHILDREN}, {@link #ADULTS_ONLY}. */
+        public OfferDef guestType(int type) { this.guestType = type; return this; }
+        /** Room use: allowed adult/child combinations, bit {@code 8*adults + children} (0 = any). */
+        public OfferDef occupancy(long mask) { this.occupancy = mask; return this; }
+        public OfferDef target(int t) { this.target = t; return this; }
+
+        public int group() { return group; }
+        public int weekdays() { return weekdays; }
+        public int client() { return client; }
+        public int clientGroup() { return clientGroup; }
+        public long agentTypes() { return agentTypes; }
+        public long saleScopes() { return saleScopes; }
+        public long marketWord(int word) { return markets[word]; }
+        public int promo() { return promo; }
+        public long loyalty() { return loyalty; }
+        public int minRooms() { return minRooms; }
+        public int maxRooms() { return maxRooms; }
+        public int minGuests() { return minGuests; }
+        public int maxGuests() { return maxGuests; }
+        public int guestType() { return guestType; }
+        public long occupancy() { return occupancy; }
+        public int target() { return target; }
 
         /** Free-nights effect: stay {@code stay} nights, pay {@code pay}. */
         public OfferDef stayPay(int stay, int pay) { this.stayNights = stay; this.payNights = pay; return this; }
@@ -1708,6 +1884,15 @@ public final class HotelSnapshotBuilder {
                     require(stayNights >= 2 && payNights >= 1 && payNights < stayNights && stayNights <= Limits.MAX_NIGHTS,
                             "free nights: stay > pay >= 1");
                     break;
+                case ROOM_UPGRADE:
+                    require(target >= 0 && target < Limits.MAX_ROOM_TYPES, "upgrade room out of range");
+                    break;
+                case BOARD_UPGRADE:
+                    require(target >= 0 && target < 8, "upgrade board out of range");
+                    break;
+                case POINTS:
+                    require(value > 0 && value <= Limits.MAX_PRICE_CENTS, "points out of range");
+                    break;
                 default:
                     require(value > 0 && value <= Limits.MAX_PRICE_CENTS, "fixed amount out of range");
             }
@@ -1715,11 +1900,18 @@ public final class HotelSnapshotBuilder {
             require(minNights >= 0 && minNights <= Limits.MAX_NIGHTS && maxNights >= 0 && maxNights <= Limits.MAX_NIGHTS,
                     "offer nights out of range");
             require(minAdvance >= 0 && minAdvance <= 3650 && maxAdvance >= -1 && maxAdvance <= 3650, "offer advance out of range");
+            require(client >= 0 && clientGroup >= 0 && promo >= 0, "offer client, group and promo must be >= 0");
+            require(minRooms >= 0 && minRooms <= Limits.MAX_ROOMS && maxRooms >= 0 && maxRooms <= Limits.MAX_ROOMS
+                    && minGuests >= 0 && minGuests <= 127 && maxGuests >= 0 && maxGuests <= 127, "offer rooms or guests out of range");
+            require(guestType >= 0 && guestType <= 2, "offer guest type out of range");
         }
 
         OfferDef copy() {
             return new OfferDef(type, effect, value, stayNights, payNights, combinable, priority, plans, rooms, boards,
-                    channels, bookFrom, bookTo, travelFrom, travelTo, minNights, maxNights, minAdvance, maxAdvance);
+                    channels, bookFrom, bookTo, travelFrom, travelTo, minNights, maxNights, minAdvance, maxAdvance)
+                    .group(group).weekdays(weekdays).audience(client, clientGroup, agentTypes, saleScopes)
+                    .marketWords(markets).promo(promo).loyalty(loyalty).requestRooms(minRooms, maxRooms)
+                    .guestsPerRoom(minGuests, maxGuests).guestType(guestType).occupancy(occupancy).target(target);
         }
     }
 

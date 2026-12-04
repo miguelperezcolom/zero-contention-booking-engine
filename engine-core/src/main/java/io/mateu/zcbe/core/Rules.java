@@ -507,11 +507,12 @@ final class Rules {
         long bestSingleFixed = 0;
         long comboRemaining = Money.BP;
         long comboFixed = 0;
+        int startWeekday = weekday(req.checkIn);
+        long groupBp = 0;                               // the non-combinable group being summed
+        long groupFixed = 0;
+        int group = -1;
         for (int o = 0; o < h.offType.length; o++) {
-            if ((h.offChannels[o] & (1L << req.channel)) == 0
-                    || req.bookingDay < h.offBookFrom[o] || req.bookingDay >= h.offBookTo[o]
-                    || n < h.offMinNights[o] || (h.offMaxNights[o] != 0 && n > h.offMaxNights[o])
-                    || lead < h.offMinAdvance[o] || (h.offMaxAdvance[o] >= 0 && lead > h.offMaxAdvance[o])) {
+            if (!offerConditions(h, o, req, lead)) {
                 continue;
             }
             long from = Math.max(0L, (long) h.offTravelFrom[o] - req.checkIn);
@@ -519,36 +520,60 @@ final class Rules {
             if (from >= to) {
                 continue;
             }
-            int i0 = (int) from;
-            int i1 = (int) to;
+            long nightsMask = (to - from == 64 ? -1L : (1L << (to - from)) - 1) << from;
+            int weekdays = h.offWeekdays[o];
+            if (weekdays != 0x7F) {
+                for (long left = nightsMask; left != 0; left &= left - 1) {
+                    int i = Long.numberOfTrailingZeros(left);
+                    if ((weekdays & (1 << ((startWeekday + i) % 7))) == 0) {
+                        nightsMask &= ~(1L << i);
+                    }
+                }
+                if (nightsMask == 0) {
+                    continue;
+                }
+            }
+            int effect = h.offEffect[o];
+            if (effect == 6) {                          // POINTS: informative, only the valuation reads it
+                continue;
+            }
             req.eligibleOffers[count] = o;
-            req.offerFirstNight[count] = i0;
-            req.offerEndNight[count] = i1;
+            req.offerNights[count] = nightsMask;
             count++;
             long bp = 0;
             long fixed = 0;
-            switch (h.offEffect[o]) {
+            int window = Long.bitCount(nightsMask);
+            switch (effect) {
                 case 0:
                     bp = h.offValue[o];
                     break;
                 case 1: {
-                    int window = i1 - i0;
                     int free = window / h.offStay[o] * (h.offStay[o] - h.offPay[o]);
                     bp = (long) free * Money.BP / window;
                     break;
                 }
                 case 2:
-                    fixed = (long) h.offValue[o] * Money.BP * (i1 - i0);
+                    fixed = (long) h.offValue[o] * Money.BP * window;
                     break;
-                default:
+                case 3:
                     fixed = (long) h.offValue[o] * Money.BP;
+                    break;
+                default:                                // upgrades do not change the price
             }
             if (h.offCombinable[o]) {
                 comboRemaining = comboRemaining * (Money.BP - bp) / Money.BP;
                 comboFixed += fixed;
             } else {
-                bestSingleBp = Math.max(bestSingleBp, bp);
-                bestSingleFixed = Math.max(bestSingleFixed, fixed);
+                // the benefits of one offer add up: bound the group by the sum of its benefits
+                if (h.offGroup[o] != group) {
+                    group = h.offGroup[o];
+                    groupBp = 0;
+                    groupFixed = 0;
+                }
+                groupBp = Math.min(Money.BP, groupBp + bp);
+                groupFixed += fixed;
+                bestSingleBp = Math.max(bestSingleBp, groupBp);
+                bestSingleFixed = Math.max(bestSingleFixed, groupFixed);
             }
         }
         req.eligibleCount = count;
@@ -557,9 +582,39 @@ final class Rules {
     }
 
     /**
+     * Request-level conditions of an offer (model-v3 §9): channel, booking window, nights, advance,
+     * buyer (client, group, agent type, sale scope, market), promo code, loyalty tier, rooms in the
+     * request, guests per room, guest type and room use.
+     */
+    static boolean offerConditions(HotelSnapshot h, int o, SearchRequest req, int lead) {
+        int n = req.nights;
+        int guests = req.effAdults + req.effChildren;
+        boolean kids = req.effChildren + req.effInfants > 0;
+        long occupancyBit = req.effAdults < 8 && req.effChildren < 8 ? 1L << (8 * req.effAdults + req.effChildren) : 0;
+        return (h.offChannels[o] & (1L << req.channel)) != 0
+                && req.bookingDay >= h.offBookFrom[o] && req.bookingDay < h.offBookTo[o]
+                && n >= h.offMinNights[o] && (h.offMaxNights[o] == 0 || n <= h.offMaxNights[o])
+                && lead >= h.offMinAdvance[o] && (h.offMaxAdvance[o] < 0 || lead <= h.offMaxAdvance[o])
+                && req.roomsRequested >= h.offMinRooms[o] && (h.offMaxRooms[o] == 0 || req.roomsRequested <= h.offMaxRooms[o])
+                && guests >= h.offMinGuests[o] && (h.offMaxGuests[o] == 0 || guests <= h.offMaxGuests[o])
+                && !(h.offGuestType[o] == 1 && !kids) && !(h.offGuestType[o] == 2 && kids)
+                && (h.offOccupancy[o] == 0 || (h.offOccupancy[o] & occupancyBit) != 0)
+                && (h.offClient[o] == 0 || h.offClient[o] == req.client)
+                && (h.offClientGroup[o] == 0 || h.offClientGroup[o] == req.clientGroup)
+                && (h.offAgentTypes[o] & (1L << req.agentType)) != 0
+                && (h.offSaleScopes[o] & (1L << req.saleScope)) != 0
+                && (h.offMarkets[o * Limits.MARKET_WORDS + (req.market >>> 6)] & (1L << (req.market & 63))) != 0
+                && (h.offPromo[o] == 0 || h.offPromo[o] == req.promo)
+                && (h.offLoyalty[o] & (1L << req.loyaltyTier)) != 0;
+    }
+
+    /**
      * Applies the eligible offers to the accommodation nights in {@code req.nightUnits}: every
-     * non-combinable offer alone, and all combinable ones in cascade; keeps the cheapest outcome in
-     * {@code req.offerMask}, {@code req.stayDiscount} and (if {@code keepNights}) {@code req.bestNights}.
+     * non-combinable offer alone (all its benefits together), and all combinable ones in cascade;
+     * keeps the cheapest outcome (on a tie, the one with more upgrades) in {@code req.offerMask},
+     * {@code req.stayDiscount}, {@code req.upgradeRoom}, {@code req.upgradeBoard} and (if
+     * {@code keepNights}) {@code req.bestNights}. A room upgrade needs its room in
+     * {@code req.offerRoomsOk}; otherwise that benefit is skipped.
      *
      * @return accommodation units after the best offer outcome (never below zero)
      */
@@ -570,6 +625,9 @@ final class Rules {
         long best = baseTotal;
         long bestMask = 0;
         long bestStay = 0;
+        int bestUpgrades = 0;
+        int bestRoom = -1;
+        int bestBoard = -1;
         if (keepNights) {
             System.arraycopy(u, 0, req.bestNights, 0, n);
         }
@@ -577,22 +635,56 @@ final class Rules {
         long roomBit = 1L << r;
         int boardBit = 1 << b;
         boolean anyCombinable = false;
-        for (int e = 0; e < req.eligibleCount; e++) {
+        int count = req.eligibleCount;
+        for (int e = 0; e < count; ) {
             int o = req.eligibleOffers[e];
-            if ((h.offPlans[o] & planBit) == 0 || (h.offRooms[o] & roomBit) == 0 || (h.offBoards[o] & boardBit) == 0) {
-                continue;
-            }
             if (h.offCombinable[o]) {
                 anyCombinable = true;
+                e++;
                 continue;
             }
+            // one non-combinable offer: its eligible benefits are consecutive entries of one group
+            int group = h.offGroup[o];
             System.arraycopy(u, 0, work, 0, n);
-            long stay = apply(h, o, work, req.offerFirstNight[e], req.offerEndNight[e]);
+            long stay = 0;
+            long mask = 0;
+            int upgrades = 0;
+            int room = -1;
+            int board = -1;
+            for (; e < count && h.offGroup[req.eligibleOffers[e]] == group; e++) {
+                int k = req.eligibleOffers[e];
+                if ((h.offPlans[k] & planBit) == 0 || (h.offRooms[k] & roomBit) == 0 || (h.offBoards[k] & boardBit) == 0) {
+                    continue;
+                }
+                int effect = h.offEffect[k];
+                if (effect == 4) {
+                    if (room >= 0 || h.offTarget[k] == r || ((req.offerRoomsOk >>> h.offTarget[k]) & 1L) == 0) {
+                        continue;
+                    }
+                    room = h.offTarget[k];
+                    upgrades++;
+                } else if (effect == 5) {
+                    if (board >= 0 || h.offTarget[k] == b) {
+                        continue;
+                    }
+                    board = h.offTarget[k];
+                    upgrades++;
+                } else {
+                    stay += apply(h, k, work, req.offerNights[e]);
+                }
+                mask |= 1L << k;
+            }
+            if (mask == 0) {
+                continue;
+            }
             long total = Math.max(0, sum(work, n) - stay);
-            if (total < best) {
+            if (total < best || (total == best && upgrades > bestUpgrades)) {
                 best = total;
-                bestMask = 1L << o;
+                bestMask = mask;
                 bestStay = stay;
+                bestUpgrades = upgrades;
+                bestRoom = room;
+                bestBoard = board;
                 if (keepNights) {
                     System.arraycopy(work, 0, req.bestNights, 0, n);
                 }
@@ -602,20 +694,41 @@ final class Rules {
             System.arraycopy(u, 0, work, 0, n);
             long stay = 0;
             long mask = 0;
-            for (int e = 0; e < req.eligibleCount; e++) {
+            int upgrades = 0;
+            int room = -1;
+            int board = -1;
+            for (int e = 0; e < count; e++) {
                 int o = req.eligibleOffers[e];
                 if (!h.offCombinable[o] || (h.offPlans[o] & planBit) == 0 || (h.offRooms[o] & roomBit) == 0
                         || (h.offBoards[o] & boardBit) == 0) {
                     continue;
                 }
-                stay += apply(h, o, work, req.offerFirstNight[e], req.offerEndNight[e]);
+                int effect = h.offEffect[o];
+                if (effect == 4) {
+                    if (room >= 0 || h.offTarget[o] == r || ((req.offerRoomsOk >>> h.offTarget[o]) & 1L) == 0) {
+                        continue;
+                    }
+                    room = h.offTarget[o];
+                    upgrades++;
+                } else if (effect == 5) {
+                    if (board >= 0 || h.offTarget[o] == b) {
+                        continue;
+                    }
+                    board = h.offTarget[o];
+                    upgrades++;
+                } else {
+                    stay += apply(h, o, work, req.offerNights[e]);
+                }
                 mask |= 1L << o;
             }
             long total = Math.max(0, sum(work, n) - stay);
-            if (total < best) {
+            if (mask != 0 && (total < best || (total == best && upgrades > bestUpgrades))) {
                 best = total;
                 bestMask = mask;
                 bestStay = stay;
+                bestUpgrades = upgrades;
+                bestRoom = room;
+                bestBoard = board;
                 if (keepNights) {
                     System.arraycopy(work, 0, req.bestNights, 0, n);
                 }
@@ -623,26 +736,30 @@ final class Rules {
         }
         req.offerMask = bestMask;
         req.stayDiscount = bestStay;
+        req.upgradeRoom = bestRoom;
+        req.upgradeBoard = bestBoard;
         return best;
     }
 
-    /** Applies one offer to nights {@code [i0, i1)} of {@code work}; returns its per-stay discount (units). */
-    private static long apply(HotelSnapshot h, int o, long[] work, int i0, int i1) {
+    /** Applies one offer to the nights of {@code work} in {@code nights}; returns its per-stay discount (units). */
+    private static long apply(HotelSnapshot h, int o, long[] work, long nights) {
         switch (h.offEffect[o]) {
             case 0: { // PERCENT, rounded at 10^-4 cent
                 long bp = h.offValue[o];
-                for (int i = i0; i < i1; i++) {
+                for (long left = nights; left != 0; left &= left - 1) {
+                    int i = Long.numberOfTrailingZeros(left);
                     work[i] -= (work[i] * bp + Money.BP / 2) / Money.BP;
                 }
                 return 0;
             }
             case 1: { // FREE_NIGHTS: the cheapest nights of the window, ties -> the latest
                 int stay = h.offStay[o];
-                int free = (i1 - i0) / stay * (stay - h.offPay[o]);
+                int free = Long.bitCount(nights) / stay * (stay - h.offPay[o]);
                 long freed = 0;
                 for (int k = 0; k < free; k++) {
                     int pick = -1;
-                    for (int i = i0; i < i1; i++) {
+                    for (long left = nights; left != 0; left &= left - 1) {
+                        int i = Long.numberOfTrailingZeros(left);
                         if ((freed & (1L << i)) == 0 && (pick < 0 || work[i] <= work[pick])) {
                             pick = i;
                         }
@@ -654,7 +771,8 @@ final class Rules {
             }
             case 2: { // FIXED_PER_NIGHT
                 long off = (long) h.offValue[o] * Money.BP;
-                for (int i = i0; i < i1; i++) {
+                for (long left = nights; left != 0; left &= left - 1) {
+                    int i = Long.numberOfTrailingZeros(left);
                     work[i] = Math.max(0, work[i] - off);
                 }
                 return 0;
@@ -662,6 +780,29 @@ final class Rules {
             default:  // FIXED_PER_STAY
                 return (long) h.offValue[o] * Money.BP;
         }
+    }
+
+    /**
+     * Informative price in loyalty points of (plan, room, board): every eligible points benefit for it,
+     * value × nights of its window (valuation only). Call after {@link #prepareOffers}'s inputs are set.
+     */
+    static long points(HotelSnapshot h, SearchRequest req, int p, int r, int b, int lead) {
+        long points = 0;
+        int n = req.nights;
+        for (int o = 0; o < h.offType.length; o++) {
+            if (h.offEffect[o] != 6 || (h.offPlans[o] & (1L << p)) == 0 || (h.offRooms[o] & (1L << r)) == 0
+                    || (h.offBoards[o] & (1 << b)) == 0 || !offerConditions(h, o, req, lead)) {
+                continue;
+            }
+            int startWeekday = weekday(req.checkIn);
+            for (int i = 0; i < n; i++) {
+                int d = req.checkIn + i;
+                if (d >= h.offTravelFrom[o] && d < h.offTravelTo[o] && (h.offWeekdays[o] & (1 << ((startWeekday + i) % 7))) != 0) {
+                    points += h.offValue[o];
+                }
+            }
+        }
+        return points;
     }
 
     private static long sum(long[] a, int n) {

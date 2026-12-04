@@ -139,7 +139,7 @@ type, loyalty tier), and one effect:
 - free nights (v2);
 - **room upgrade**: priced as the requested room, sold as the upgraded room, consuming the
   upgraded room's inventory in the plan's pool; if it is not available the benefit is skipped
-  (Decisions, 3);
+  (Decisions, 3); results report both the room sold and the room priced;
 - **board upgrade**: priced as the requested board, sold as the upgraded board;
 - **points price**: an alternative price in loyalty points (informative, returned with the
   valuation).
@@ -222,9 +222,17 @@ be revisited without changing the shape of the snapshot.
    by allotting more units than the house has, not by `max`.
 2. **A pool bound to the house** is a hard limit: a plan of that pool is available only if both
    the pool line and the house line have `≥ N` units every night. A booking consumes both.
-3. **A room upgrade** consumes the **upgraded** room's inventory (the guest sleeps there); the
-   requested room's inventory is not needed. If the upgraded room is not available, the benefit
-   does not apply and the offer is evaluated without it.
+3. **A room upgrade** is granted on a bookable room: the requested room must be available as
+   usual (it is what the client books and pays). The booking consumes the **upgraded** room's
+   inventory (the guest sleeps there), in the plan's pool, and the upgraded room must fit the
+   occupancy. If it is not available, the benefit does not apply and the offer is evaluated
+   without it. An upgrade to the requested room or board itself is no upgrade.
+6. **Offers with several benefits** reach the engine as one entry per benefit sharing a group;
+   the benefits of a group share the offer's conditions, priority and combinability and apply
+   together. On equal price, the outcome with more upgrades wins.
+7. **Weekdays** of a benefit select nights (bit 0 = Monday); free nights are counted over the
+   selected nights of the window.
+8. **Points** are informative: they are returned with the valuation and never compete on price.
 4. **Child positions** are assigned oldest first (§2), whatever order the request gives the ages
    in. The result is deterministic and independent of how the client lists the children.
 5. **Minimum-value conditions** are of four kinds: nights, rooms in the request, guests per room

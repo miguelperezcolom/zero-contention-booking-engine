@@ -61,6 +61,7 @@ final class GoldenEdgeCases {
         audience();
         pools();
         positional();
+        offersV3();
     }
 
     static int day(int y, int m, int d) {
@@ -674,6 +675,56 @@ final class GoldenEdgeCases {
                 }
                 requests.add(r);
             }
+        }
+    }
+
+    // ================================================================ 14. offers v3 (model v3, phase 4)
+
+    /**
+     * Rooms DBL (0, 100.00) and FAM (1, 150.00), boards SA and AD (+20.00), per room, 2 included,
+     * extra adult 30.00, child 2-11 50 % of it. Offers: 0) 10 % with promo code 5; 1+2) one offer
+     * of two benefits for loyalty tiers 2-3: 15 % on Friday and Saturday nights and 10.00 off the
+     * stay; 3) 20 % for client 7 with 2+ rooms; 4) DBL upgraded to FAM, combinable, for families;
+     * 5) SA upgraded to AD, combinable, adults only; 6) 5 %, combinable; 7) 200 points a night.
+     * FAM full on 2027-08-20.
+     */
+    private void offersV3() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 2, 1)
+                .childBand(0, 11)
+                .room(0, 2, 2, 4, 2)
+                .room(1, 4, 3, 5, 2)
+                .allotment(ALL, FIRST_DAY, END, 3)
+                .plan(0, PricingMode.PER_ROOM, CommercialModel.NET)
+                .childPct(0, 0, 5_000);
+        b.price(0, 0, 0, FIRST_DAY, END, 10_000, 3_000);
+        b.price(0, 1, 0, FIRST_DAY, END, 15_000, 3_000);
+        b.price(0, 0, 1, FIRST_DAY, END, 12_000, 3_000);
+        b.price(0, 1, 1, FIRST_DAY, END, 17_000, 3_000);
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_000).promo(5));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_500).group(1).loyalty(0b1100).weekdays((1 << 4) | (1 << 5)));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.FIXED_PER_STAY, 1_000).group(1).loyalty(0b1100));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 2_000).audience(7, 0, -1L, -1L).requestRooms(2, 0));
+        b.add(OfferDef.roomUpgrade(1).rooms(1L).combinable(true).guestType(OfferDef.WITH_CHILDREN));
+        b.add(OfferDef.boardUpgrade(1).boards(1).combinable(true).guestType(OfferDef.ADULTS_ONLY));
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 500).combinable(true));
+        b.add(OfferDef.points(200));
+        int full = day(2027, 8, 20);
+        b.allotment(1, full, full + 1, 0);
+        int d = add(b.build());
+        int monday = day(2027, 8, 2);
+        int[][] cases = {
+                // checkIn offset, nights, adults, rooms, client, promo, loyalty, child ages...
+                {0, 3, 2, 1, 0, 0, 0}, {0, 3, 2, 1, 0, 5, 0}, {0, 7, 2, 1, 0, 0, 2}, {0, 7, 2, 1, 0, 5, 3},
+                {0, 3, 2, 2, 7, 0, 0}, {0, 3, 2, 1, 7, 0, 0}, {0, 3, 2, 1, 0, 0, 0, 6}, {0, 3, 1, 1, 0, 0, 0, 6},
+                {17, 3, 2, 1, 0, 0, 0, 6}, {0, 7, 2, 1, 0, 0, 2, 6}, {4, 2, 2, 1, 0, 0, 3}, {0, 3, 3, 1, 0, 5, 0},
+        };
+        for (int[] c : cases) {
+            SearchRequest r = new SearchRequest().set(d, monday + c[0], c[1], TODAY, c[2]).rooms(c[3])
+                    .buyer(c[4], 0, 0, 0).promo(c[5]).loyalty(c[6]);
+            for (int k = 7; k < c.length; k++) {
+                r.addChild(c[k]);
+            }
+            requests.add(r);
         }
     }
 
