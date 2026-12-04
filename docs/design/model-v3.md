@@ -246,6 +246,13 @@ be revisited without changing the shape of the snapshot.
 13. **Penalties** keep v2's tiers; each tier gets a type (cancellation, no-show, modification) and
     the payment methods it applies to. Only cancellation tiers for every method decide the
     *refundable* flag. Penalties on loyalty points are left to the booking service.
+14. **Mixed occupancies**: a booking goes in one plan and one board; each room gets its own room
+    type. Each room is valued alone (its classification, offers, packages, its inventory line as
+    for one unit); the cheapest assignment is chosen by a depth-first search with lower bounds,
+    and it is valid when every line (and the house, for pools bound to it) has a unit for each
+    room taking it. Markup, its limits and VAT apply once to the booking's net; offer conditions
+    on rooms count every room. Rooms with the same occupancy take the v2 path (`N` identical
+    rooms).
 4. **Child positions** are assigned oldest first (§2), whatever order the request gives the ages
    in. The result is deterministic and independent of how the client lists the children.
 5. **Minimum-value conditions** are of four kinds: nights, rooms in the request, guests per room

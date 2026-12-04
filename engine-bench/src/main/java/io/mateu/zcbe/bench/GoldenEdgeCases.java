@@ -63,6 +63,7 @@ final class GoldenEdgeCases {
         positional();
         offersV3();
         extrasAndMoney();
+        mixedOccupancies();
     }
 
     static int day(int y, int m, int d) {
@@ -774,6 +775,62 @@ final class GoldenEdgeCases {
             }
             for (int k = 6; k < c.length; k++) {
                 r.addChild(c[k]);
+            }
+            requests.add(r);
+        }
+    }
+
+    // ================================================================ 16. mixed occupancies (model v3, phase 6)
+
+    /**
+     * Rooms DBL (0: max 2 adults, 1 child) and FAM (1: max 4 adults, 2 children), 2 included, extra
+     * adult 30.00, children 2-11 50 % of it. Plan 0: DBL 100.00, FAM 150.00, markup 10 % capped at
+     * 40.00 per booking. Plan 1 for client 7: DBL 80.00, FAM 190.00. Offer: 10 % with 2+ rooms, plan
+     * 0. House: 2 DBL, 2 FAM; DBL 1 on 2027-10-20; FAM 0 on 2027-10-25.
+     */
+    private void mixedOccupancies() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 1, 2)
+                .childBand(0, 11)
+                .room(0, 2, 1, 3, 2)
+                .room(1, 4, 2, 5, 2)
+                .allotment(ALL, FIRST_DAY, END, 2);
+        int[][] rates = {{10_000, 15_000}, {8_000, 19_000}};
+        for (int p = 0; p < 2; p++) {
+            b.plan(p, PricingMode.PER_ROOM, CommercialModel.NET).childPct(p, 0, 5_000);
+            b.price(p, 0, SA, FIRST_DAY, END, rates[p][0], 3_000);
+            b.price(p, 1, SA, FIRST_DAY, END, rates[p][1], 3_000);
+        }
+        b.markup(0, 0, 1_000, 0).markupLimits(0, 0, 4_000);
+        b.audience(1, 7, 0, -1L, -1L);
+        b.add(new OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_000).requestRooms(2, 0).plans(1L));
+        int oneDbl = day(2027, 10, 20);
+        b.allotment(0, oneDbl, oneDbl + 1, 1);
+        int noFam = day(2027, 10, 25);
+        b.allotment(1, noFam, noFam + 1, 0);
+        int d = add(b.build());
+        int in = day(2027, 10, 4);
+        int[][][] cases = {
+                // {checkIn offset, nights, client}, then rooms: {adults, child ages...}
+                {{0, 2, 0}, {2}, {3}},
+                {{0, 2, 0}, {2}, {2, 5}},
+                {{0, 2, 0}, {2}, {1}, {3}},
+                {{0, 2, 7}, {2}, {2}},
+                {{0, 2, 7}, {2}, {3}},
+                {{0, 2, 7}, {2}, {1}},
+                {{16, 2, 0}, {2}, {1}},
+                {{16, 2, 0}, {2}, {1}, {2}},
+                {{21, 2, 0}, {2}, {3}},
+                {{21, 2, 0}, {2}, {1}, {2}},
+                {{0, 2, 0}, {2, 5}, {2, 9, 3}, {4}},
+                {{0, 2, 0}, {2}, {2, 5}, {2}},
+        };
+        for (int[][] c : cases) {
+            SearchRequest r = new SearchRequest().set(d, in + c[0][0], c[0][1], TODAY, c[1][0]).buyer(c[0][2], 0, 0, 0);
+            for (int k = 1; k < c[1].length; k++) {
+                r.addChild(c[1][k]);
+            }
+            for (int room = 2; room < c.length; room++) {
+                r.room(c[room][0], java.util.Arrays.copyOfRange(c[room], 1, c[room].length));
             }
             requests.add(r);
         }

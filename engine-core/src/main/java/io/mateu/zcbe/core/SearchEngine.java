@@ -32,10 +32,193 @@ public final class SearchEngine {
         final Catalog.Chunk chunk = cat.chunk(req.destinationId);
         final HotelSnapshot[] hotels = chunk.hotels;   // the destination's hotels, in catalog order
         final int[] indexes = chunk.indexes;
+        if (req.extraRoomCount > 0 && req.mixedOccupancies()) {
+            req.prepareRooms();                         // rooms with different occupancies: the slower path
+            for (int k = 0; k < hotels.length; k++) {
+                searchMixed(cat, hotels[k], indexes[k], req, lead, out);
+            }
+            return out.size();
+        }
         for (int k = 0; k < hotels.length; k++) {
             searchHotel(hotels[k], indexes[k], req, lead, out);
         }
         return out.size();
+    }
+
+    /**
+     * Mixed occupancies (model-v3 §1): one plan and board for the whole booking, a room type per
+     * room. Per (plan, board) every room is valued alone in every room type; then a depth-first
+     * search with lower bounds picks the cheapest assignment whose rooms fit the inventory together
+     * (each line, and the house for pools bound to it, must have a unit for every room taking it).
+     * Markup and VAT are applied once to the booking's net.
+     */
+    private static void searchMixed(Catalog cat, HotelSnapshot h, int hi, SearchRequest req, int lead, SearchResult out) {
+        final int nights = req.nights;
+        final int d0 = Rules.openDayIndex(h, req.checkIn, nights);
+        if (d0 < 0) {
+            return;
+        }
+        final SearchRequest.MixedScratch m = req.mixed;
+        final int rooms = req.roomsRequested;
+        final int types = h.rooms;
+        final ValuationGrid g = m.grid;
+        long bestTotal = Long.MAX_VALUE;
+        long bestSelling = 0;
+        long bestNet = 0;
+        long bestTax = 0;
+        long bestOffers = 0;
+        boolean bestOnRequest = false;
+        int bestPlan = -1;
+        int bestBoard = -1;
+        for (int p = 0; p < h.plans; p++) {
+            if (!Rules.planSellable(h, p, req)) {
+                continue;
+            }
+            final int planAt = h.planBase + p * HotelSnapshot.PLAN_STRIDE;
+            final int pool = h.hdr[planAt + HotelSnapshot.PL_POOL];
+            final boolean bound = pool != 0 && (h.poolFlags[pool] & HotelSnapshot.POOL_BOUND_TO_HOUSE) != 0;
+            for (int b = 0; b < h.boards; b++) {
+                boolean every = true;
+                for (int k = 0; k < rooms && every; k++) {
+                    SearchRequest one = req.roomRequests[k];
+                    int c = 0;
+                    for (int r = 0; r < types; r++) {
+                        if (!Valuator.valuate(cat, hi, p, r, b, one, g)) {
+                            continue;
+                        }
+                        int at = k * Limits.MAX_ROOM_TYPES + r;
+                        m.net[at] = g.netCents;
+                        m.tax[at] = g.taxCents - g.vatCents;
+                        m.offers[at] = g.offers;
+                        m.line[at] = (short) g.line;
+                        m.sold[at] = (byte) g.room;
+                        m.soldBoard[at] = (byte) g.board;
+                        m.onRequest[at] = g.onRequest;
+                        m.houseLine[at] = (short) (bound ? Rules.matchingLine(h, 0, g.room, one.effAdults, one.effChildren) : -1);
+                        int base = k * Limits.MAX_ROOM_TYPES;
+                        int j = c++;                    // keep the room types of room k cheapest first
+                        while (j > 0 && m.net[base + m.order[base + j - 1]] > m.net[at]) {
+                            m.order[base + j] = m.order[base + j - 1];
+                            j--;
+                        }
+                        m.order[base + j] = (byte) r;
+                    }
+                    m.count[k] = c;
+                    every = c > 0;
+                }
+                if (!every) {
+                    continue;
+                }
+                m.restMin[rooms] = 0;
+                for (int k = rooms - 1; k >= 0; k--) {
+                    m.restMin[k] = m.restMin[k + 1] + m.net[k * Limits.MAX_ROOM_TYPES + m.order[k * Limits.MAX_ROOM_TYPES]];
+                }
+                m.bestNet = Long.MAX_VALUE;
+                m.used = 0;
+                assign(h, h.hdr[planAt + HotelSnapshot.PL_SHARE], m, rooms, 0, 0, d0, nights);
+                if (m.bestNet == Long.MAX_VALUE) {
+                    continue;
+                }
+                long selling = Rules.selling(h, p, req.channel, m.bestNet, rooms);
+                long vat = Rules.vat(h, p, selling);
+                if (selling + vat < bestTotal) {        // ties keep the lower plan, then board
+                    bestTotal = selling + vat;
+                    bestSelling = selling;
+                    bestNet = m.bestNet;
+                    bestPlan = p;
+                    bestBoard = b;
+                    bestOffers = 0;
+                    bestOnRequest = false;
+                    bestTax = vat;
+                    for (int k = 0; k < rooms; k++) {
+                        int at = k * Limits.MAX_ROOM_TYPES + m.best[k];
+                        m.winRoom[k] = m.sold[at];
+                        m.winPriced[k] = m.best[k];
+                        m.winBoard[k] = m.soldBoard[at];
+                        m.winLine[k] = m.line[at];
+                        bestOffers |= m.offers[at];
+                        bestOnRequest |= m.onRequest[at];
+                        bestTax += m.tax[at];
+                    }
+                }
+            }
+        }
+        if (bestPlan < 0) {
+            return;
+        }
+        int flags = bestOnRequest ? SearchResult.ON_REQUEST : 0;
+        if (h.hdr[h.planBase + bestPlan * HotelSnapshot.PLAN_STRIDE + HotelSnapshot.PL_REFUNDABLE] != 0) {
+            flags |= SearchResult.REFUNDABLE;
+        }
+        out.add(hi, h.hotelId, bestPlan, m.winRoom[0], m.winBoard[0], m.winPriced[0], bestBoard, m.winLine[0], bestOffers,
+                bestNet, bestSelling, bestTax, flags);
+        out.setRooms(rooms, m.winRoom, m.winPriced, m.winBoard, m.winLine);
+    }
+
+    /** Depth-first: room {@code k} onwards, cheapest room types first, pruned by the best net found. */
+    private static void assign(HotelSnapshot h, int shareBp, SearchRequest.MixedScratch m, int rooms, int k, long net,
+                               int d0, int nights) {
+        if (k == rooms) {
+            if (net < m.bestNet) {
+                m.bestNet = net;
+                System.arraycopy(m.pick, 0, m.best, 0, rooms);
+            }
+            return;
+        }
+        final int base = k * Limits.MAX_ROOM_TYPES;
+        for (int c = 0; c < m.count[k]; c++) {
+            int r = m.order[base + c];
+            int at = base + r;
+            long next = net + m.net[at];
+            if (next + m.restMin[k + 1] >= m.bestNet) {
+                return;                                 // cheapest first: no later type can do better
+            }
+            int line = m.line[at];
+            int house = m.houseLine[at];
+            if (!take(h, m, line, shareBp, d0, nights)) {
+                continue;
+            }
+            if (house >= 0 && !take(h, m, house, (int) Money.BP, d0, nights)) {
+                release(m, line);
+                continue;
+            }
+            m.pick[k] = r;
+            assign(h, shareBp, m, rooms, k + 1, next, d0, nights);
+            if (house >= 0) {
+                release(m, house);
+            }
+            release(m, line);
+        }
+    }
+
+    /** One more unit of {@code line}: fine for the first room (it was valued alone), checked from the second. */
+    private static boolean take(HotelSnapshot h, SearchRequest.MixedScratch m, int line, int shareBp, int d0, int nights) {
+        for (int i = 0; i < m.used; i++) {
+            if (m.usedLine[i] == line) {
+                if (Rules.lineInventory(h, line, d0, nights, m.usedCount[i] + 1, shareBp) == Rules.UNAVAILABLE) {
+                    return false;
+                }
+                m.usedCount[i]++;
+                return true;
+            }
+        }
+        m.usedLine[m.used] = line;
+        m.usedCount[m.used] = 1;
+        m.used++;
+        return true;
+    }
+
+    private static void release(SearchRequest.MixedScratch m, int line) {
+        for (int i = 0; i < m.used; i++) {
+            if (m.usedLine[i] == line) {
+                if (--m.usedCount[i] == 0) {
+                    m.usedLine[i] = m.usedLine[m.used - 1];
+                    m.usedCount[i] = m.usedCount[m.used - 1];
+                    m.used--;
+                }
+                return;
+            }
+        }
     }
 
     /** Rooms of {@code roomsFit} that {@code pool} can sell for the stay, memoized in the request for this hotel. */

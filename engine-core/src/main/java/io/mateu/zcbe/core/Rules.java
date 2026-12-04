@@ -634,7 +634,7 @@ final class Rules {
                 && req.bookingDay >= h.offBookFrom[o] && req.bookingDay < h.offBookTo[o]
                 && n >= h.offMinNights[o] && (h.offMaxNights[o] == 0 || n <= h.offMaxNights[o])
                 && lead >= h.offMinAdvance[o] && (h.offMaxAdvance[o] < 0 || lead <= h.offMaxAdvance[o])
-                && req.roomsRequested >= h.offMinRooms[o] && (h.offMaxRooms[o] == 0 || req.roomsRequested <= h.offMaxRooms[o])
+                && req.roomsInRequest >= h.offMinRooms[o] && (h.offMaxRooms[o] == 0 || req.roomsInRequest <= h.offMaxRooms[o])
                 && guests >= h.offMinGuests[o] && (h.offMaxGuests[o] == 0 || guests <= h.offMaxGuests[o])
                 && !(h.offGuestType[o] == 1 && !kids) && !(h.offGuestType[o] == 2 && kids)
                 && (h.offOccupancy[o] == 0 || (h.offOccupancy[o] & occupancyBit) != 0)

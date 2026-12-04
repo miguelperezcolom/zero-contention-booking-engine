@@ -23,6 +23,12 @@ public final class SearchResult {
     private final long[] sellingCents;
     private final long[] taxCents;
     private final byte[] flags;
+    /** Mixed occupancies: rooms of the option (0 = identical rooms) and, per room, room sold and priced, board, line. */
+    private final byte[] roomCount;
+    private final byte[] roomsSold;
+    private final byte[] roomsPriced;
+    private final byte[] roomsBoard;
+    private final short[] roomsLine;
     private int size;
     Catalog catalog;
 
@@ -40,6 +46,11 @@ public final class SearchResult {
         sellingCents = new long[capacity];
         taxCents = new long[capacity];
         flags = new byte[capacity];
+        roomCount = new byte[capacity];
+        roomsSold = new byte[capacity * Limits.MAX_ROOMS];
+        roomsPriced = new byte[capacity * Limits.MAX_ROOMS];
+        roomsBoard = new byte[capacity * Limits.MAX_ROOMS];
+        roomsLine = new short[capacity * Limits.MAX_ROOMS];
     }
 
     void clear(Catalog catalog) {
@@ -59,6 +70,7 @@ public final class SearchResult {
         this.plan[i] = (byte) plan;
         this.room[i] = (byte) room;
         this.board[i] = (byte) board;
+        this.roomCount[i] = 0;
         this.line[i] = (short) line;
         this.pricedRoom[i] = (byte) pricedRoom;
         this.pricedBoard[i] = (byte) pricedBoard;
@@ -96,6 +108,43 @@ public final class SearchResult {
 
     public int board(int i) {
         return board[i];
+    }
+
+    /** Records the per-room assignment of the option just added (mixed occupancies). */
+    void setRooms(int count, int[] sold, int[] priced, int[] board, int[] line) {
+        int i = size - 1;
+        roomCount[i] = (byte) count;
+        for (int k = 0; k < count; k++) {
+            roomsSold[i * Limits.MAX_ROOMS + k] = (byte) sold[k];
+            roomsPriced[i * Limits.MAX_ROOMS + k] = (byte) priced[k];
+            roomsBoard[i * Limits.MAX_ROOMS + k] = (byte) board[k];
+            roomsLine[i * Limits.MAX_ROOMS + k] = (short) line[k];
+        }
+    }
+
+    /** Rooms with their own assignment (mixed occupancies), 0 when every room is the same. */
+    public int mixedRooms(int i) {
+        return roomCount[i];
+    }
+
+    /** Room type sold for room {@code k} of the request (mixed occupancies). */
+    public int room(int i, int k) {
+        return roomCount[i] == 0 ? room(i) : roomsSold[i * Limits.MAX_ROOMS + k];
+    }
+
+    /** Room type room {@code k} is priced as. */
+    public int pricedRoom(int i, int k) {
+        return roomCount[i] == 0 ? pricedRoom(i) : roomsPriced[i * Limits.MAX_ROOMS + k];
+    }
+
+    /** Board sold for room {@code k} (differs from {@link #board(int)} only with a board upgrade of that room). */
+    public int board(int i, int k) {
+        return roomCount[i] == 0 ? board(i) : roomsBoard[i * Limits.MAX_ROOMS + k];
+    }
+
+    /** Inventory line room {@code k} sells from. */
+    public int line(int i, int k) {
+        return roomCount[i] == 0 ? line(i) : roomsLine[i * Limits.MAX_ROOMS + k];
     }
 
     /** Room the option is priced as: {@link #room} unless a room upgrade applies. */

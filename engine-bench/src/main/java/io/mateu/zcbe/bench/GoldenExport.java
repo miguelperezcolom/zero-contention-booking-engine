@@ -36,11 +36,13 @@ import java.util.List;
  *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
  *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
  *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
- *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras (extras: code:quantity
- *       separated by ';'; days are epoch days, bookingMinute epoch minutes;
+ *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras,extraRooms (extras:
+ *       code:quantity separated by ';'; extraRooms: the rooms after the first of a mixed-occupancy
+ *       request, adults/childAges separated by ';', the ages by '.'; days are epoch days, bookingMinute epoch minutes;
  *       bookingDay is the day of bookingMinute);</li>
  *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,
- *       pricedRoom,pricedBoard
+ *       pricedRoom,pricedBoard,mixed (mixed: per room of a mixed-occupancy option,
+ *       room/pricedRoom/board/line separated by ';'; empty otherwise)
  *       — one line per available hotel, in result order ({@code line}: the inventory line sold from).</li>
  * </ul>
  * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
@@ -85,9 +87,9 @@ public final class GoldenExport {
         long lines = 0;
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
             requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
-                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras");
+                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras,extraRooms");
             expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,"
-                    + "pricedRoom,pricedBoard");
+                    + "pricedRoom,pricedBoard,mixed");
             for (int d = 0; d < spec.destinations(); d++) {
                 for (int nights : NIGHTS) {
                     for (Occupancy occupancy : Occupancy.values()) {
@@ -115,14 +117,14 @@ public final class GoldenExport {
                 + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
                 + req.channel() + "," + req.market() + "," + req.bookingMinute() + "," + req.client() + ","
                 + req.clientGroup() + "," + req.agentType() + "," + req.saleScope() + "," + req.promo() + ","
-                + req.loyaltyTier() + "," + extras(req));
+                + req.loyaltyTier() + "," + extras(req) + "," + extraRooms(req));
         int found = engine.search(req, result);
         for (int i = 0; i < found; i++) {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
                     + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
                     + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
                     + "," + (result.refundable(i) ? 1 : 0) + "," + result.line(i)
-                    + "," + result.pricedRoom(i) + "," + result.pricedBoard(i));
+                    + "," + result.pricedRoom(i) + "," + result.pricedBoard(i) + "," + mixed(result, i));
         }
         return found;
     }
@@ -131,6 +133,26 @@ public final class GoldenExport {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < req.extraCount(); i++) {
             sb.append(i == 0 ? "" : ";").append(req.extraCode(i)).append(':').append(req.extraQuantity(i));
+        }
+        return sb.toString();
+    }
+
+    private static String extraRooms(SearchRequest req) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 1; k <= req.extraRooms(); k++) {
+            sb.append(k == 1 ? "" : ";").append(req.roomAdults(k)).append('/');
+            for (int c = 0; c < req.roomChildCount(k); c++) {
+                sb.append(c == 0 ? "" : ".").append(req.roomChildAge(k, c));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String mixed(SearchResult r, int i) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < r.mixedRooms(i); k++) {
+            sb.append(k == 0 ? "" : ";").append(r.room(i, k)).append('/').append(r.pricedRoom(i, k)).append('/')
+                    .append(r.board(i, k)).append('/').append(r.line(i, k));
         }
         return sb.toString();
     }

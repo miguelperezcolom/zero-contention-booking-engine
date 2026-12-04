@@ -16,6 +16,18 @@ public final class Valuator {
     }
 
     /**
+     * Valuates room {@code k} of a mixed-occupancy option (each room is valued alone; markup and VAT of
+     * the booking are applied once by the search, on the sum of the rooms' nets).
+     */
+    public static boolean valuateRoom(SearchRequest req, SearchResult result, int i, int k, ValuationGrid out) {
+        if (result.mixedRooms(i) == 0) {
+            return valuate(req, result, i, out);
+        }
+        return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.pricedRoom(i, k), result.pricedBoard(i),
+                req.roomRequests[k], out);
+    }
+
+    /**
      * Valuates a given hotel, plan, room and board for the request.
      *
      * @return false if the option is not available (the grid is then left empty)
