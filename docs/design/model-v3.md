@@ -233,6 +233,19 @@ be revisited without changing the shape of the snapshot.
 7. **Weekdays** of a benefit select nights (bit 0 = Monday); free nights are counted over the
    selected nights of the window.
 8. **Points** are informative: they are returned with the valuation and never compete on price.
+9. **Optional extras are a requirement of the request**: an option that cannot provide every extra
+   asked for is not an answer (diagnostics: `NO_EXTRA`). Extras are charged times the quantity
+   asked. A plan refuses extras by not being in their scope.
+10. **Markup limits** are per stay and per plan, and apply to net plans on every channel (also
+    where the channel has no markup: the minimum is still charged).
+11. **Plan currency**: a plan's prices are converted to the hotel's currency with the plan's
+    published rate (parts per million) before markup and ranking; conversion to the request's
+    currency is the API's job.
+12. **VAT** of plans priced without taxes is returned with the taxes, and the ranking compares what
+    the client pays (selling price + VAT).
+13. **Penalties** keep v2's tiers; each tier gets a type (cancellation, no-show, modification) and
+    the payment methods it applies to. Only cancellation tiers for every method decide the
+    *refundable* flag. Penalties on loyalty points are left to the booking service.
 4. **Child positions** are assigned oldest first (§2), whatever order the request gives the ages
    in. The result is deterministic and independent of how the client lists the children.
 5. **Minimum-value conditions** are of four kinds: nights, rooms in the request, guests per room

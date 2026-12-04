@@ -63,6 +63,10 @@ public final class HotelSnapshotBuilder {
     private final int[] planPool;
     private final int[] planShare;
     private final int[] planPosFlags;
+    private final int[] planMarkupMin;
+    private final int[] planMarkupMax;
+    private final int[] planFxPpm;
+    private final int[] planVatBp;
     private final int[] planBandCount;
     private final int[] planInfantMax;
     private final int[] planBandTo;
@@ -135,6 +139,11 @@ public final class HotelSnapshotBuilder {
         planPool = new int[plans];
         planShare = new int[plans];
         planPosFlags = new int[plans];
+        planMarkupMin = new int[plans];
+        planMarkupMax = new int[plans];
+        planFxPpm = new int[plans];
+        java.util.Arrays.fill(planFxPpm, 1_000_000);
+        planVatBp = new int[plans];
         planBandCount = new int[plans];
         planInfantMax = new int[plans];
         planBandTo = new int[plans * Limits.MAX_BANDS];
@@ -543,6 +552,35 @@ public final class HotelSnapshotBuilder {
         return this;
     }
 
+    /** Markup per stay of a net plan, in cents: at least {@code minCents}, at most {@code maxCents} (0 = no limit). */
+    public HotelSnapshotBuilder markupLimits(int plan, int minCents, int maxCents) {
+        checkDeclared(plan);
+        require(minCents >= 0 && maxCents >= 0 && (maxCents == 0 || maxCents >= minCents)
+                && maxCents <= Limits.MAX_PRICE_CENTS && minCents <= Limits.MAX_PRICE_CENTS, "markup limits out of range");
+        planMarkupMin[plan] = minCents;
+        planMarkupMax[plan] = maxCents;
+        return this;
+    }
+
+    /**
+     * The plan is priced in another currency: {@code ppm} hotel-currency units per million plan units
+     * (e.g. 1,100,000 = 1 plan unit is 1.10 of the hotel's). Results are in the hotel's currency.
+     */
+    public HotelSnapshotBuilder exchangeRate(int plan, int ppm) {
+        checkDeclared(plan);
+        require(ppm >= 1 && ppm <= 1_000_000_000, "exchange rate out of range");
+        planFxPpm[plan] = ppm;
+        return this;
+    }
+
+    /** The plan's prices exclude taxes: {@code bp} of VAT is charged on top (0 = taxes included). */
+    public HotelSnapshotBuilder vat(int plan, int bp) {
+        checkDeclared(plan);
+        require(bp >= 0 && bp <= Money.BP, "VAT out of range");
+        planVatBp[plan] = bp;
+        return this;
+    }
+
     /** Markup of a net plan for a channel ({@link #ALL} channels): basis points plus cents per room and stay. */
     public HotelSnapshotBuilder markup(int plan, int channel, int bp, int fixedCents) {
         require(bp >= 0 && bp <= Money.BP, "markup out of range (0..100 %)");
@@ -775,6 +813,10 @@ public final class HotelSnapshotBuilder {
         a.planPool = planPool.clone();
         a.planShare = planShare.clone();
         a.planPosFlags = planPosFlags.clone();
+        a.planMarkupMin = planMarkupMin.clone();
+        a.planMarkupMax = planMarkupMax.clone();
+        a.planFxPpm = planFxPpm.clone();
+        a.planVatBp = planVatBp.clone();
         a.planBandCount = planBandCount.clone();
         a.planInfantMax = planInfantMax.clone();
         a.planBandTo = planBandTo.clone();
@@ -1049,6 +1091,11 @@ public final class HotelSnapshotBuilder {
         a.pkgPerAdult = new int[n];
         a.pkgPerChild = new int[n];
         a.pkgFlat = new int[n];
+        a.pkgPerBand = new int[n * Limits.MAX_BANDS];
+        a.pkgPerInfant = new int[n];
+        a.pkgFlatPerGuest = new int[n];
+        a.pkgOccupancy = new long[n];
+        a.pkgExtra = new int[n];
         for (int i = 0; i < n; i++) {
             PackageDef p = packages.get(i);
             a.pkgPlans[i] = p.plans;
@@ -1062,6 +1109,11 @@ public final class HotelSnapshotBuilder {
             a.pkgPerAdult[i] = p.perAdult;
             a.pkgPerChild[i] = p.perChild;
             a.pkgFlat[i] = p.flat;
+            System.arraycopy(p.perBand, 0, a.pkgPerBand, i * Limits.MAX_BANDS, Limits.MAX_BANDS);
+            a.pkgPerInfant[i] = p.perInfant;
+            a.pkgFlatPerGuest[i] = p.perGuestAndStay;
+            a.pkgOccupancy[i] = p.occupancy;
+            a.pkgExtra[i] = p.extra;
         }
     }
 
@@ -1192,6 +1244,8 @@ public final class HotelSnapshotBuilder {
         a.cxDate = new int[n];
         a.cxBasis = new byte[n];
         a.cxValue = new int[n];
+        a.cxType = new byte[n];
+        a.cxPayment = new long[n];
         int i = 0;
         for (int p = 0; p < plans; p++) {
             boolean refundable = true;
@@ -1201,7 +1255,9 @@ public final class HotelSnapshotBuilder {
                 a.cxDate[i] = t.date;
                 a.cxBasis[i] = (byte) t.basis.ordinal();
                 a.cxValue[i] = t.value;
-                if (t.from == DeadlineFrom.BOOKING && t.days == 0
+                a.cxType[i] = (byte) t.type.ordinal();
+                a.cxPayment[i] = t.paymentMethods;
+                if (t.type == PenaltyType.CANCELLATION && t.paymentMethods == -1L && t.from == DeadlineFrom.BOOKING && t.days == 0
                         && (t.basis == CancellationBasis.FULL || (t.basis == CancellationBasis.PERCENT && t.value >= Money.BP))) {
                     refundable = false;
                 }
@@ -1277,6 +1333,10 @@ public final class HotelSnapshotBuilder {
             b.planPool[p] = s.planPool(p);
             b.planShare[p] = s.planShareBp(p);
             b.planPosFlags[p] = s.plan(p, HotelSnapshot.PL_POS_FLAGS);
+            b.planMarkupMin[p] = s.markupMinCents(p);
+            b.planMarkupMax[p] = s.markupMaxCents(p);
+            b.planFxPpm[p] = s.exchangeRatePpm(p);
+            b.planVatBp[p] = s.vatBp(p);
             b.planBandCount[p] = s.planBands(p);
             b.planInfantMax[p] = s.planInfantMaxAge(p);
             for (int band = 0; band < Limits.MAX_BANDS; band++) {
@@ -1505,6 +1565,18 @@ public final class HotelSnapshotBuilder {
         int[] planPool;
         int[] planShare;
         int[] planPosFlags;
+        int[] planMarkupMin;
+        int[] planMarkupMax;
+        int[] planFxPpm;
+        int[] planVatBp;
+        int[] pkgPerBand;
+        int[] pkgPerInfant;
+        int[] pkgFlatPerGuest;
+        long[] pkgOccupancy;
+        int[] pkgExtra;
+        byte[] cxType;
+        long[] cxPayment;
+
         int[] planBandCount;
         int[] planInfantMax;
         int[] planBandTo;
@@ -1627,6 +1699,11 @@ public final class HotelSnapshotBuilder {
         int perAdult;
         int perChild;
         int flat;
+        int[] perBand = new int[Limits.MAX_BANDS];
+        int perInfant;
+        int perGuestAndStay;
+        long occupancy;
+        int extra;
 
         public PackageDef() {
         }
@@ -1657,6 +1734,27 @@ public final class HotelSnapshotBuilder {
         public PackageDef perAdult(int cents) { this.perAdult = cents; return this; }
         public PackageDef perChild(int cents) { this.perChild = cents; return this; }
         public PackageDef flat(int cents) { this.flat = cents; return this; }
+        /** Children of each band pay this on top of {@code perChild} (model-v3 §8). */
+        public PackageDef perBand(int... cents) {
+            require(cents.length <= Limits.MAX_BANDS, "too many bands");
+            this.perBand = java.util.Arrays.copyOf(cents, Limits.MAX_BANDS);
+            return this;
+        }
+        public PackageDef perInfant(int cents) { this.perInfant = cents; return this; }
+        /** Per adult and child, once per stay. */
+        public PackageDef perGuestAndStay(int cents) { this.perGuestAndStay = cents; return this; }
+        /** Only for these adult/child combinations, bit {@code 8*adults + children} (0 = any). */
+        public PackageDef occupancy(long mask) { this.occupancy = mask; return this; }
+        /**
+         * An optional extra with this code (≥ 1): charged only when the request asks for it, times
+         * the quantity asked. 0 = mandatory (v2).
+         */
+        public PackageDef extra(int code) { this.extra = code; return this; }
+        public int perBand(int band) { return perBand[band]; }
+        public int perInfant() { return perInfant; }
+        public int perGuestAndStay() { return perGuestAndStay; }
+        public long occupancy() { return occupancy; }
+        public int extra() { return extra; }
 
         public long plans() { return plans; }
         public long rooms() { return rooms; }
@@ -1675,10 +1773,16 @@ public final class HotelSnapshotBuilder {
             require(perRoom >= 0 && perAdult >= 0 && perChild >= 0 && flat >= 0, "negative package amount");
             require(perRoom <= Limits.MAX_PRICE_CENTS && perAdult <= Limits.MAX_PRICE_CENTS
                     && perChild <= Limits.MAX_PRICE_CENTS && flat <= Limits.MAX_PRICE_CENTS, "package amount too high");
+            for (int v : perBand) {
+                require(v >= 0 && v <= Limits.MAX_PRICE_CENTS, "package band amount out of range");
+            }
+            require(perInfant >= 0 && perInfant <= Limits.MAX_PRICE_CENTS && perGuestAndStay >= 0
+                    && perGuestAndStay <= Limits.MAX_PRICE_CENTS && extra >= 0, "package v3 amount out of range");
         }
 
         PackageDef copy() {
-            return new PackageDef(plans, rooms, boards, from, to, rhythm, weekdays, perRoom, perAdult, perChild, flat);
+            return new PackageDef(plans, rooms, boards, from, to, rhythm, weekdays, perRoom, perAdult, perChild, flat)
+                    .perBand(perBand).perInfant(perInfant).perGuestAndStay(perGuestAndStay).occupancy(occupancy).extra(extra);
         }
     }
 
@@ -1922,6 +2026,8 @@ public final class HotelSnapshotBuilder {
         final int date;
         final CancellationBasis basis;
         final int value;
+        PenaltyType type = PenaltyType.CANCELLATION;
+        long paymentMethods = -1L;
 
         public CancellationTier(DeadlineFrom from, int days, int date, CancellationBasis basis, int value) {
             require(from != null && basis != null, "cancellation tier incomplete");
@@ -1948,5 +2054,20 @@ public final class HotelSnapshotBuilder {
         public int date() { return date; }
         public CancellationBasis basis() { return basis; }
         public int value() { return value; }
+        public PenaltyType type() { return type; }
+        public long paymentMethods() { return paymentMethods; }
+
+        /** What the tier charges for (model-v3 §12); default cancellation. */
+        public CancellationTier type(PenaltyType t) {
+            require(t != null, "penalty type required");
+            this.type = t;
+            return this;
+        }
+
+        /** Only for bookings paid with these methods (bit = method 0..63); default all. */
+        public CancellationTier paymentMethods(long mask) {
+            this.paymentMethods = mask;
+            return this;
+        }
     }
 }

@@ -30,6 +30,10 @@ public final class SearchRequest {
     /** Promo code (its index, 0 = none) and loyalty tier (0 = not a member, 1..63). */
     int promo;
     int loyaltyTier;
+    /** Optional extras asked for: code (≥ 1) and quantity. */
+    final int[] extraCodes = new int[Limits.MAX_REQUESTED_EXTRAS];
+    final int[] extraQuantities = new int[Limits.MAX_REQUESTED_EXTRAS];
+    int extraCount;
 
     // ---------------------------------------------------------------- working state (per hotel)
     int effAdults;
@@ -75,6 +79,10 @@ public final class SearchRequest {
     long boundFixed;
 
     final int[] packageNights = new int[Limits.MAX_PACKAGES];
+    /** Per package: times it is charged (0 = not, 1 = mandatory, n = extra asked n times), amount per night and per stay (cents). */
+    final int[] packageQty = new int[Limits.MAX_PACKAGES];
+    final long[] packagePerNight = new long[Limits.MAX_PACKAGES];
+    final long[] packagePerStay = new long[Limits.MAX_PACKAGES];
 
     final int[] nightOffsets = new int[Limits.MAX_NIGHTS];
     /** Nights of the stay in each 28-day bound block, from {@code firstBlock}. */
@@ -116,7 +124,43 @@ public final class SearchRequest {
         this.saleScope = 0;
         this.promo = 0;
         this.loyaltyTier = 0;
+        this.extraCount = 0;
         return this;
+    }
+
+    /**
+     * Asks for an optional extra (e.g. a cot) by its code, {@code quantity} times. Only options that
+     * can provide every extra asked for are returned, with the extras priced in.
+     */
+    public SearchRequest extra(int code, int quantity) {
+        if (code < 1 || quantity < 1 || quantity > 99) {
+            throw new IllegalArgumentException("extra code must be >= 1 and quantity in 1..99");
+        }
+        for (int i = 0; i < extraCount; i++) {
+            if (extraCodes[i] == code) {
+                extraQuantities[i] = quantity;
+                return this;
+            }
+        }
+        if (extraCount == Limits.MAX_REQUESTED_EXTRAS) {
+            throw new IllegalArgumentException("at most " + Limits.MAX_REQUESTED_EXTRAS + " different extras");
+        }
+        extraCodes[extraCount] = code;
+        extraQuantities[extraCount] = quantity;
+        extraCount++;
+        return this;
+    }
+
+    public int extraCount() {
+        return extraCount;
+    }
+
+    public int extraCode(int i) {
+        return extraCodes[i];
+    }
+
+    public int extraQuantity(int i) {
+        return extraQuantities[i];
     }
 
     /** Promo code the request carries, as its index (0 = none; unknown codes map to 0). */

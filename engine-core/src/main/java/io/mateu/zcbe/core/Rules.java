@@ -449,15 +449,56 @@ final class Rules {
     /** Nights of the stay each package is charged on (independent of plan, room and board). */
     static void preparePackages(HotelSnapshot h, SearchRequest req) {
         int n = req.nights;
+        long occupancyBit = req.effAdults < 8 && req.effChildren < 8 ? 1L << (8 * req.effAdults + req.effChildren) : 0;
         for (int k = 0; k < h.pkgPlans.length; k++) {
+            int qty = 1;
+            int extra = h.pkgExtra[k];
+            if (extra != 0) {
+                qty = 0;
+                for (int i = 0; i < req.extraCount; i++) {
+                    if (req.extraCodes[i] == extra) {
+                        qty = req.extraQuantities[i];
+                    }
+                }
+            }
             int count = 0;
-            for (int i = 0; i < n; i++) {
-                if (packageOnNight(h, k, req.checkIn + i, i, n)) {
-                    count++;
+            if (qty > 0 && (h.pkgOccupancy[k] == 0 || (h.pkgOccupancy[k] & occupancyBit) != 0)) {
+                for (int i = 0; i < n; i++) {
+                    if (packageOnNight(h, k, req.checkIn + i, i, n)) {
+                        count++;
+                    }
                 }
             }
             req.packageNights[k] = count;
+            req.packageQty[k] = qty;
+            long perNight = h.pkgPerRoom[k] + (long) req.effAdults * h.pkgPerAdult[k] + (long) req.effChildren * h.pkgPerChild[k]
+                    + (long) req.effInfants * h.pkgPerInfant[k];
+            for (int c = 0; c < req.effChildren; c++) {
+                perNight += h.pkgPerBand[k * Limits.MAX_BANDS + req.childBands[c]];
+            }
+            req.packagePerNight[k] = perNight;
+            req.packagePerStay[k] = h.pkgFlat[k] + (long) (req.effAdults + req.effChildren) * h.pkgFlatPerGuest[k];
         }
+    }
+
+    /** Whether package {@code k} is charged to (plan, room, board): offered in the stay, mandatory or asked for, in scope. */
+    static boolean packageActive(HotelSnapshot h, SearchRequest req, int k, int p, int r, int b) {
+        return req.packageNights[k] > 0 && packageApplies(h, k, p, r, b);
+    }
+
+    /** Every extra the request asks for can be provided with (plan, room, board). */
+    static boolean extrasAvailable(HotelSnapshot h, SearchRequest req, int p, int r, int b) {
+        for (int i = 0; i < req.extraCount; i++) {
+            int code = req.extraCodes[i];
+            boolean found = false;
+            for (int k = 0; k < h.pkgPlans.length && !found; k++) {
+                found = h.pkgExtra[k] == code && packageActive(h, req, k, p, r, b);
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static boolean packageOnNight(HotelSnapshot h, int k, int date, int i, int nights) {
@@ -484,12 +525,10 @@ final class Rules {
     static long packageUnits(HotelSnapshot h, SearchRequest req, int p, int r, int b) {
         long total = 0;
         for (int k = 0; k < h.pkgPlans.length; k++) {
-            int count = req.packageNights[k];
-            if (count == 0 || !packageApplies(h, k, p, r, b)) {
+            if (!packageActive(h, req, k, p, r, b)) {
                 continue;
             }
-            long perNight = h.pkgPerRoom[k] + (long) req.effAdults * h.pkgPerAdult[k] + (long) req.effChildren * h.pkgPerChild[k];
-            total += perNight * count + h.pkgFlat[k];
+            total += (req.packagePerNight[k] * req.packageNights[k] + req.packagePerStay[k]) * req.packageQty[k];
         }
         return total * Money.BP;
     }
@@ -823,11 +862,34 @@ final class Rules {
 
     /** Selling price before taxes, in cents, for a net total in cents. */
     static long selling(HotelSnapshot h, int p, int channel, long netCents, int rooms) {
-        if (h.hdr[h.planBase + p * PLAN_STRIDE + PL_COMMERCIAL] != 0 || channel >= Limits.MAX_CHANNELS) {
+        int o = h.planBase + p * PLAN_STRIDE;
+        if (h.hdr[o + PL_COMMERCIAL] != 0 || channel >= Limits.MAX_CHANNELS) {
             return netCents;                                // commissionable: price is retail
         }
         int k = p * Limits.MAX_CHANNELS + channel;
-        return netCents + (netCents * h.markupBp[k] + Money.BP / 2) / Money.BP + (long) h.markupFixed[k] * rooms;
+        long markup = (netCents * h.markupBp[k] + Money.BP / 2) / Money.BP + (long) h.markupFixed[k] * rooms;
+        int min = h.hdr[o + PL_MARKUP_MIN];
+        int max = h.hdr[o + PL_MARKUP_MAX];
+        if (markup < min) {                                 // limits per stay (model-v3 §10)
+            markup = min;
+        }
+        if (max != 0 && markup > max) {
+            markup = max;
+        }
+        return netCents + markup;
+    }
+
+    /** Net of the stay in the hotel's currency: units of the plan's currency to cents, then the exchange rate. */
+    static long netCents(HotelSnapshot h, int p, long units) {
+        long cents = toCents(units);
+        int ppm = h.hdr[h.planBase + p * PLAN_STRIDE + PL_FX_PPM];
+        return ppm == 1_000_000 ? cents : (cents * ppm + 500_000) / 1_000_000;
+    }
+
+    /** VAT on top of the selling price for plans priced without taxes (0 when included). */
+    static long vat(HotelSnapshot h, int p, long sellingCents) {
+        int bp = h.hdr[h.planBase + p * PLAN_STRIDE + PL_VAT_BP];
+        return bp == 0 ? 0 : (sellingCents * bp + Money.BP / 2) / Money.BP;
     }
 
     /** Tourist tax in cents for the stay and all rooms. */

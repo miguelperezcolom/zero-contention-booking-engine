@@ -81,15 +81,18 @@ public final class Diagnostics {
         if (main < 0) {
             return DiscardReason.NOT_FOR_SALE;
         }
+        Rules.preparePackages(h, req);
+        boolean anySellable = false;
         for (int b = 0; b < h.boards; b++) {
             boolean sellable = true;
             for (int i = 0; i < n && sellable; i++) {
                 sellable = h.price(plan, room, b, d0 + i, main) > 0;
             }
-            if (sellable) {
+            anySellable |= sellable;
+            if (sellable && Rules.extrasAvailable(h, req, plan, room, b)) {
                 return DiscardReason.NONE;
             }
         }
-        return DiscardReason.NOT_FOR_SALE;
+        return anySellable ? DiscardReason.NO_EXTRA : DiscardReason.NOT_FOR_SALE;
     }
 }

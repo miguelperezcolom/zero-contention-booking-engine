@@ -26,6 +26,7 @@ public final class ValuationGrid {
     int pricedRoom;
     int pricedBoard;
     long points;
+    long vatCents;
     int line;
     long offers;
     int extraAdultCount;
@@ -71,6 +72,11 @@ public final class ValuationGrid {
     /** Board the option is priced as ({@link #board()} is the board sold, after a board upgrade). */
     public int pricedBoard() {
         return pricedBoard;
+    }
+
+    /** VAT on top of the selling price (plans priced without taxes); included in {@link #taxCents()}. */
+    public long vatCents() {
+        return vatCents;
     }
 
     /** Informative price in loyalty points (0 = none). */

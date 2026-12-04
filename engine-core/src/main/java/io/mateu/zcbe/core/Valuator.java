@@ -126,6 +126,10 @@ public final class Valuator {
 
         Rules.prepareOffers(h, req, lead);
         Rules.preparePackages(h, req);
+        if (!Rules.extrasAvailable(h, req, plan, room, board)) {
+            out.nights = 0;
+            return false;
+        }
         long afterOffers = accommodation;
         long mask = 0;
         long stay = 0;
@@ -149,16 +153,16 @@ public final class Valuator {
             out.offer[n] = req.eligibleCount > 0 ? (req.bestNights[n] - req.nightUnits[n]) * units : 0;
             long pk = 0;
             for (int k = 0; k < h.pkgPlans.length; k++) {
-                if (Rules.packageApplies(h, k, plan, room, board) && Rules.packageOnNight(h, k, req.checkIn + n, n, nights)) {
-                    pk += h.pkgPerRoom[k] + (long) req.effAdults * h.pkgPerAdult[k] + (long) req.effChildren * h.pkgPerChild[k];
+                if (Rules.packageActive(h, req, k, plan, room, board) && Rules.packageOnNight(h, k, req.checkIn + n, n, nights)) {
+                    pk += req.packagePerNight[k] * req.packageQty[k];
                 }
             }
             out.packages[n] = pk * Money.BP * units;
         }
         long flat = 0;
         for (int k = 0; k < h.pkgPlans.length; k++) {
-            if (req.packageNights[k] > 0 && Rules.packageApplies(h, k, plan, room, board)) {
-                flat += h.pkgFlat[k];
+            if (Rules.packageActive(h, req, k, plan, room, board)) {
+                flat += req.packagePerStay[k] * req.packageQty[k];
             }
         }
         // the per-stay offer cannot take the accommodation below zero (same rule as the search)
@@ -170,10 +174,11 @@ public final class Valuator {
         out.stayPackages = flat * Money.BP * units;
 
         long packages = Rules.packageUnits(h, req, plan, room, board);
-        out.netCents = Rules.toCents((afterOffers + packages) * units);
+        out.netCents = Rules.netCents(h, plan, (afterOffers + packages) * units);
         out.sellingCents = Rules.selling(h, plan, req.channel, out.netCents, units);
         out.markupCents = out.sellingCents - out.netCents;
-        out.taxCents = Rules.touristTax(h, req);
+        out.vatCents = Rules.vat(h, plan, out.sellingCents);
+        out.taxCents = Rules.touristTax(h, req) + out.vatCents;
         out.nights = nights;
         out.rooms = units;
         out.hotelId = h.hotelId;

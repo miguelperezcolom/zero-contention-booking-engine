@@ -64,6 +64,8 @@ public final class Limits {
     /** Offers and packages per hotel. */
     public static final int MAX_OFFERS = 64;
     public static final int MAX_PACKAGES = 32;
+    /** Different optional extras one request may ask for (model-v3 §8). */
+    public static final int MAX_REQUESTED_EXTRAS = 4;
 
     /** Distinct tariffs per plan and distinct restriction sets per hotel (indexes are shorts). */
     public static final int MAX_DICTIONARY = Short.MAX_VALUE;

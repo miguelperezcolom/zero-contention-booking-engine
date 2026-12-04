@@ -39,7 +39,7 @@ public final class HotelSnapshot {
     static final int RM_MAX_OCC = 5;
     static final int RM_INCLUDED = 6;
 
-    static final int PLAN_STRIDE = 42;
+    static final int PLAN_STRIDE = 46;
     static final int PL_MODE = 0;
     static final int PL_COMMERCIAL = 1;
     static final int PL_SELL_FROM = 2;     // epoch minutes, [from, to)
@@ -65,6 +65,10 @@ public final class HotelSnapshot {
     static final int PL_OWN_BANDS = 36;     // number of the plan's own child bands, 0 = the hotel's
     static final int PL_INFANT_MAX = 37;    // the plan's infant max age (-1 = none) when it has own bands
     static final int PL_BAND_TO = 38;       // + band (MAX_BANDS): last age of each own band
+    static final int PL_MARKUP_MIN = 42;    // markup per stay, cents: minimum (0 = none)
+    static final int PL_MARKUP_MAX = 43;    //   and maximum (0 = none)
+    static final int PL_FX_PPM = 44;        // plan currency -> hotel currency, parts per million (10^6 = same)
+    static final int PL_VAT_BP = 45;        // VAT charged on top of the selling price, bp (0 = taxes included)
 
     static final int POS_PER_UNIT = 1;
     static final int POS_SINGLE_USE = 2;
@@ -87,6 +91,7 @@ public final class HotelSnapshot {
     static final int RS_HAS_CHANNELS = 8;
 
     private static final OfferType[] OFFER_TYPES = OfferType.values();
+    private static final PenaltyType[] PENALTY_TYPES = PenaltyType.values();
     private static final OfferEffect[] OFFER_EFFECTS = OfferEffect.values();
     private static final PricingMode[] MODES = PricingMode.values();
     private static final CommercialModel[] COMMERCIAL = CommercialModel.values();
@@ -159,6 +164,15 @@ public final class HotelSnapshot {
     final byte[] offGuestType;
     final long[] offOccupancy;
     final byte[] offTarget;
+    // model v3 phase 5: package amounts per band (MAX_BANDS per package), infant, per guest and stay,
+    // room use, extra code (0 = mandatory); penalty type and payment methods per tier
+    final int[] pkgPerBand;
+    final int[] pkgPerInfant;
+    final int[] pkgFlatPerGuest;
+    final long[] pkgOccupancy;
+    final int[] pkgExtra;
+    final byte[] cxType;
+    final long[] cxPayment;
 
     // ---------------------------------------------------------------- packages
     final long[] pkgPlans;
@@ -267,6 +281,10 @@ public final class HotelSnapshot {
             hdr[o + PL_POOL] = a.planPool[p];
             hdr[o + PL_SHARE] = a.planShare[p];
             hdr[o + PL_POS_FLAGS] = a.planPosFlags[p];
+            hdr[o + PL_MARKUP_MIN] = a.planMarkupMin[p];
+            hdr[o + PL_MARKUP_MAX] = a.planMarkupMax[p];
+            hdr[o + PL_FX_PPM] = a.planFxPpm[p];
+            hdr[o + PL_VAT_BP] = a.planVatBp[p];
             hdr[o + PL_OWN_BANDS] = a.planBandCount[p];
             hdr[o + PL_INFANT_MAX] = a.planInfantMax[p];
             for (int band = 0; band < Limits.MAX_BANDS; band++) {
@@ -349,6 +367,13 @@ public final class HotelSnapshot {
         offGuestType = a.offGuestType;
         offOccupancy = a.offOccupancy;
         offTarget = a.offTarget;
+        pkgPerBand = a.pkgPerBand;
+        pkgPerInfant = a.pkgPerInfant;
+        pkgFlatPerGuest = a.pkgFlatPerGuest;
+        pkgOccupancy = a.pkgOccupancy;
+        pkgExtra = a.pkgExtra;
+        cxType = a.cxType;
+        cxPayment = a.cxPayment;
 
         pkgPlans = a.pkgPlans;
         pkgRooms = a.pkgRooms;
@@ -449,6 +474,13 @@ public final class HotelSnapshot {
         offGuestType = base.offGuestType;
         offOccupancy = base.offOccupancy;
         offTarget = base.offTarget;
+        pkgPerBand = base.pkgPerBand;
+        pkgPerInfant = base.pkgPerInfant;
+        pkgFlatPerGuest = base.pkgFlatPerGuest;
+        pkgOccupancy = base.pkgOccupancy;
+        pkgExtra = base.pkgExtra;
+        cxType = base.cxType;
+        cxPayment = base.cxPayment;
         pkgPlans = base.pkgPlans;
         pkgRooms = base.pkgRooms;
         pkgBoards = base.pkgBoards;
@@ -667,6 +699,13 @@ public final class HotelSnapshot {
         out.writeBytes(offGuestType);
         out.writeLongs(offOccupancy);
         out.writeBytes(offTarget);
+        out.writeInts(pkgPerBand);
+        out.writeInts(pkgPerInfant);
+        out.writeInts(pkgFlatPerGuest);
+        out.writeLongs(pkgOccupancy);
+        out.writeInts(pkgExtra);
+        out.writeBytes(cxType);
+        out.writeLongs(cxPayment);
     }
 
     HotelSnapshot(SnapshotCodec.In in) {
@@ -765,6 +804,13 @@ public final class HotelSnapshot {
         offGuestType = in.readBytes();
         offOccupancy = in.readLongs();
         offTarget = in.readBytes();
+        pkgPerBand = in.readInts();
+        pkgPerInfant = in.readInts();
+        pkgFlatPerGuest = in.readInts();
+        pkgOccupancy = in.readLongs();
+        pkgExtra = in.readInts();
+        cxType = in.readBytes();
+        cxPayment = in.readLongs();
     }
 
     // ---------------------------------------------------------------- index helpers (package)
@@ -1166,7 +1212,10 @@ public final class HotelSnapshot {
 
     public HotelSnapshotBuilder.PackageDef packageDef(int i) {
         return new HotelSnapshotBuilder.PackageDef(pkgPlans[i], pkgRooms[i], pkgBoards[i], pkgFrom[i], pkgTo[i],
-                RHYTHMS[pkgRhythm[i]], pkgWeekdays[i], pkgPerRoom[i], pkgPerAdult[i], pkgPerChild[i], pkgFlat[i]);
+                RHYTHMS[pkgRhythm[i]], pkgWeekdays[i], pkgPerRoom[i], pkgPerAdult[i], pkgPerChild[i], pkgFlat[i])
+                .perInfant(pkgPerInfant[i]).perGuestAndStay(pkgFlatPerGuest[i]).occupancy(pkgOccupancy[i])
+                .extra(pkgExtra[i]).perBand(java.util.Arrays.copyOfRange(pkgPerBand, i * Limits.MAX_BANDS,
+                        (i + 1) * Limits.MAX_BANDS));
     }
 
     // ---------------------------------------------------------------- offers
@@ -1220,7 +1269,27 @@ public final class HotelSnapshot {
 
     public HotelSnapshotBuilder.CancellationTier cancellationTier(int plan, int tier) {
         int i = cxPlanStart[plan] + tier;
-        return new HotelSnapshotBuilder.CancellationTier(DEADLINES[cxFrom[i]], cxDays[i], cxDate[i], BASES[cxBasis[i]], cxValue[i]);
+        return new HotelSnapshotBuilder.CancellationTier(DEADLINES[cxFrom[i]], cxDays[i], cxDate[i], BASES[cxBasis[i]], cxValue[i])
+                .type(PENALTY_TYPES[cxType[i]]).paymentMethods(cxPayment[i]);
+    }
+
+    /** Markup per stay of a net plan, cents: minimum and maximum (0 = none). */
+    public int markupMinCents(int plan) {
+        return plan(plan, PL_MARKUP_MIN);
+    }
+
+    public int markupMaxCents(int plan) {
+        return plan(plan, PL_MARKUP_MAX);
+    }
+
+    /** Exchange rate from the plan's currency to the hotel's, parts per million (1,000,000 = same currency). */
+    public int exchangeRatePpm(int plan) {
+        return plan(plan, PL_FX_PPM);
+    }
+
+    /** VAT charged on top of the selling price, bp; 0 = the plan's prices include taxes. */
+    public int vatBp(int plan) {
+        return plan(plan, PL_VAT_BP);
     }
 
     public int touristTaxCents() {
@@ -1259,7 +1328,8 @@ public final class HotelSnapshot {
                 offBookFrom, offBookTo, offTravelFrom, offTravelTo, offMinNights, offMaxNights, offMinAdvance,
                 offMaxAdvance, offValue, offStay, offPay, cxPlanStart, cxFrom, cxDays, cxDate, cxBasis, cxValue,
                 lineRoom, lineUse, lineFallback, poolRoomStart, lineOrder, useMasks, poolFlags,
-                offGroup, offWeekdays, offClient, offClientGroup, offAgentTypes, offSaleScopes, offMarkets, offPromo, offLoyalty, offMinRooms, offMaxRooms, offMinGuests, offMaxGuests, offGuestType, offOccupancy, offTarget};
+                offGroup, offWeekdays, offClient, offClientGroup, offAgentTypes, offSaleScopes, offMarkets, offPromo, offLoyalty, offMinRooms, offMaxRooms, offMinGuests, offMaxGuests, offGuestType, offOccupancy, offTarget,
+                pkgPerBand, pkgPerInfant, pkgFlatPerGuest, pkgOccupancy, pkgExtra, cxType, cxPayment};
     }
 
     /**
@@ -1472,7 +1542,25 @@ public final class HotelSnapshot {
         }
         int nc = cxFrom.length;
         check(cxPlanStart.length == p + 1 && cxDays.length == nc && cxDate.length == nc && cxBasis.length == nc
-                && cxValue.length == nc, "cancellation");
+                && cxValue.length == nc && cxType.length == nc && cxPayment.length == nc, "cancellation");
+        for (int k = 0; k < nc; k++) {
+            check(in(cxType[k], 0, PENALTY_TYPES.length - 1), "penalty type");
+        }
+        check(pkgPerBand.length == np * Limits.MAX_BANDS && pkgPerInfant.length == np && pkgFlatPerGuest.length == np
+                && pkgOccupancy.length == np && pkgExtra.length == np, "packages v3");
+        for (int k = 0; k < np; k++) {
+            check(in(pkgPerInfant[k], 0, Limits.MAX_PRICE_CENTS) && in(pkgFlatPerGuest[k], 0, Limits.MAX_PRICE_CENTS)
+                    && pkgExtra[k] >= 0, "package v3 value");
+            for (int band = 0; band < Limits.MAX_BANDS; band++) {
+                check(in(pkgPerBand[k * Limits.MAX_BANDS + band], 0, Limits.MAX_PRICE_CENTS), "package band value");
+            }
+        }
+        for (int q = 0; q < plans; q++) {
+            int o = planBase + q * PLAN_STRIDE;
+            check(hdr[o + PL_MARKUP_MIN] >= 0 && hdr[o + PL_MARKUP_MAX] >= 0
+                    && (hdr[o + PL_MARKUP_MAX] == 0 || hdr[o + PL_MARKUP_MAX] >= hdr[o + PL_MARKUP_MIN])
+                    && in(hdr[o + PL_FX_PPM], 1, 1_000_000_000) && in(hdr[o + PL_VAT_BP], 0, (int) Money.BP), "plan money");
+        }
         for (int k = 0; k <= plans; k++) {
             check(in(cxPlanStart[k], k == 0 ? 0 : cxPlanStart[k - 1], nc), "cancellation index");
         }

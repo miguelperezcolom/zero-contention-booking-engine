@@ -36,7 +36,8 @@ import java.util.List;
  *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
  *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
  *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
- *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty (days are epoch days, bookingMinute epoch minutes;
+ *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras (extras: code:quantity
+ *       separated by ';'; days are epoch days, bookingMinute epoch minutes;
  *       bookingDay is the day of bookingMinute);</li>
  *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,
  *       pricedRoom,pricedBoard
@@ -84,7 +85,7 @@ public final class GoldenExport {
         long lines = 0;
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
             requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
-                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty");
+                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras");
             expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,"
                     + "pricedRoom,pricedBoard");
             for (int d = 0; d < spec.destinations(); d++) {
@@ -114,7 +115,7 @@ public final class GoldenExport {
                 + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
                 + req.channel() + "," + req.market() + "," + req.bookingMinute() + "," + req.client() + ","
                 + req.clientGroup() + "," + req.agentType() + "," + req.saleScope() + "," + req.promo() + ","
-                + req.loyaltyTier());
+                + req.loyaltyTier() + "," + extras(req));
         int found = engine.search(req, result);
         for (int i = 0; i < found; i++) {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
@@ -124,6 +125,14 @@ public final class GoldenExport {
                     + "," + result.pricedRoom(i) + "," + result.pricedBoard(i));
         }
         return found;
+    }
+
+    private static String extras(SearchRequest req) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < req.extraCount(); i++) {
+            sb.append(i == 0 ? "" : ";").append(req.extraCode(i)).append(':').append(req.extraQuantity(i));
+        }
+        return sb.toString();
     }
 
     private static PrintWriter writer(Path p) throws IOException {

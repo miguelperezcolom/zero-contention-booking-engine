@@ -95,7 +95,10 @@ public final class SearchEngine {
         }
         if (h.pkgPlans.length > 0) {
             Rules.preparePackages(h, req);
+        } else if (req.extraCount > 0) {
+            return;                                     // extras asked for and none offered
         }
+        final boolean extras = req.extraCount > 0;
 
         // nights of the stay per 28-day block of the price lower bounds
         final int firstBlock = d0 / HotelSnapshotBuilder.BOUND_BLOCK;
@@ -120,6 +123,8 @@ public final class SearchEngine {
         final long minusFixed = offers ? req.boundFixed : 0;
 
         long bestSelling = Long.MAX_VALUE;
+        long bestTotal = Long.MAX_VALUE;                // selling + VAT: what the client pays, the ranking key
+        long bestVat = 0;
         long bestNet = 0;
         long bestOffers = 0;
         int bestLine = -1;
@@ -205,7 +210,8 @@ public final class SearchEngine {
                         continue;
                     }
                     long lower = Math.max(0, bound * wMain * keepBp / Money.BP - minusFixed);
-                    if (Rules.selling(h, p, req.channel, Rules.toCents(lower * units), units) > bestSelling) {
+                    long lowerSellingB = Rules.selling(h, p, req.channel, Rules.netCents(h, p, lower * units), units);
+                    if (lowerSellingB + Rules.vat(h, p, lowerSellingB) > bestTotal) {
                         continue;                       // cannot win, not even with the best offer
                     }
                     boardsToPrice |= 1 << bo;
@@ -224,6 +230,9 @@ public final class SearchEngine {
                         continue;
                     }
                     final int b = hdr[boardOrder + bo];
+                    if (extras && !Rules.extrasAvailable(h, req, p, r, b)) {
+                        continue;                       // cannot provide an extra the client asked for
+                    }
                     final int boardOffset = b * slots;
                     long accommodation = 0;
                     int i = 0;
@@ -256,8 +265,8 @@ public final class SearchEngine {
                     if (offers) {
                         // offers only if the best they could do might beat the current winner
                         long lower = Math.max(0, accommodation * keepBp / Money.BP - minusFixed);
-                        long lowerSelling = Rules.selling(h, p, req.channel, Rules.toCents((lower + packageUnits) * units), units);
-                        if (lowerSelling <= bestSelling) {
+                        long lowerSelling = Rules.selling(h, p, req.channel, Rules.netCents(h, p, (lower + packageUnits) * units), units);
+                        if (lowerSelling + Rules.vat(h, p, lowerSelling) <= bestTotal) {
                             req.offerRoomsOk = roomsOk;
                             accommodation = Rules.applyOffers(h, req, p, r, b, accommodation, false);
                             mask = req.offerMask;
@@ -269,11 +278,15 @@ public final class SearchEngine {
                             }
                         }
                     }
-                    final long net = Rules.toCents((accommodation + packageUnits) * units);
+                    final long net = Rules.netCents(h, p, (accommodation + packageUnits) * units);
                     final long selling = Rules.selling(h, p, req.channel, net, units);
+                    final long vat = Rules.vat(h, p, selling);
+                    final long total = selling + vat;
                     final int key = (p * Limits.MAX_ROOM_TYPES + r) * 8 + b;
-                    if (selling < bestSelling || (selling == bestSelling && key < bestKey)) {
-                        bestSelling = selling;      // cheapest wins; ties keep the lower plan, room, board
+                    if (total < bestTotal || (total == bestTotal && key < bestKey)) {
+                        bestTotal = total;          // cheapest wins; ties keep the lower plan, room, board
+                        bestSelling = selling;
+                        bestVat = vat;
                         bestNet = net;
                         bestOffers = mask;
                         bestKey = key;
@@ -295,7 +308,7 @@ public final class SearchEngine {
             }
             out.add(hi, h.hotelId, bestPlan, bestSoldRoom, bestSoldBoard, bestRoom, bestBoard, bestLine, bestOffers,
                     bestNet, bestSelling,
-                    Rules.touristTax(h, req), flags);
+                    Rules.touristTax(h, req) + bestVat, flags);
         }
     }
 }

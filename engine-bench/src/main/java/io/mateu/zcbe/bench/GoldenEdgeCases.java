@@ -62,6 +62,7 @@ final class GoldenEdgeCases {
         pools();
         positional();
         offersV3();
+        extrasAndMoney();
     }
 
     static int day(int y, int m, int d) {
@@ -722,6 +723,56 @@ final class GoldenEdgeCases {
             SearchRequest r = new SearchRequest().set(d, monday + c[0], c[1], TODAY, c[2]).rooms(c[3])
                     .buyer(c[4], 0, 0, 0).promo(c[5]).loyalty(c[6]);
             for (int k = 7; k < c.length; k++) {
+                r.addChild(c[k]);
+            }
+            requests.add(r);
+        }
+    }
+
+    // ================================================================ 15. extras, money, VAT (model v3, phase 5)
+
+    /**
+     * Rooms DBL (0) and FAM (1), one board, children 2-11 (band 0) and 12-15 (band 1). Plan 0: DBL
+     * 100.00, FAM 150.00, 10 % markup on channel 0 limited to 15.00..25.00 per stay. Plan 1 for
+     * client 7: the same prices in a currency worth 0.95, + 10 % VAT. Packages: a cot (extra 1, DBL
+     * only, 10.00 a night), a parking space (extra 2, 15.00 a stay, plan 0 only), a gala dinner on
+     * 2027-09-10 (adults 40.00, children 10.00 + 5.00 more for band 1), a single-use supplement of
+     * 12.00 a night.
+     */
+    private void extrasAndMoney() {
+        HotelSnapshotBuilder b = new HotelSnapshotBuilder(nextHotel(), nextDestination(), FIRST_DAY, DAYS, 2, 1, 2)
+                .infants(1)
+                .childBand(2, 11)
+                .childBand(12, 15)
+                .room(0, 2, 2, 4, 2)
+                .room(1, 4, 3, 5, 2)
+                .allotment(ALL, FIRST_DAY, END, 3);
+        for (int p = 0; p < 2; p++) {
+            b.plan(p, PricingMode.PER_ROOM, CommercialModel.NET).childPct(p, 0, 5_000).childPct(p, 1, 7_000);
+            b.price(p, 0, SA, FIRST_DAY, END, 10_000, 3_000);
+            b.price(p, 1, SA, FIRST_DAY, END, 15_000, 3_000);
+        }
+        b.markup(0, 0, 1_000, 0).markupLimits(0, 1_500, 2_500);
+        b.audience(1, 7, 0, -1L, -1L).exchangeRate(1, 950_000).vat(1, 1_000);
+        b.add(new HotelSnapshotBuilder.PackageDef().perRoom(1_000).extra(1).rooms(1L));
+        b.add(new HotelSnapshotBuilder.PackageDef().flat(1_500).extra(2).plans(1L));
+        int gala = day(2027, 9, 10);
+        b.add(new HotelSnapshotBuilder.PackageDef().nights(gala, gala + 1).perAdult(4_000).perChild(1_000).perBand(0, 500));
+        b.add(new HotelSnapshotBuilder.PackageDef().perRoom(1_200).occupancy(HotelSnapshotBuilder.occupancyBit(1, 0)));
+        int d = add(b.build());
+        int in = day(2027, 9, 8);
+        int[][] cases = {
+                // nights, adults, client, channel, extra code, quantity, child ages...
+                {1, 2, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0}, {5, 2, 0, 0, 0, 0}, {1, 2, 0, 1, 0, 0},
+                {3, 2, 7, 0, 0, 0}, {3, 2, 0, 0, 1, 1}, {3, 2, 0, 0, 1, 2}, {3, 3, 0, 0, 1, 1},
+                {3, 2, 0, 0, 2, 1}, {3, 2, 7, 0, 2, 1}, {3, 1, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0, 6, 14},
+        };
+        for (int[] c : cases) {
+            SearchRequest r = new SearchRequest().set(d, in, c[0], TODAY, c[1]).buyer(c[2], 0, 0, 0).channel(c[3], 0);
+            if (c[4] != 0) {
+                r.extra(c[4], c[5]);
+            }
+            for (int k = 6; k < c.length; k++) {
                 r.addChild(c[k]);
             }
             requests.add(r);

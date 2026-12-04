@@ -51,6 +51,7 @@ class SearchAgainstBruteForceTest {
                 assertEquals(best.pricedBoard, r.pricedBoard(0), what);
                 assertEquals(best.selling, r.sellingCents(0), what);
                 assertEquals(best.net, r.netCents(0), what);
+                assertEquals(best.tax, r.taxCents(0), what);
                 assertEquals(best.offers, r.offers(0), what);
                 assertEquals(best.line, r.line(0), what);
                 assertEquals(best.onRequest, r.onRequest(0), what);
@@ -62,10 +63,14 @@ class SearchAgainstBruteForceTest {
         assertTrue(compared > 0);
     }
 
-    private record Best(int plan, int room, int board, int pricedRoom, int pricedBoard, long selling, long net, long offers, int line, boolean onRequest) {
+    private record Best(int plan, int room, int board, int pricedRoom, int pricedBoard, long selling, long tax, long net, long offers, int line, boolean onRequest,
+                        long total) {
     }
 
-    /** Values every (plan, room, board) and keeps the cheapest; ties go to the lowest plan, room, board. */
+    /**
+     * Values every (plan, room, board) and keeps the cheapest for the client (selling price plus VAT);
+     * ties go to the lowest plan, room, board.
+     */
     private static Best bruteForce(Catalog catalog, HotelSnapshot h, SearchRequest req) {
         ValuationGrid g = new ValuationGrid();
         Best best = null;
@@ -73,8 +78,9 @@ class SearchAgainstBruteForceTest {
             for (int room = 0; room < h.rooms(); room++) {
                 for (int b = 0; b < h.boards(); b++) {
                     if (Valuator.valuate(catalog, 0, p, room, b, req, g)
-                            && (best == null || g.sellingCents() < best.selling)) {
-                        best = new Best(p, g.room(), g.board(), room, b, g.sellingCents(), g.netCents(), g.offers(), g.line(), g.onRequest());
+                            && (best == null || g.sellingCents() + g.vatCents() < best.total)) {
+                        best = new Best(p, g.room(), g.board(), room, b, g.sellingCents(), g.taxCents(), g.netCents(),
+                                g.offers(), g.line(), g.onRequest(), g.sellingCents() + g.vatCents());
                     }
                 }
             }
@@ -194,6 +200,15 @@ class SearchAgainstBruteForceTest {
             }
             if (rnd.nextInt(3) == 0) {
                 b.markup(p, rnd.nextInt(3), rnd.nextInt(2_000), rnd.nextInt(2) * 500);
+                if (rnd.nextBoolean()) {
+                    b.markupLimits(p, rnd.nextInt(3_000), rnd.nextBoolean() ? 0 : 3_000 + rnd.nextInt(5_000));
+                }
+            }
+            if (rnd.nextInt(5) == 0) {
+                b.exchangeRate(p, 800_000 + rnd.nextInt(400_000));
+            }
+            if (rnd.nextInt(5) == 0) {
+                b.vat(p, rnd.nextInt(2_200));
             }
             // restrictions on a random room and window
             int room = rnd.nextInt(rooms);
@@ -207,6 +222,28 @@ class SearchAgainstBruteForceTest {
                 default -> {
                 }
             }
+        }
+
+        // supplements and optional extras (codes 1 and 2)
+        for (int k = rnd.nextInt(4); k > 0; k--) {
+            HotelSnapshotBuilder.PackageDef pk = new HotelSnapshotBuilder.PackageDef()
+                    .perRoom(rnd.nextInt(2) * 1_000).perAdult(rnd.nextInt(3) * 500).perChild(rnd.nextInt(2) * 300)
+                    .perBand(rnd.nextInt(400), rnd.nextInt(400)).perInfant(rnd.nextInt(2) * 200)
+                    .perGuestAndStay(rnd.nextInt(2) * 700).flat(rnd.nextInt(2) * 1_500)
+                    .plans(rnd.nextBoolean() ? -1L : 1L << rnd.nextInt(plans))
+                    .rooms(rnd.nextBoolean() ? -1L : 1L << rnd.nextInt(rooms))
+                    .boards(rnd.nextBoolean() ? 0xFF : 1 << rnd.nextInt(boards));
+            if (rnd.nextBoolean()) {
+                pk.extra(1 + rnd.nextInt(2));
+            }
+            if (rnd.nextInt(4) == 0) {
+                pk.occupancy(HotelSnapshotBuilder.occupancyBit(2, 0));
+            }
+            if (rnd.nextInt(3) == 0) {
+                int from = FIRST_DAY + rnd.nextInt(DAYS - 1);
+                pk.nights(from, Math.min(end, from + 1 + rnd.nextInt(10)));
+            }
+            b.add(pk);
         }
 
         // offers that the bounds must account for; some with several benefits (a group)
@@ -270,6 +307,9 @@ class SearchAgainstBruteForceTest {
         r.channel(rnd.nextInt(3), 0);
         r.promo(rnd.nextInt(2));
         r.loyalty(rnd.nextInt(3));
+        if (rnd.nextInt(5) == 0) {
+            r.extra(1 + rnd.nextInt(2), 1 + rnd.nextInt(2));
+        }
         return r;
     }
 
