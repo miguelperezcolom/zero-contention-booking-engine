@@ -1,0 +1,73 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "MacBook-Pro-de-Miguel.local",
+    "os": "darwin",
+    "arch": "arm64",
+    "cpus": 14,
+    "go": "go1.23.5"
+  },
+  "target": "https://zcbe.ec1.mateu.io",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T12:56:24.156126Z",
+  "duration_s": 25.018647916,
+  "step_s": 20,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "https://zcbe.ec1.mateu.io/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 122.202,
+    "median_ms": 123.732,
+    "max_ms": 124.807
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 10,
+      "duration_s": 20,
+      "sent": 200,
+      "sent_rate": 10,
+      "served_rate": 10,
+      "ok_2xx": 200,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 200
+      },
+      "bytes_per_response": 12477,
+      "latency": {
+        "count": 200,
+        "p50_ms": 120.586,
+        "p90_ms": 155.189,
+        "p99_ms": 185.598,
+        "p999_ms": 263.794,
+        "max_ms": 263.794,
+        "mean_ms": 119.365
+      },
+      "ok_latency": {
+        "count": 200,
+        "p50_ms": 120.586,
+        "p90_ms": 155.189,
+        "p99_ms": 185.598,
+        "p999_ms": 263.794,
+        "max_ms": 263.794,
+        "mean_ms": 119.365
+      },
+      "send_lag_p99_ms": 1.393,
+      "send_lag_max_ms": 1.433,
+      "saturated": false
+    }
+  ],
+  "max_sustained_rate": 10,
+  "max_sustained_served": 10,
+  "stop_reason": "ladder finished without saturation"
+}

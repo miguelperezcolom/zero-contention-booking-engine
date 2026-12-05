@@ -61,3 +61,10 @@ document to publish).
 | 11:45–12:05 | Hetzner HTTP v2 vs v3 with nodelay, loopback and cross-node | same capacity: HTTP/network bound (2,000/s loopback, ~1,000/s cross-node at 100 hotels) |
 | 12:05 | `SearchNode`/`Router` set `sun.net.httpserver.nodelay=true` by default | built, tests pass |
 | 12:06 | `zcbe-bench` namespace deleted | |
+| 12:20 | merged `v3-laptop` into `model-v3` (user's OK), full build + Go tests, pushed; PR #1 CI green on it | |
+| 12:40 | public demo search node 0.1.6 (main + TCP_NODELAY only), user's OK | no measurable change for the demo's clients (see JOURNAL) |
+| 13:00 | local `ports/golden` was stale (gitignored, format 1): regenerated from the merged build | anyone running ports locally must regenerate it |
+| 13:10– | Hetzner: Rust vs Java node, same golden catalog, generator on its own cx23 (NodePool limit now 24) | running |
+| 14:00–14:50 | Hetzner Rust vs Java node (golden catalog), loopback and cross-node | equal at 100 hotels (≥ 4,000/s); 1000 hotels Java 600/s, Rust 600 → 700/s with today's changes; cross-node between this node pair broken (5–10 ms RTT) |
+| 14:15–14:40 | Rust in process: v3 is +58 % over Rust v2 (Java +12 %) | ported Java's 4 fast paths (−3 %) + `#[inline(always)]` on 8 hot rules (−7 %); golden tests pass |
+| 14:50 | `zcbe-bench` deleted | |

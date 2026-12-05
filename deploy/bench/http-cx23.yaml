@@ -9,6 +9,9 @@
 #   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -C load -o /tmp/zcbe-load .
 #   kubectl -n zcbe-bench cp /tmp/zcbe-load load:/work/zcbe-load
 #   kubectl -n zcbe-bench exec load -- /work/zcbe-load run --target http://node.zcbe-bench:8080 ...
+#   Rust node on the same pod, golden catalog (ports/golden, 10/100/1000 hotels; Java with -Dzcbe.hotels=10,100,1000):
+#   kubectl -n zcbe-bench cp ports/golden node:/work/golden; kubectl -n zcbe-bench cp <linux node binary> node:/work/node
+#   kubectl -n zcbe-bench exec node -- sh -c 'cd /work && ZCBE_GOLDEN=/work/golden nohup ./node --port 8080 --threads 2 --queue 128 > rust.log 2>&1 &'
 #   kubectl delete namespace zcbe-bench      # the autoscaler reclaims both nodes
 apiVersion: v1
 kind: Namespace
@@ -80,6 +83,6 @@ spec:
       command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
       workingDir: /work
       resources:
-        requests:          # small: fits on an existing node (the NodePool CPU limit leaves room for
-          cpu: "300m"      # one new node, the node under test's); no limit, it uses the node's idle CPU
-          memory: "256Mi"
+        requests:          # a node of its own too (NodePool limit 24 CPU since 2026-12-05): the
+          cpu: "1500m"     # generator does not share CPU with anything; with the old 20-CPU limit
+          memory: "1Gi"    # it was 300m on an existing node

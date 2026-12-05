@@ -1572,3 +1572,67 @@ requests per second through the network, not by search work.
 - A diagnostic run overlapped another (two generators at once): discarded.
 
 Cleanup: namespace `zcbe-bench` deleted (the autoscaler reclaims the extra node).
+
+## 2026-12-05 · Public demo · search node 0.1.6 (TCP_NODELAY) · hetzner demo node
+
+Redeployed `miguelperezcolom/zcbe-search-node:0.1.6` (multi-arch): `main` plus only the TCP_NODELAY
+change (branch `demo-nodelay`; the demo stays on the v2 engine, the write side and the browser demo
+are v2). Same 10 req/s (under the per-client limit), destination 1, 20 s:
+
+| from | 0.1.5 p50 / p99 | 0.1.6 p50 / p99 |
+|---|---|---|
+| a pod in `zcbe-demo` (cluster network, other node) | 3.93 / 9.4 ms | 4.95 / 12.0 ms (JIT still warming), then 4.16 / 12.5 ms |
+| laptop over the internet (ingress) | 120.6 / 185.6 ms (RTT 124 ms) | 102.8–104.9 / 190–197 ms (RTT 105 ms) |
+
+No measurable change: the demo never paid the 40 ms, because its clients are on other hosts (the
+ingress, other pods) and the cross-node runs on the bench node did not pay it either; the delayed
+ACK bit on loopback only. The internet p50 fell by as much as the RTT did (route, not the node). The
+fix stays: it removes the trap for any client on the same host (sidecars, a load generator next to
+the node, the Pi tests with the generator on the Pi).
+
+## 2026-12-05 · Ports · Rust lost its lead with v3 · local-m3max (busy: load 18–21, IntelliJ indexing)
+
+Prompted by the Hetzner HTTP runs (below): the Rust node did not beat the Java node. In process,
+`ports/rust/bench.sh` (target-cpu=native), interleaved, p50 µs, 7 nights, A2:
+
+| build (golden data) | 10 hotels | 100 hotels | 1000 hotels |
+|---|---|---|---|
+| Rust v2 (`main`, its golden) | 2.54 / 2.54 / 2.58 | 24.7 / 24.4 / 24.4 | 396 / 402 / 415 |
+| Rust v3 (`model-v3`) | 4.08 / 4.04 / 4.08 | 36.0 / 35.6 / 36.2 | 608 / 592 / 625 |
+| + Java's four fast paths | 3.96 / 3.92 / 3.92 | 35.1 / 34.6 / 34.6 | 593 / 645 / 569 |
+| + `#[inline(always)]` on 8 hot rules | **3.67 / 3.71 / 3.67** | 32.4 / 33.4 / 36.9 | 551 / 578 / 625 |
+| Java v3 (JMH, same hour, golden-sized catalog) | 4.50 | 37.4 | 626 |
+
+- Rust v3 was **+58 %** over Rust v2 (Java: +12 %): Rust went from 1.4× Java to ~1.1×.
+- Why, from `sample` profiles: in v2 LLVM inlined every rule into `engine::search` (all samples in
+  `search`); in v3 `search` grew and `weights`, `selling`, `line_inventory`, `restrictions_ok`,
+  `pool_room_line`, `plan_sellable` became calls (25 % of samples outside `search`). Forcing them
+  inline: −7 % at 10 hotels. The four Java fast paths (plain offers, direct line, free-sale/on-request
+  and stop-sale flags): −3 %. Both kept (golden tests pass). Still +42 % over Rust v2.
+- Not explained yet: the rest of the gap. The port follows Java line by line; the v3 golden catalog
+  is not the v2 one (the generator adds v3 features), so part is more work per hotel, as in Java.
+
+## 2026-12-05 · HTTP on Hetzner · Rust node vs Java node, same catalog · hetzner-cx23 (EPYC-Rome this time)
+
+Same pods as the morning (`deploy/bench/http-cx23.yaml`), now with the generator on a node of its
+own (NodePool limit raised to 24 CPU). Both nodes on the same cx23 (this one an **AMD EPYC-Rome**,
+the morning's a Skylake), 2 search threads, queue 128, the golden catalog (10/100/1000 hotels; Java
+with `-Dzcbe.hotels=10,100,1000`, Rust reading `ports/golden`). Rust built on a `rust:1-bookworm`
+pod (generic x86-64; cross-building under qemu on the Mac segfaults). Raw:
+`docs/results/load/2026-12-05-hetzner-rust-java/`.
+
+**Cross-node is unusable between this pair of nodes**: one search round trip 5–10 ms (loopback
+0.4 ms; morning pair 3 ms). Java saturated at 500/s (100 hotels) and 100–200/s (1000 hotels), Rust
+at 500/s and 200/s: the overlay path between these two fresh nodes, not the nodes. So the
+comparison is on **loopback** (generator on the same 2 vCPU, equally for both):
+
+| node | 100 hotels | 1000 hotels: max sustained (p50 / p99 at 500/s) |
+|---|---|---|
+| Java v3 | ≥ 4,000/s (ladder end; p99 15 ms at 4,000) | 600/s (—; 400/s: 3.9 / 17.8 ms) |
+| Rust v3 (`model-v3`) | ≥ 4,000/s (p99 12.6 ms at 4,000) | 600/s ×2 runs (5.05 / 48.2 and 3.90 / 29.1 ms) |
+| Rust v3 + fast paths + inline | — | **700/s ×2 runs** (4.19 / 26.0 and 3.80 / 21.4 ms) |
+
+Reading: at 100 hotels both outrun a 2-vCPU box's HTTP stack (≥ 4,000/s with the generator
+sharing the CPU); at 1000 hotels the engine is the limit and Rust with today's changes gives
++17 % over Java. For the public demo (behind the ingress and the cluster network, 20 req/s per
+client) the network will bind long before either engine.
