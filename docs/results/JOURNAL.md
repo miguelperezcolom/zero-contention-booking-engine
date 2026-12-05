@@ -1636,3 +1636,44 @@ Reading: at 100 hotels both outrun a 2-vCPU box's HTTP stack (≥ 4,000/s with t
 sharing the CPU); at 1000 hotels the engine is the limit and Rust with today's changes gives
 +17 % over Java. For the public demo (behind the ingress and the cluster network, 20 req/s per
 client) the network will bind long before either engine.
+
+## 2026-12-05 · Requests per CPU-second · Java and Rust nodes · hetzner-cx23 (Skylake) and local-m3max
+
+New: nodes answer `GET /v2/admin/cpu` (process CPU time) and `zcbe-load` reports, per step, the
+node's cores busy and its **2xx answers per CPU-second** (load/README.md, "Requests per
+CPU-second"). Comparable across machines and engines, without saturating the node and without the
+generator's CPU. Golden-sized catalog (10/100/1000 hotels), the load mix (all nights and
+occupancies of the benchmark mix, heavier than JMH's 7 nights A2). Raw:
+`docs/results/load/2026-12-05-hetzner-cpu/`.
+
+| node, machine | 100 hotels: req/CPU-s (cores busy) | 1000 hotels: req/CPU-s (cores busy) |
+|---|---|---|
+| Java, cx23 Skylake, loopback | 683 (0.73) · 1,136 (0.88) · 1,678 (1.18, 2,000/s) | 143 (0.70) · 151 (1.32) · 196 (1.64, saturated) |
+| Java, cx23 Skylake, from another node | 721 (0.35) · 984 (0.51) | 141 (0.71) · 157 (1.27) |
+| Rust, cx23 Skylake, loopback | 1,087 (0.46) · 1,295 (0.77) · 1,937 (1.03, 2,000/s) | 117 (0.85) · 167 (1.20) · 179 (1.64, saturated) |
+| Rust, cx23 Skylake, from another node | 817 (0.31) · 1,244 (0.40) | 130 (0.77) · 167 (1.20) |
+| Java, M3 Max (laptop, busy), loopback | — | 483 (0.41) · 613 (0.65) |
+
+Reading:
+- The figure grows with load: fixed per-second costs (GC, JIT, timers, the event loop) spread over
+  more requests. Compare at similar cores busy, ideally near saturation.
+- 100 hotels: Rust ~1.2–1.6× Java per CPU-second. 1000 hotels: **equal** on this Skylake (memory
+  bound: ~55 MB per destination against a small shared L3), ~6 ms of CPU per request, about 4× the
+  M3 (~1.6 ms).
+- The load mix costs more than JMH's 7-night A2 case (M3: 1.6 ms of CPU per HTTP request at 1000
+  hotels against 0.63 ms per JMH search). The Java profile under HTTP load is almost all engine
+  (searchHotel, restrictionsOk, weights, inventory); the HTTP stack is a few %.
+
+## 2026-12-05 · Engine · two attempts discarded · local-m3max (very busy: load 10–46, Docker at 690 %)
+
+- **No-winner skip of the lower-bound pricing** (while a hotel has no winner yet, `selling`,
+  `netCents` and `vat` of the bounds cannot prune: skip them). Golden identical in Java and Rust.
+  Rust 10 h 3.67–3.75 vs 3.71–3.88 µs, 1000 h worse in all three rounds (668–736 vs 609–701);
+  Java noise of ±40 % at 1000 h. Reverted in both: no evidence of a gain.
+- **Function-level v2 vs v3 profile of the Rust port** (every rule `#[inline(never)]` in both
+  builds, same 8 s sample): what v3 adds is spread out — the bound pricing chain (`net_cents`,
+  `selling`, `vat`: ~1,150 samples against ~1,000 for `selling`+`to_cents` in v2), `price_classes`,
+  `pool_room_line`, `offer_conditions`, `package_on_night`; v2 and v3 golden catalogs are the same
+  size (+2 %). No single culprit.
+- The laptop is too loaded for sub-10 % comparisons right now. Next: data compactness for the
+  1000-hotel case (memory bound on cloud CPUs), measured with req/CPU-s on Hetzner.

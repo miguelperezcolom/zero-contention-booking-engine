@@ -68,3 +68,5 @@ document to publish).
 | 14:00–14:50 | Hetzner Rust vs Java node (golden catalog), loopback and cross-node | equal at 100 hotels (≥ 4,000/s); 1000 hotels Java 600/s, Rust 600 → 700/s with today's changes; cross-node between this node pair broken (5–10 ms RTT) |
 | 14:15–14:40 | Rust in process: v3 is +58 % over Rust v2 (Java +12 %) | ported Java's 4 fast paths (−3 %) + `#[inline(always)]` on 8 hot rules (−7 %); golden tests pass |
 | 14:50 | `zcbe-bench` deleted | |
+| 15:00–16:30 | requests per CPU-second (`/v2/admin/cpu` in Java and Rust nodes, columns in zcbe-load); Hetzner Skylake run | 100 h: Rust 1.2–1.6× Java; 1000 h: equal, ~6 ms CPU per request (memory bound) |
+| 16:00–16:25 | no-winner skip of bound pricing, Java + Rust | no gain on a very busy laptop: reverted |
