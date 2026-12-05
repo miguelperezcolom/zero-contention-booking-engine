@@ -162,6 +162,7 @@ pub fn occupancy_fits(h: &HotelSnapshot, r: usize, adults: i32, children: i32, i
 
 /// Inventory of one line over the stay for `units` rooms (range checks on the bitsets first).
 /// A plan limited to a share of the pool sees `units * share_bp / BP` (rounded down).
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn line_inventory(h: &HotelSnapshot, line: usize, d0: usize, nights: usize, units: i32, share_bp: i32) -> i32 {
     let bits = &h.bits;
     let w = line * h.words as usize;
@@ -170,8 +171,9 @@ pub fn line_inventory(h: &HotelSnapshot, line: usize, d0: usize, nights: usize, 
     let allotment = &h.allotment[base..base + nights];
     let free_sale_at = h.bits_free_sale as usize + w;
     let on_request_at = h.bits_on_request as usize + w;
-    let free_sale = any_set(bits, free_sale_at, d0, end);
-    let on_request = any_set(bits, on_request_at, d0, end);
+    let special = h.fast.line_special[line];       // most lines are plain allotment every night
+    let free_sale = special && any_set(bits, free_sale_at, d0, end);
+    let on_request = special && any_set(bits, on_request_at, d0, end);
     let share = (share_bp as i64) < BP;
     let avail = |a: i16| if share { (a as i64 * share_bp as i64 / BP) as i32 } else { a as i32 };
     if !free_sale && !on_request {
@@ -207,9 +209,10 @@ pub fn plan_room_line(h: &HotelSnapshot, p: usize, r: usize, s: &mut Scratch, d0
 /// allows the occupancy; if it cannot sell the stay, its fallbacks in turn. A pool bound to the
 /// house also needs the house to have the room. Room stop sales close every pool.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn pool_room_line(h: &HotelSnapshot, pool: usize, r: usize, s: &mut Scratch, d0: usize, nights: usize, units: i32,
                       share_bp: i32) -> i32 {
-    if any_set(&h.bits, h.bits_room_stop as usize + r * h.words as usize, d0, d0 + nights) {
+    if h.fast.room_stops[r] && any_set(&h.bits, h.bits_room_stop as usize + r * h.words as usize, d0, d0 + nights) {
         s.line_status = UNAVAILABLE;
         return -1;
     }
@@ -241,8 +244,12 @@ pub fn pool_room_line(h: &HotelSnapshot, pool: usize, r: usize, s: &mut Scratch,
 }
 
 /// First line of (pool, room) whose use allows the occupancy, or -1.
-#[inline]
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn matching_line(h: &HotelSnapshot, pool: usize, r: usize, adults: i32, children: i32) -> i32 {
+    let direct = h.fast.pool_room_direct[pool * h.rooms as usize + r];
+    if direct >= 0 {
+        return direct as i32;                          // the first line takes any occupancy (always, in v2-shaped data)
+    }
     let bit = if adults < 8 && children < 8 { 1u64 << (8 * adults + children) } else { 0 };
     let at = pool * h.rooms as usize + r;
     for k in h.pool_room_start[at] as usize..h.pool_room_start[at + 1] as usize {
@@ -259,7 +266,7 @@ pub fn matching_line(h: &HotelSnapshot, pool: usize, r: usize, adults: i32, chil
 
 /// Audience of a plan (model-v3 §4): client and client group (0 = any), agent type, sale scope,
 /// channel, market and sell window (epoch minutes).
-#[inline]
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn plan_sellable(h: &HotelSnapshot, p: usize, a: &Audience) -> bool {
     let o = h.plan_base as usize + p * PLAN_STRIDE;
     let hdr = &h.hdr;
@@ -279,6 +286,7 @@ pub fn plan_sellable(h: &HotelSnapshot, p: usize, a: &Audience) -> bool {
 
 /// All restrictions of a plan and room for the stay (model-v2 §6). A restriction set is checked
 /// once per run of consecutive nights sharing it (release grows with the night).
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn restrictions_ok(h: &HotelSnapshot, p: usize, r: usize, d0: usize, nights: usize, lead: i32, channel: i32) -> bool {
     let cal = &h.cal;
     let hdr = &h.hdr;
@@ -344,6 +352,7 @@ pub fn restrictions_ok(h: &HotelSnapshot, p: usize, r: usize, d0: usize, nights:
 /// Slot weights (basis points) of plan `p`, room `r` for the occupancy (`adults` and child
 /// `ages` of the request, classified for the plan) into `s.weights` / `s.non_zero_slots`.
 /// Returns the main slot (not for sale when its price is <= 0), or -1 if the plan cannot price it.
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn weights(h: &HotelSnapshot, p: usize, r: usize, adults: i32, ages: &[i32], s: &mut Scratch) -> i32 {
     price_classes(h, p, adults, ages, s);
     let hdr = &h.hdr;
@@ -431,7 +440,7 @@ pub fn weights(h: &HotelSnapshot, p: usize, r: usize, adults: i32, ages: &[i32],
 
 /// hdr offset of the tariff of each night for a plan and room, board 0: read once, reused by
 /// every board.
-#[inline]
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn night_offsets(h: &HotelSnapshot, p: usize, r: usize, d0: usize, nights: usize, s: &mut Scratch) {
     let o = h.plan_base as usize + p * PLAN_STRIDE;
     let tariffs = h.hdr[o + PL_TARIFFS] as usize;
@@ -613,13 +622,23 @@ pub fn prepare_offers(h: &HotelSnapshot, req: &mut SearchRequest, lead: i32) {
 /// Request-level conditions of an offer (model-v3 §9): channel, booking window, nights, advance,
 /// buyer, promo code, loyalty tier, rooms in the request, guests per room, guest type, occupancy.
 pub fn offer_conditions(h: &HotelSnapshot, o: usize, req: &SearchRequest, lead: i32) -> bool {
-    let s = &req.scratch;
     let n = req.nights;
+    let max_nights = h.off_max_nights[o] as i32;
+    let max_advance = h.off_max_advance[o] as i32;
+    (h.off_channels[o] as u64) & (1u64 << req.channel) != 0
+        && req.booking_day >= h.off_book_from[o] && req.booking_day < h.off_book_to[o]
+        && n >= h.off_min_nights[o] as i32 && (max_nights == 0 || n <= max_nights)
+        && lead >= h.off_min_advance[o] as i32 && (max_advance < 0 || lead <= max_advance)
+        && (h.fast.off_plain[o] || offer_conditions_v3(h, o, req))
+}
+
+/// The v3 conditions of an offer (buyer, promo, loyalty, rooms, guests, guest type, occupancy).
+#[inline]
+fn offer_conditions_v3(h: &HotelSnapshot, o: usize, req: &SearchRequest) -> bool {
+    let s = &req.scratch;
     let guests = s.eff_adults + s.eff_children;
     let kids = s.eff_children + s.eff_infants > 0;
     let occupancy_bit = if s.eff_adults < 8 && s.eff_children < 8 { 1u64 << (8 * s.eff_adults + s.eff_children) } else { 0 };
-    let max_nights = h.off_max_nights[o] as i32;
-    let max_advance = h.off_max_advance[o] as i32;
     let max_rooms = h.off_max_rooms[o] as i32;
     let max_guests = h.off_max_guests[o] as i32;
     let guest_type = h.off_guest_type[o];
@@ -627,11 +646,7 @@ pub fn offer_conditions(h: &HotelSnapshot, o: usize, req: &SearchRequest, lead: 
     let client = h.off_client[o];
     let group = h.off_client_group[o];
     let promo = h.off_promo[o];
-    (h.off_channels[o] as u64) & (1u64 << req.channel) != 0
-        && req.booking_day >= h.off_book_from[o] && req.booking_day < h.off_book_to[o]
-        && n >= h.off_min_nights[o] as i32 && (max_nights == 0 || n <= max_nights)
-        && lead >= h.off_min_advance[o] as i32 && (max_advance < 0 || lead <= max_advance)
-        && req.rooms_in_request >= h.off_min_rooms[o] as i32 && (max_rooms == 0 || req.rooms_in_request <= max_rooms)
+    req.rooms_in_request >= h.off_min_rooms[o] as i32 && (max_rooms == 0 || req.rooms_in_request <= max_rooms)
         && guests >= h.off_min_guests[o] as i32 && (max_guests == 0 || guests <= max_guests)
         && !(guest_type == 1 && !kids) && !(guest_type == 2 && kids)
         && (occupancy == 0 || occupancy & occupancy_bit != 0)
@@ -830,7 +845,7 @@ pub fn to_cents(units: i64) -> i64 {
 }
 
 /// Selling price before taxes, in cents, for a net total in cents; markup limited per stay.
-#[inline]
+#[inline(always)] // hot in engine::search: keep it inlined as search grows (v3 lost it)
 pub fn selling(h: &HotelSnapshot, p: usize, channel: i32, net_cents: i64, rooms: i32) -> i64 {
     let o = h.plan_base as usize + p * PLAN_STRIDE;
     if h.hdr[o + PL_COMMERCIAL] != 0 || channel >= MAX_CHANNELS {

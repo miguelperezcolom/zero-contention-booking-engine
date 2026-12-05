@@ -96,12 +96,16 @@ macro_rules! snapshot_fields {
         #[derive(Clone, Debug)]
         pub struct HotelSnapshot {
             $( pub $name: wire_type!($kind), )*
+            /// Derived on decode, not on the wire (as in Java's HotelSnapshot).
+            pub fast: Fast,
         }
 
         impl HotelSnapshot {
             /// Reads the fields after the `ZCBS` header (struct fields evaluate in source order).
             pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self> {
-                Ok(HotelSnapshot { $( $name: r.$kind()?, )* })
+                let mut h = HotelSnapshot { $( $name: r.$kind()?, )* fast: Fast::default() };
+                h.fast = Fast::of(&h);
+                Ok(h)
             }
         }
     };
@@ -215,7 +219,91 @@ snapshot_fields! {
     cx_payment: longs,
 }
 
+/// Fast paths that keep v2-shaped data at v2 cost (Java HotelSnapshot: offPlain, poolRoomDirect,
+/// lineSpecial, roomStops). Out-of-range data takes the slow, checked path.
+#[derive(Clone, Debug, Default)]
+pub struct Fast {
+    /// The offer has no v3 condition: only the v2 checks apply.
+    pub off_plain: Arc<[bool]>,
+    /// `[pool * rooms + room]` -> its first line if that line takes any occupancy, else -1.
+    pub pool_room_direct: Arc<[i16]>,
+    /// The line has a free-sale or on-request night somewhere in the horizon.
+    pub line_special: Arc<[bool]>,
+    /// The room has a stop-sale night somewhere in the horizon.
+    pub room_stops: Arc<[bool]>,
+}
+
+impl Fast {
+    fn of(h: &HotelSnapshot) -> Fast {
+        Fast {
+            off_plain: h.plain_offers(),
+            pool_room_direct: h.direct_lines(),
+            line_special: h.line_special(),
+            room_stops: h.room_stops(),
+        }
+    }
+}
+
 impl HotelSnapshot {
+    /// Any bit set in the `words` words from `base`; true (the slow, checked path) when out of range.
+    fn any_word(&self, base: i64) -> bool {
+        let words = self.words as i64;
+        if base < 0 || words < 0 || base + words > self.bits.len() as i64 {
+            return true;
+        }
+        self.bits[base as usize..(base + words) as usize].iter().any(|&w| w != 0)
+    }
+
+    fn line_special(&self) -> Arc<[bool]> {
+        let words = self.words as i64;
+        (0..self.lines.max(0) as i64)
+            .map(|l| self.any_word(self.bits_free_sale as i64 + l * words) || self.any_word(self.bits_on_request as i64 + l * words))
+            .collect()
+    }
+
+    fn room_stops(&self) -> Arc<[bool]> {
+        let words = self.words as i64;
+        (0..self.rooms.max(0) as i64).map(|r| self.any_word(self.bits_room_stop as i64 + r * words)).collect()
+    }
+
+    fn plain_offers(&self) -> Arc<[bool]> {
+        let n = self.off_client.len();
+        let same = [self.off_client_group.len(), self.off_agent_types.len(), self.off_sale_scopes.len(), self.off_promo.len(),
+            self.off_loyalty.len(), self.off_min_rooms.len(), self.off_max_rooms.len(), self.off_min_guests.len(),
+            self.off_max_guests.len(), self.off_guest_type.len(), self.off_occupancy.len()];
+        if same.iter().any(|&len| len != n) {
+            return vec![false; n].into(); // malformed: validation rejects it
+        }
+        (0..n)
+            .map(|o| {
+                let markets = (0..crate::limits::MARKET_WORDS)
+                    .all(|k| self.off_markets.get(o * crate::limits::MARKET_WORDS + k) == Some(&-1));
+                markets && self.off_client[o] == 0 && self.off_client_group[o] == 0 && self.off_agent_types[o] == -1
+                    && self.off_sale_scopes[o] == -1 && self.off_promo[o] == 0 && self.off_loyalty[o] == -1
+                    && self.off_min_rooms[o] == 0 && self.off_max_rooms[o] == 0 && self.off_min_guests[o] == 0
+                    && self.off_max_guests[o] == 0 && self.off_guest_type[o] == 0 && self.off_occupancy[o] == 0
+            })
+            .collect()
+    }
+
+    fn direct_lines(&self) -> Arc<[i16]> {
+        let n = self.pool_room_start.len().saturating_sub(1);
+        (0..n)
+            .map(|at| {
+                let k = self.pool_room_start[at];
+                if k < 0 || k >= self.pool_room_start[at + 1] {
+                    return -1;
+                }
+                let Some(&line) = self.line_order.get(k as usize) else { return -1 };
+                if line < 0 {
+                    return -1;
+                }
+                let Some(&used) = self.line_use.get(line as usize) else { return -1 };
+                if used >= 0 && self.use_masks.get(used as usize) == Some(&0) { line } else { -1 }
+            })
+            .collect()
+    }
+
     /// Classification of a child age: -2 adult, -1 infant, else band index.
     #[inline]
     pub fn age_class(&self, age: i32) -> i32 {
@@ -241,6 +329,8 @@ impl HotelSnapshot {
         let mut next = self.clone(); // Arc clones: no contract data copied
         next.allotment = inv.allotment.clone();
         next.bits = inv.bits.clone();
+        next.fast.line_special = next.line_special();  // the bit fast paths follow the inventory
+        next.fast.room_stops = next.room_stops();
         Ok(next)
     }
 
