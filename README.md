@@ -7,7 +7,8 @@ search is contention, not computation.** Remove the network, the database and th
 search path, keep everything a search needs in the memory of one process, and a single CPU core
 answers more than a thousand searches per second, with a complete contract model.
 
-- A 2012 Raspberry Pi 1 (one 700 MHz core) prices a hotel in about **76 µs**.
+- A 2012 Raspberry Pi 1 (one 700 MHz core) prices a hotel in about **76 µs**, and serves **~40 searches
+  per second over HTTP** on a 100-hotel destination (over Wi-Fi, model v3, every request shape).
 - One core of a laptop serves **~1,600 searches per second** over a 1,000-hotel destination, and
   ~25,000 per second over a 100-hotel one.
 - Without locks the search scales with cores: one laptop answers **2.5 million searches per second**
