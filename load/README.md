@@ -89,6 +89,16 @@ It is not a measurement.)
   is used instead (our nodes have no `/health` yet, so on them this RTT includes one search). The
   RTT is reported apart from the steps, together with the machine (hostname, OS/arch, CPUs,
   `--label`).
+- **Requests per CPU-second.** The comparable number across machines, languages and generator
+  placements. At the start and end of each step the generator reads the node's
+  `GET /v2/admin/cpu` (`{"cpuNanos":…,"cpus":…,"cpuModel":"…","engine":"…"}`: CPU time of the whole
+  node process, every thread). The step reports `node_cores` (CPU-seconds / wall seconds, i.e.
+  cores busy on average) and `req_per_cpu_s` (2xx answers / CPU-seconds), and the report header
+  shows the node's CPU model. It does not need the node saturated and does not count the
+  generator's CPU, so a loopback run is fair. Java reads the JVM's process CPU time (GC and JIT
+  included); Rust reads `/proc/self/stat` (Linux only, 10 ms resolution). A node without the
+  endpoint just gets no such columns; `--cpu-path ""` turns it off. Below ~30 % of a core the
+  figure is pessimistic: idle costs (GC, timers, JIT) are spread over few requests.
 - **Live stream.** With `--live`, one JSON line per second: `{"type":"tick","t":…,"offered_rate":…,"responses":…,"ok_2xx":…,"status_503":…,"other":…,"timeouts":…,"p50_ms":…,"p99_ms":…,"errors_pct":…}`.
   The values are counted by completion time within that second. After each step there is also a
   `{"type":"step",…}` line. The hosted mode sends the same objects as SSE events, and the web panel
