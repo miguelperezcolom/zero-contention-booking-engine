@@ -1484,3 +1484,31 @@ while the ports were compiling.
 **Reading.** Here v3 is +14 % (10 hotels) and +11-15 % (100) above v2, and the fast paths win
 3-4 % at 10 hotels and nothing at 100: the two machines disagree on where the gain is, so the effect
 is within what noise moves; it needs quiet runs. On both, the §17 target is **not met**.
+
+### Same day · a third fast path, discarded
+
+Plan money without a call: `searchHotel` read the plan's exchange rate and VAT once per plan and
+skipped `Rules.netCents` / `Rules.vat` when the plan is in the hotel's currency with taxes included
+(the JIT does not inline either in v3). Golden identical. Interleaved ×3 (v2 / v3+fast /
+v3+fast+money), p50 µs: 10 hotels 3.96, 4.00, 3.83 / 5.62, 5.16, 4.95 / 5.74, 4.95, 4.87; 100 hotels
+52.7, 48.6, 45.2 / 62.5, 53.0, 54.7 / 62.5, 53.6, 53.2. No difference beyond the noise: reverted
+(not worth three conditionals in the hot loop). The office session measured the first two fast paths
+on its i9 (+3-4 % at 10 hotels, its own entry): both machines agree v3 is still 10-15 % above v2.
+
+## 2026-12-05 · Load suite · first run of `zcbe-load` · laptop → public demo (internet)
+
+`zcbe-load run --target https://zcbe.ec1.mateu.io --destination 1 --rates 10,25,50,100,200 --step 10s
+--warmup 5s` from the laptop on home Wi-Fi. RTT (one search, sequential) 125 ms median.
+
+| offered/s | served/s | 2xx | 429 | p50 ms | p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 100 % | 0 | 122 | 191 |
+| 25 | 24.8 | 100 % | 0 | 123 | 179 |
+| 50 | 47.8 | 96.4 % | 3.6 % | 121 | 187 |
+
+Not a capacity figure: the public node limits each client to 20 requests/s (`-Dzcbe.rateLimit=20`,
+deploy/demo/search-node.yaml; the burst lets 25/s through), and latency is the network (p50 ≈ RTT).
+What it shows: the generator works end to end, and capacity on Hetzner must be measured from inside
+the cluster (a `zcbe-load` pod, rate limit off or the pod allow-listed) — which also fixes where the
+hosted service of the load suite has to run. Raw: `docs/results/load/2026-12-05-laptop-to-public-demo-d1.json`.
+Cluster access from the laptop failed (Cloudfleet token expired; renewing it needs the user's login).

@@ -21,3 +21,8 @@ docs/results/JOURNAL.md.
 | 11:10 | fast paths (offPlain, poolRoomDirect), golden byte-identical | 100 hotels +24 % → +11 %; 10 hotels unchanged (+30 %) |
 | 11:15 | port agents (Go/Rust/C) started, then stopped: the office had pushed the three ports | nothing kept |
 | 11:20 | fast paths pushed to `model-v3` (16af67d) on top of the office commits | |
+| 11:25 | office email #8 read: ports v3 done, projection v3, price simulator; it leaves engine performance to this session | |
+| 11:18–11:25 | 3rd fast path (plan money without calls), interleaved ×3 | no gain: reverted, logged as failed attempt |
+| 11:00–11:25 | `zcbe-load` generator (agent, `load/`, Go, no deps): run ladder (open model), live ticks, hosted `serve` with allow-list | tests pass (race), cherry-picked as bed64c5 |
+| 11:26 | first real run: laptop → public demo over the internet | 25/s OK, 50/s → 429: the demo's 20 req/s per-client limit; RTT 125 ms |
+| 11:27 | Hetzner cluster | blocked: Cloudfleet token expired, needs the user's login |
