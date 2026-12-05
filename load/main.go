@@ -1,0 +1,215 @@
+// Command zcbe-load stresses a booking engine's GET /v2/hotel/available with a constant-rate ladder
+// until it saturates (open model, latency from the intended start, log-linear histograms).
+//
+//	zcbe-load run --target http://localhost:8080 [--rates 500,1000,2000] [--step 10s] [--live]
+//	zcbe-load serve --listen :8090 --allow-target http://search-node:8080
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"zcbe-load/internal/mix"
+	"zcbe-load/internal/runner"
+	"zcbe-load/internal/serve"
+)
+
+const usage = `zcbe-load: constant-rate load ladder for GET /v2/hotel/available
+
+  zcbe-load run   --target URL [flags]   run a ladder from this machine, print a table, write JSON
+  zcbe-load serve --allow-target URL     hosted mode: POST /tests, GET /tests/{id}/events (SSE)
+
+Run "zcbe-load run -h" or "zcbe-load serve -h" for the flags.
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	switch os.Args[1] {
+	case "run":
+		err = cmdRun(ctx, os.Args[2:])
+	case "serve":
+		err = cmdServe(ctx, os.Args[2:])
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "zcbe-load:", err)
+		os.Exit(1)
+	}
+}
+
+func cmdRun(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	target := fs.String("target", "", "base URL of the node, e.g. http://localhost:8080 (required)")
+	rates := fs.String("rates", "500,1000,2000,4000,6000,8000,10000,12000,14000,16000,20000", "offered rates (req/s), comma-separated, ascending")
+	step := fs.Duration("step", 10*time.Second, "duration of each rate")
+	warmup := fs.Duration("warmup", 0, "warm-up at the first rate before the ladder (not recorded)")
+	maxErr := fs.Float64("max-errors-pct", 1, "a step with more non-2xx responses than this % is saturated")
+	minAch := fs.Float64("min-achieved", 0.95, "a step serving (2xx/s) less than this fraction of the offered rate is saturated")
+	maxP99 := fs.Duration("max-p99", 0, "a step with a p99 above this is saturated (0: no limit)")
+	dest := fs.Int("destination", 1, "request set: the benchmark mix of this destination (1: 100 hotels, 2: 1000 hotels)")
+	n := fs.Int("requests", 5000, "distinct requests generated for --destination")
+	mixFile := fs.String("mix", "", "request file instead of --destination: \"GET <url>\" (vegeta targets) or bare URLs/paths, one per line")
+	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")
+	inflight := fs.Int("max-inflight", 10000, "concurrent requests (connections) at most")
+	rttPath := fs.String("rtt-path", "/health", "light endpoint for the RTT baseline (falls back to a search)")
+	label := fs.String("label", "", "where the generator runs, stored in the result (e.g. \"Hetzner fsn1, same VLAN\")")
+	out := fs.String("out", "", "write the result JSON to this file")
+	live := fs.Bool("live", false, "print one JSON line per second (and per step) on stdout")
+	fs.Parse(args)
+
+	if *target == "" {
+		fs.Usage()
+		return errors.New("--target is required")
+	}
+	base, err := serve.NormalizeTarget(*target)
+	if err != nil {
+		return fmt.Errorf("--target: %w", err)
+	}
+	ladder, err := parseRates(*rates)
+	if err != nil {
+		return err
+	}
+	var reqs []string
+	var set string
+	if *mixFile != "" {
+		f, err := os.Open(*mixFile)
+		if err != nil {
+			return err
+		}
+		reqs, err = mix.ReadFile(f)
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("%s: %w", *mixFile, err)
+		}
+		set = "file " + *mixFile
+	} else {
+		reqs = mix.Paths(*dest, *n)
+		set = fmt.Sprintf("destination %d, benchmark mix", *dest)
+	}
+	for i, r := range reqs {
+		if strings.HasPrefix(r, "/") {
+			reqs[i] = base + r
+		}
+	}
+
+	var outMu sync.Mutex
+	emit := func(v any) {
+		b, _ := json.Marshal(v)
+		outMu.Lock()
+		os.Stdout.Write(append(b, '\n'))
+		outMu.Unlock()
+	}
+	cfg := runner.Config{
+		Target: base, Requests: reqs, RequestSet: set, Rates: ladder, Step: *step, Warmup: *warmup,
+		Timeout: *timeout, MaxInFlight: *inflight, Label: *label,
+		Criteria: runner.Criteria{MinAchieved: *minAch, MaxErrorsPct: *maxErr, MaxP99Ms: float64(*maxP99) / 1e6},
+		OnStep: func(s runner.Step) {
+			if *live {
+				emit(struct {
+					Type string `json:"type"`
+					runner.Step
+				}{"step", s})
+			} else {
+				fmt.Fprintf(os.Stderr, "%6d/s: served %.0f/s, errors %.2f %%, p50 %.2f ms, p99 %.2f ms%s\n",
+					s.Offered, s.ServedRate, s.ErrorsPct, s.Latency.P50, s.Latency.P99, map[bool]string{true: "  saturated: " + s.Reason}[s.Saturated])
+			}
+		},
+	}
+	if *rttPath != "" {
+		cfg.RTTURL = base + *rttPath
+	}
+	if *live {
+		cfg.OnTick = func(t runner.Tick) { emit(t) }
+	}
+	res, err := runner.Run(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if *live {
+		fmt.Println()
+	}
+	res.Markdown(os.Stdout)
+	if *out != "" {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "result written to", *out)
+	}
+	return nil
+}
+
+func parseRates(s string) ([]int, error) {
+	var out []int
+	for _, f := range strings.Split(s, ",") {
+		r, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || r <= 0 {
+			return nil, fmt.Errorf("--rates: %q is not a positive integer", f)
+		}
+		if len(out) > 0 && r <= out[len(out)-1] {
+			return nil, fmt.Errorf("--rates must be ascending (%d after %d)", r, out[len(out)-1])
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func cmdServe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	listen := fs.String("listen", ":8090", "listen address")
+	allow := fs.String("allow-target", "", "comma-separated base URLs that may be loaded (our own nodes; required)")
+	maxRate := fs.Int("max-rate", 20000, "highest rate a test may offer (req/s)")
+	maxDur := fs.Duration("max-duration", 3*time.Minute, "longest ladder (steps × step)")
+	maxStep := fs.Duration("max-step", 30*time.Second, "longest step")
+	concurrent := fs.Int("max-concurrent", 1, "tests running at the same time")
+	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")
+	inflight := fs.Int("max-inflight", 10000, "concurrent requests per test at most")
+	label := fs.String("label", "", "where the service runs, stored in each result (e.g. \"Hetzner fsn1 (Cloudfleet)\")")
+	fs.Parse(args)
+
+	var targets []string
+	for _, a := range strings.Split(*allow, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			targets = append(targets, a)
+		}
+	}
+	s, err := serve.New(ctx, serve.Config{Allow: targets, MaxRate: *maxRate, MaxDuration: *maxDur, MaxStep: *maxStep,
+		MaxConcurrent: *concurrent, Timeout: *timeout, MaxInFlight: *inflight, Label: *label})
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: *listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	log.Printf("zcbe-load serve on %s, allowed targets %v (no auth: keep it inside the cluster)", *listen, targets)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
