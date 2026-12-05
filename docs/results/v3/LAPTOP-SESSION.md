@@ -73,3 +73,4 @@ document to publish).
 | 16:40–18:10 | data layout on Hetzner Skylake: day-major cal, block-major bounds, day-major allotment, warm-ahead reads (JMH + HTTP req/CPU-s, A/B ×3) | JMH up to −10 % (7n A2), HTTP full mix ±0: all reverted; misses are in the many small objects per hotel |
 | 18:10–19:30 | diagnostic before a "contiguous block per hotel": phases of a 1000-hotel search (EPYC) | small arrays ≤ 13 % of the misses; block not started (user agreed) |
 | 19:30–21:20 | oracle (frozen ReferenceRules/Valuator/Search), FastPathAgainstOracleTest, PIT (76 % → 91.5 %), random golden section; Pi 1 over HTTP (search-node for Java 11) | found and fixed an offer-bound rounding bug in Java, Go, Rust, C; Pi ~40 req/s over HTTP |
+| 21:20–22:00 | public demo to v3: backoffice + search node 0.2.0, V6 migration, reset/republish, wasm v3 on Netlify; Rust `rateId` used the catalog position | demo live on v3 with the bound fix; checks through the proxy and in a browser |
