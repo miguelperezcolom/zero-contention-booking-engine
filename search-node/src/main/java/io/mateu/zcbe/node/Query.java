@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
  */
 final class Query {
 
-    private static final int MAX = 16;
+    private static final int MAX = 32;
     private final String[] names = new String[MAX];
     private final String[] values = new String[MAX];
     private int count;
