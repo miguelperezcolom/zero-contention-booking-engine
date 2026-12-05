@@ -9,8 +9,20 @@ public final class Valuator {
     private Valuator() {
     }
 
-    /** Valuates option {@code i} of a search result, against the same catalog the search used. */
+    /**
+     * Valuates option {@code i} of a search result, against the same catalog the search used.
+     *
+     * @throws IllegalArgumentException for a mixed-occupancy option, whose rooms are valued one by
+     *         one with {@link #valuateRoom}
+     */
     public static boolean valuate(SearchRequest req, SearchResult result, int i, ValuationGrid out) {
+        if (result.mixedRooms(i) > 0) {
+            throw new IllegalArgumentException("a mixed-occupancy option is valued room by room: valuateRoom");
+        }
+        return valuateOption(req, result, i, out);
+    }
+
+    private static boolean valuateOption(SearchRequest req, SearchResult result, int i, ValuationGrid out) {
         return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.pricedRoom(i), result.pricedBoard(i),
                 req, out);
     }
@@ -21,7 +33,7 @@ public final class Valuator {
      */
     public static boolean valuateRoom(SearchRequest req, SearchResult result, int i, int k, ValuationGrid out) {
         if (result.mixedRooms(i) == 0) {
-            return valuate(req, result, i, out);
+            return valuateOption(req, result, i, out);
         }
         return valuate(result.catalog, result.hotelIndex(i), result.plan(i), result.pricedRoom(i, k), result.pricedBoard(i),
                 req.roomRequests[k], out);

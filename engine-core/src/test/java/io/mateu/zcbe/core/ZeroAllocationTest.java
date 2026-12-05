@@ -99,8 +99,10 @@ class ZeroAllocationTest {
             for (int k = 0; k < found; k++) {
                 checksum += out.totalCents(k);
             }
-            if (found > 0 && Valuator.valuate(req, out, 0, grid)) {
-                checksum += grid.totalCents();
+            for (int k = 0; found > 0 && k < Math.max(1, out.mixedRooms(0)); k++) {
+                if (Valuator.valuateRoom(req, out, 0, k, grid)) {
+                    checksum += grid.totalCents();
+                }
             }
         }
         return checksum;

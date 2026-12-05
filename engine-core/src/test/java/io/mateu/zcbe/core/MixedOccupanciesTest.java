@@ -112,6 +112,8 @@ class MixedOccupanciesTest {
             net += g.netCents();
         }
         assertEquals(r.netCents(0), net);
+        assertThrows(IllegalArgumentException.class, () -> Valuator.valuate(req, r, 0, g),
+                "the booking is not one room times the rooms: valued room by room");
     }
 
     @Test

@@ -1465,3 +1465,22 @@ callees are no longer inlined. Next suspects, not tried yet: per-line "has any f
 request" flags kept with the inventory (they change with inventory events), and a per-plan
 "audience is any" flag. Maintainability cost so far: two derived arrays (≈60 lines) and two early
 returns; the rules themselves are unchanged.
+
+### Same day · the same idea measured on another machine · local-i9-14900 (noisy)
+
+An equivalent implementation was written in parallel (an offer flag and a direct line when a
+(pool, room) has a single any-use line) and dropped for the one above; it was measured before that,
+on an i9-14900 (32 threads, Linux): JMH SampleTime, 1 thread pinned to 4 cores (`taskset`), 1 fork
+× 5 × 1 s, jars interleaved v2 → v3 → v3 + fast paths, twice; round 2's p50 (µs), round 1 ran
+while the ports were compiling.
+
+| hotels | nights | occupancy | v2 (`main`) | v3 | v3 + fast paths |
+|---:|---:|:--|---:|---:|---:|
+| 10 | 7 | A2 | 4.01 | 4.56 | 4.41 |
+| 10 | 7 | A2C2 | 4.54 | 5.51 | 5.30 |
+| 100 | 7 | A2 | 42.8 | 49.0 | 49.2 |
+| 100 | 7 | A2C2 | 58.9 | 65.5 | 65.1 |
+
+**Reading.** Here v3 is +14 % (10 hotels) and +11-15 % (100) above v2, and the fast paths win
+3-4 % at 10 hotels and nothing at 100: the two machines disagree on where the gain is, so the effect
+is within what noise moves; it needs quiet runs. On both, the §17 target is **not met**.
