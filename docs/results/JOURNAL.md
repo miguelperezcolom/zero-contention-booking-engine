@@ -1737,3 +1737,83 @@ destination adds per hotel (≈13 %), an upper bound. The rest is the pricing lo
 already in two arrays (`hdr`: plan headers, rooms, bounds, tariff tables; `cal`): what costs is the
 number of distinct lines read inside them (bounds [room][board][block] put each (room, board) on its
 own line; one `cal` line per (plan, room); tariff rows). The block per hotel was not started.
+
+## 2026-12-05 · HTTP · the Raspberry Pi 1 serving real requests over the LAN (pending item of 2026-12-01)
+
+`search-node` now compiles for Java 11 (switch rules and a pattern `instanceof` rewritten; the
+router's virtual threads looked up by reflection, a cached pool on Java 11), built with
+`mvn -Ppi,server package -pl search-node -am` (class files version 55, verified). Pi 1 Model B
+(ARMv6 700 MHz, 1 core, Zulu 11 Client VM), `-Xms256m -Xmx256m -Dzcbe.hotels=10,100
+-Dzcbe.threads=1 -Dzcbe.queue=64`; catalog of 110 hotels generated on the Pi in 121 s. zcbe-load on
+the laptop over Wi-Fi (RTT 58–98 ms with one search), destination 1 (100 hotels), the full v3 request
+mix, 30 s per step. Files: `docs/results/load/2026-12-05-pi-http/`.
+
+| offered/s | served/s | p50 ms | p99 ms | node cores | req/CPU-s |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 26.9 | 48.5 | 0.26 | 38 |
+| 20 | 20 | 24.5 | 55.6 | 0.48 | 42 |
+| 40 | 38 | 165.7 | 1,745 | 0.95 | 40 |
+| 60 | 42 (26.6 % 503) | 1,460 | 1,678 | 0.98 | 43 — saturated |
+
+**The Pi serves ~40 requests/s over HTTP** (100 hotels, full mix, JSON responses of ~15 KB),
+≈ 25 ms of CPU per request. The "~130 searches per second" of the article and README comes from
+JMH in process (model v2, 7 nights A2 only, no HTTP, no JSON); with model v3, the full mix and the
+HTTP stack the real figure is about a third. Per the 2026-12-01 plan the headline should be reworded
+(in-process capacity) or replaced by this figure; that change to the published article is the
+user's call: not done.
+
+## 2026-12-05 · Correctness · an oracle for the fast path, differential tests, mutation testing — and a bug
+
+The user's position: the hot path may stop being maintainable by a person ("ese código es
+inmantenible por un humano") as long as an automatic net keeps it right ("con una cobertura
+perfecta para asegurarnos de que no lo rompes"). The net, built today:
+
+1. **Oracle** (`engine-core/src/test/.../ReferenceRules`, `ReferenceValuator`, `ReferenceSearch`):
+   frozen copies of `Rules` and `Valuator` without the fast path's derived shortcut arrays
+   (`lineSpecial`, `roomStops`, `poolRoomDirect`, `offPlain`), plus a search with no pruning and
+   no memo: every (plan, room, board) valued one by one; mixed occupancies by enumerating every
+   assignment of room types and checking the inventory together. Tie rules written out. It reads
+   only the canonical arrays (the ones on the wire) and changes only when the model changes.
+2. **Differential test** (`FastPathAgainstOracleTest`): 200 random catalogs (1-10 hotels in a
+   destination plus another destination shuffled in), 24 requests each searched twice (stale
+   scratch), on the built snapshots, after random inventory updates (copy-on-write path) and after
+   a wire round trip (decode path); every field of every result, the returned count, and the full
+   valuation of every option (nights, units, offers, packages, points, markup, taxes) must be
+   equal. The memo stamp is made to wrap. Generator (`RandomHotels`, now in engine-core main):
+   every feature (audiences, markets, sell windows to the minute, all restriction kinds, pools with
+   uses and fallbacks, shares of the house, free sale / on request, stop sales, tourist tax,
+   cancellation, packages with rhythms and extras, offers of every effect and condition), horizons
+   of 60 and 180 days, stays across the edges and up to 14 nights, lead 0 and negative, 5-7 adults,
+   flat-price hotels (ties), one unit per line (collisions). 28,800 searches, ~21,000 options and
+   ~27,000 valuations compared, in 0.6 s.
+3. **Mutation testing** (PIT 1.16.1, `mvn -Pmutation -pl engine-core test-compile
+   org.pitest:pitest-maven:mutationCoverage`, ~2 min): small bugs planted in `SearchEngine` and
+   `Rules`. Score of the oracle test alone, as it grew: first version 849 / 1,124 killed (76 %),
+   richer generator 970 (86 %), with edges, ties and valuations **1,027 / 1,122 (91.5 %), 0
+   without coverage**. The 94 survivors, read one by one: almost all *equivalent* (looser pruning
+   bounds only cost speed; `o + 0` offsets; comparisons with values that cannot occur, e.g. ≥ 8
+   adults in an occupancy bit; a loop that goes one past and hits a range check; markup limits at
+   equality). Real but rare, still open: child-band ordering with position-dependent factors,
+   lead exactly equal to max advance, fallback chains longer than 4 hops, the memo stamp wrapping
+   onto a different hotel, the bookkeeping of lines released in 3-room mixed searches.
+   `Rules.inventory` (no caller) was deleted.
+
+**The bug it found.** Fast path vs oracle, on a flat-price hotel: three boards at the same price,
+the oracle returns board 0 (the tie rule), the fast path board 1. Cause: the lower bound used to
+prune options with offers was not always a lower bound. `apply` rounds each night's percentage
+discount half up, while the bound applies the percentage to the total and truncates; free nights
+truncated their share (`free × BP / window`). The bound could end a few 10⁻⁴ cents above the true
+price and skip an option that ties, or one cheaper by less than that, which would return a dearer
+price by up to a cent. Fix (Java, Go, Rust, C): free-night share rounded up, and one unit
+(10⁻⁴ cent) per night and eligible offer of slack in `boundFixed`. The old golden data never
+reached the case (expected.csv unchanged by the fix), so:
+
+4. **Golden data gets a random section** (`GoldenExport`: 110 `RandomHotels` hotels, 2,000
+   requests, destinations 900/901, after the edge cases; the 212,349 lines before stay
+   byte-identical; 235,076 in all). With the fix reverted, 81 lines of the new section change;
+   Go without the fix fails on them, with it passes; Rust and C pass (3,169/3,169 requests). The
+   ports are now checked on the scenarios the oracle certifies.
+
+Also: `search-node` builds for Java 11 (the Pi), see the Pi entry. `RouterTest.valuationsFollowTheHotel`
+failed once in a full build with a non-HTTP answer from another local service on the port it uses
+(a database driver's version message): pre-existing flakiness, passed 3/3 when rerun.

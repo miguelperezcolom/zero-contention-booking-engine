@@ -146,14 +146,6 @@ final class Rules {
         return allowed == 0 || (adults < 8 && children < 8 && (allowed & (1L << (8 * adults + children))) != 0);
     }
 
-    /** Inventory of a room type's house line over the stay for {@code units} rooms (v2 behaviour). */
-    static int inventory(HotelSnapshot h, int r, int d0, int nights, int units) {
-        if (Bits.anySet(h.bits, h.bitsRoomStop + r * h.words, d0, d0 + nights)) {
-            return UNAVAILABLE;
-        }
-        return lineInventory(h, r, d0, nights, units, (int) Money.BP);
-    }
-
     /**
      * Inventory of one line over the stay for {@code units} rooms (range checks on the bitsets
      * first). A plan limited to a share of the pool sees {@code units * shareBp / BP} (rounded down).
@@ -593,7 +585,7 @@ final class Rules {
                     break;
                 case 1: {
                     int free = window / h.offStay[o] * (h.offStay[o] - h.offPay[o]);
-                    bp = (long) free * Money.BP / window;
+                    bp = ((long) free * Money.BP + window - 1) / window;   // rounded up: a bound never above the price
                     break;
                 }
                 case 2:
@@ -622,7 +614,9 @@ final class Rules {
         }
         req.eligibleCount = count;
         req.boundBp = Math.max(bestSingleBp, Money.BP - comboRemaining);
-        req.boundFixed = Math.max(bestSingleFixed, comboFixed);
+        // apply() rounds each night's percentage discount half up: the price can end up to half a
+        // unit per night and offer below the bound computed on the total. One unit each, to be safe.
+        req.boundFixed = Math.max(bestSingleFixed, comboFixed) + (long) n * count;
     }
 
     /**

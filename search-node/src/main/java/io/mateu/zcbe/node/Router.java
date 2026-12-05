@@ -90,9 +90,21 @@ public final class Router {
         }
     }
 
+    /**
+     * One virtual thread per task (Java 21). Looked up by reflection so the module also compiles for
+     * Java 11 (the Raspberry Pi build); there, a cached pool of platform threads.
+     */
+    static ExecutorService virtualThreads() {
+        try {
+            return (ExecutorService) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null);
+        } catch (ReflectiveOperationException e) {
+            return Executors.newCachedThreadPool();
+        }
+    }
+
     HttpServer start(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 4096);
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        ExecutorService pool = virtualThreads();
         server.setExecutor(pool);
         server.createContext("/v2/hotel/available", ex -> admitted(ex, this::available));
         server.createContext("/v2/hotel/valuation", ex -> admitted(ex, this::valuation));

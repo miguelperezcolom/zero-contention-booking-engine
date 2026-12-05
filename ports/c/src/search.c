@@ -598,7 +598,7 @@ static void prepare_offers(const zc_hotel *h, zc_request *q, int lead) {
                 break;
             case 1: {
                 int free = window / h->off_stay[o] * (h->off_stay[o] - h->off_pay[o]);
-                bp = (int64_t) free * ZC_BP / window;
+                bp = ((int64_t) free * ZC_BP + window - 1) / window;   /* rounded up: a bound never above the price */
                 break;
             }
             case 2:
@@ -628,7 +628,8 @@ static void prepare_offers(const zc_hotel *h, zc_request *q, int lead) {
     }
     q->eligible_count = count;
     q->bound_bp = best_single_bp > ZC_BP - combo_remaining ? best_single_bp : ZC_BP - combo_remaining;
-    q->bound_fixed = best_single_fixed > combo_fixed ? best_single_fixed : combo_fixed;
+    /* apply rounds each night's percentage discount half up: one unit per night and offer of slack */
+    q->bound_fixed = (best_single_fixed > combo_fixed ? best_single_fixed : combo_fixed) + (int64_t) n * count;
 }
 
 /* One offer on the nights of work in the mask; returns its per-stay discount (units). */

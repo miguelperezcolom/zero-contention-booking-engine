@@ -84,37 +84,35 @@ final class ShardMap {
             }
             String[] t = line.split("\\s+");
             try {
-                switch (t[0]) {
-                    case "group" -> {
-                        if (t.length < 4) {
-                            throw new IllegalArgumentException("group <name> <destinations> <url>...");
-                        }
-                        URI[] replicas = new URI[t.length - 3];
-                        for (int i = 3; i < t.length; i++) {
-                            String u = t[i].endsWith("/") ? t[i].substring(0, t[i].length() - 1) : t[i];
-                            replicas[i - 3] = URI.create(u);
-                        }
-                        groups.add(new Group(t[1], DestinationFilter.parse(t[2]), replicas));
+                String directive = t[0];                // if/else, not switch rules: Java 11 (Pi build)
+                if ("group".equals(directive)) {
+                    if (t.length < 4) {
+                        throw new IllegalArgumentException("group <name> <destinations> <url>...");
                     }
-                    case "hotels" -> {
-                        if (t.length != 3) {
-                            throw new IllegalArgumentException("hotels <destination> <from>-<to>");
-                        }
-                        int dash = t[2].indexOf('-');
-                        int from = Integer.parseInt(dash < 0 ? t[2] : t[2].substring(0, dash));
-                        int to = dash < 0 ? from : Integer.parseInt(t[2].substring(dash + 1));
-                        ranges.add(new int[]{from, to, Integer.parseInt(t[1])});
+                    URI[] replicas = new URI[t.length - 3];
+                    for (int i = 3; i < t.length; i++) {
+                        String u = t[i].endsWith("/") ? t[i].substring(0, t[i].length() - 1) : t[i];
+                        replicas[i - 3] = URI.create(u);
                     }
-                    case "synthetic" -> {
-                        DatasetSpec spec = DatasetSpec.benchmark(SearchNode.parseSizes(t[1]));
-                        for (int d = 0; d < spec.destinations(); d++) {
-                            if (spec.hotelsIn(d) > 0) {
-                                int first = spec.firstHotelId(d);
-                                ranges.add(new int[]{first, first + spec.hotelsIn(d) - 1, d});
-                            }
+                    groups.add(new Group(t[1], DestinationFilter.parse(t[2]), replicas));
+                } else if ("hotels".equals(directive)) {
+                    if (t.length != 3) {
+                        throw new IllegalArgumentException("hotels <destination> <from>-<to>");
+                    }
+                    int dash = t[2].indexOf('-');
+                    int from = Integer.parseInt(dash < 0 ? t[2] : t[2].substring(0, dash));
+                    int to = dash < 0 ? from : Integer.parseInt(t[2].substring(dash + 1));
+                    ranges.add(new int[]{from, to, Integer.parseInt(t[1])});
+                } else if ("synthetic".equals(directive)) {
+                    DatasetSpec spec = DatasetSpec.benchmark(SearchNode.parseSizes(t[1]));
+                    for (int d = 0; d < spec.destinations(); d++) {
+                        if (spec.hotelsIn(d) > 0) {
+                            int first = spec.firstHotelId(d);
+                            ranges.add(new int[]{first, first + spec.hotelsIn(d) - 1, d});
                         }
                     }
-                    default -> throw new IllegalArgumentException("unknown directive " + t[0]);
+                } else {
+                    throw new IllegalArgumentException("unknown directive " + directive);
                 }
             } catch (RuntimeException e) {
                 throw new IllegalArgumentException("shard map line " + lineNo + ": " + e.getMessage(), e);
