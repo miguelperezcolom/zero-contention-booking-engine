@@ -1,0 +1,347 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "node",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5",
+    "label": "hetzner cx23, loopback, same pod, nodelay"
+  },
+  "target": "http://127.0.0.1:8080",
+  "request_set": "destination 2, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T10:50:34.782289448Z",
+  "duration_s": 129.988233511,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://127.0.0.1:8080/v2/hotel/available?destination=2\u0026checkin=2027-08-24\u0026checkout=2027-08-25\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-04-24",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 1.108,
+    "median_ms": 1.417,
+    "max_ms": 1.567
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 100,
+      "duration_s": 15,
+      "sent": 1500,
+      "sent_rate": 100,
+      "served_rate": 100,
+      "ok_2xx": 1500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 1500
+      },
+      "bytes_per_response": 20488,
+      "latency": {
+        "count": 1500,
+        "p50_ms": 2.736,
+        "p90_ms": 3.785,
+        "p99_ms": 5.767,
+        "p999_ms": 7.111,
+        "max_ms": 8.147,
+        "mean_ms": 2.834
+      },
+      "ok_latency": {
+        "count": 1500,
+        "p50_ms": 2.736,
+        "p90_ms": 3.785,
+        "p99_ms": 5.767,
+        "p999_ms": 7.111,
+        "max_ms": 8.147,
+        "mean_ms": 2.834
+      },
+      "send_lag_p99_ms": 1.303,
+      "send_lag_max_ms": 4.105,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 200,
+      "duration_s": 15,
+      "sent": 3000,
+      "sent_rate": 200,
+      "served_rate": 200,
+      "ok_2xx": 3000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 3000
+      },
+      "bytes_per_response": 21879,
+      "latency": {
+        "count": 3000,
+        "p50_ms": 2.72,
+        "p90_ms": 4.03,
+        "p99_ms": 7.766,
+        "p999_ms": 15.073,
+        "max_ms": 18.147,
+        "mean_ms": 2.935
+      },
+      "ok_latency": {
+        "count": 3000,
+        "p50_ms": 2.72,
+        "p90_ms": 4.03,
+        "p99_ms": 7.766,
+        "p999_ms": 15.073,
+        "max_ms": 18.147,
+        "mean_ms": 2.935
+      },
+      "send_lag_p99_ms": 1.671,
+      "send_lag_max_ms": 6.309,
+      "saturated": false
+    },
+    {
+      "index": 2,
+      "offered_rate": 300,
+      "duration_s": 15,
+      "sent": 4500,
+      "sent_rate": 300,
+      "served_rate": 300,
+      "ok_2xx": 4500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 4500
+      },
+      "bytes_per_response": 21432,
+      "latency": {
+        "count": 4500,
+        "p50_ms": 2.327,
+        "p90_ms": 3.506,
+        "p99_ms": 6.849,
+        "p999_ms": 12.583,
+        "max_ms": 19.336,
+        "mean_ms": 2.507
+      },
+      "ok_latency": {
+        "count": 4500,
+        "p50_ms": 2.327,
+        "p90_ms": 3.506,
+        "p99_ms": 6.849,
+        "p999_ms": 12.583,
+        "max_ms": 19.336,
+        "mean_ms": 2.507
+      },
+      "send_lag_p99_ms": 1.524,
+      "send_lag_max_ms": 5.782,
+      "saturated": false
+    },
+    {
+      "index": 3,
+      "offered_rate": 400,
+      "duration_s": 15,
+      "sent": 6000,
+      "sent_rate": 400,
+      "served_rate": 400,
+      "ok_2xx": 6000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 6000
+      },
+      "bytes_per_response": 20488,
+      "latency": {
+        "count": 6000,
+        "p50_ms": 2.064,
+        "p90_ms": 3.228,
+        "p99_ms": 6.881,
+        "p999_ms": 12.845,
+        "max_ms": 15.259,
+        "mean_ms": 2.267
+      },
+      "ok_latency": {
+        "count": 6000,
+        "p50_ms": 2.064,
+        "p90_ms": 3.228,
+        "p99_ms": 6.881,
+        "p999_ms": 12.845,
+        "max_ms": 15.259,
+        "mean_ms": 2.267
+      },
+      "send_lag_p99_ms": 1.655,
+      "send_lag_max_ms": 7.547,
+      "saturated": false
+    },
+    {
+      "index": 4,
+      "offered_rate": 500,
+      "duration_s": 15,
+      "sent": 7500,
+      "sent_rate": 500,
+      "served_rate": 499.99,
+      "ok_2xx": 7500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 7500
+      },
+      "bytes_per_response": 21218,
+      "latency": {
+        "count": 7500,
+        "p50_ms": 1.917,
+        "p90_ms": 3.244,
+        "p99_ms": 7.242,
+        "p999_ms": 12.255,
+        "max_ms": 18.68,
+        "mean_ms": 2.175
+      },
+      "ok_latency": {
+        "count": 7500,
+        "p50_ms": 1.917,
+        "p90_ms": 3.244,
+        "p99_ms": 7.242,
+        "p999_ms": 12.255,
+        "max_ms": 18.68,
+        "mean_ms": 2.175
+      },
+      "send_lag_p99_ms": 1.565,
+      "send_lag_max_ms": 5.845,
+      "saturated": false
+    },
+    {
+      "index": 5,
+      "offered_rate": 600,
+      "duration_s": 15,
+      "sent": 9000,
+      "sent_rate": 600,
+      "served_rate": 600,
+      "ok_2xx": 9000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 9000
+      },
+      "bytes_per_response": 20815,
+      "latency": {
+        "count": 9000,
+        "p50_ms": 1.925,
+        "p90_ms": 3.817,
+        "p99_ms": 9.437,
+        "p999_ms": 16.318,
+        "max_ms": 19.054,
+        "mean_ms": 2.331
+      },
+      "ok_latency": {
+        "count": 9000,
+        "p50_ms": 1.925,
+        "p90_ms": 3.817,
+        "p99_ms": 9.437,
+        "p999_ms": 16.318,
+        "max_ms": 19.054,
+        "mean_ms": 2.331
+      },
+      "send_lag_p99_ms": 2.13,
+      "send_lag_max_ms": 5.526,
+      "saturated": false
+    },
+    {
+      "index": 6,
+      "offered_rate": 800,
+      "duration_s": 15,
+      "sent": 12000,
+      "sent_rate": 800,
+      "served_rate": 799.97,
+      "ok_2xx": 12000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 12000
+      },
+      "bytes_per_response": 21382,
+      "latency": {
+        "count": 12000,
+        "p50_ms": 1.901,
+        "p90_ms": 4.129,
+        "p99_ms": 17.957,
+        "p999_ms": 46.399,
+        "max_ms": 55.725,
+        "mean_ms": 2.644
+      },
+      "ok_latency": {
+        "count": 12000,
+        "p50_ms": 1.901,
+        "p90_ms": 4.129,
+        "p99_ms": 17.957,
+        "p999_ms": 46.399,
+        "max_ms": 55.725,
+        "mean_ms": 2.644
+      },
+      "send_lag_p99_ms": 2.654,
+      "send_lag_max_ms": 9.094,
+      "saturated": false
+    },
+    {
+      "index": 7,
+      "offered_rate": 1000,
+      "duration_s": 15,
+      "sent": 15000,
+      "sent_rate": 1000,
+      "served_rate": 999.96,
+      "ok_2xx": 15000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 15000
+      },
+      "bytes_per_response": 21049,
+      "latency": {
+        "count": 15000,
+        "p50_ms": 1.917,
+        "p90_ms": 5.505,
+        "p99_ms": 13.5,
+        "p999_ms": 18.743,
+        "max_ms": 23.537,
+        "mean_ms": 2.735
+      },
+      "ok_latency": {
+        "count": 15000,
+        "p50_ms": 1.917,
+        "p90_ms": 5.505,
+        "p99_ms": 13.5,
+        "p999_ms": 18.743,
+        "max_ms": 23.537,
+        "mean_ms": 2.735
+      },
+      "send_lag_p99_ms": 2.982,
+      "send_lag_max_ms": 6.917,
+      "saturated": false
+    }
+  ],
+  "max_sustained_rate": 1000,
+  "max_sustained_served": 999.96,
+  "stop_reason": "ladder finished without saturation"
+}

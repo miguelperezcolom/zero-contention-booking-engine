@@ -1,0 +1,195 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "load",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5",
+    "label": "hetzner nbg1, other cx23 node, nodelay"
+  },
+  "target": "http://node.zcbe-bench:8080",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T10:59:06.595010574Z",
+  "duration_s": 75.178038342,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://node.zcbe-bench:8080/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 2.844,
+    "median_ms": 3.523,
+    "max_ms": 5.532
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 250,
+      "duration_s": 15,
+      "sent": 3750,
+      "sent_rate": 250,
+      "served_rate": 249.98,
+      "ok_2xx": 3750,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 3750
+      },
+      "bytes_per_response": 13224,
+      "latency": {
+        "count": 3750,
+        "p50_ms": 3.228,
+        "p90_ms": 5.145,
+        "p99_ms": 8.716,
+        "p999_ms": 16.581,
+        "max_ms": 23.683,
+        "mean_ms": 3.536
+      },
+      "ok_latency": {
+        "count": 3750,
+        "p50_ms": 3.228,
+        "p90_ms": 5.145,
+        "p99_ms": 8.716,
+        "p999_ms": 16.581,
+        "max_ms": 23.683,
+        "mean_ms": 3.536
+      },
+      "send_lag_p99_ms": 1.09,
+      "send_lag_max_ms": 2.864,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 500,
+      "duration_s": 15,
+      "sent": 7500,
+      "sent_rate": 500,
+      "served_rate": 499.98,
+      "ok_2xx": 7500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 7500
+      },
+      "bytes_per_response": 14743,
+      "latency": {
+        "count": 7500,
+        "p50_ms": 3.391,
+        "p90_ms": 7.963,
+        "p99_ms": 26.739,
+        "p999_ms": 56.623,
+        "max_ms": 64.025,
+        "mean_ms": 4.656
+      },
+      "ok_latency": {
+        "count": 7500,
+        "p50_ms": 3.391,
+        "p90_ms": 7.963,
+        "p99_ms": 26.739,
+        "p999_ms": 56.623,
+        "max_ms": 64.025,
+        "mean_ms": 4.656
+      },
+      "send_lag_p99_ms": 1.13,
+      "send_lag_max_ms": 3.444,
+      "saturated": false
+    },
+    {
+      "index": 2,
+      "offered_rate": 1000,
+      "duration_s": 15,
+      "sent": 15000,
+      "sent_rate": 1000,
+      "served_rate": 991.44,
+      "ok_2xx": 15000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 15000
+      },
+      "bytes_per_response": 14113,
+      "latency": {
+        "count": 15000,
+        "p50_ms": 7.307,
+        "p90_ms": 36.176,
+        "p99_ms": 209.715,
+        "p999_ms": 696.254,
+        "max_ms": 1145.951,
+        "mean_ms": 19.95
+      },
+      "ok_latency": {
+        "count": 15000,
+        "p50_ms": 7.307,
+        "p90_ms": 36.176,
+        "p99_ms": 209.715,
+        "p999_ms": 696.254,
+        "max_ms": 1145.951,
+        "mean_ms": 19.95
+      },
+      "send_lag_p99_ms": 1.786,
+      "send_lag_max_ms": 13.566,
+      "saturated": false
+    },
+    {
+      "index": 3,
+      "offered_rate": 1500,
+      "duration_s": 15.02,
+      "sent": 22500,
+      "sent_rate": 1498.34,
+      "served_rate": 264.61,
+      "ok_2xx": 5304,
+      "status_503": 1852,
+      "status_other": 0,
+      "timeouts": 15309,
+      "errors": 35,
+      "error_sample": "Get \"http://node.zcbe-bench:8080/v2/hotel/available?destination=1\u0026checkin=2027-01-18\u0026checkout=2027-01-25\u0026occupancy=2-2-10\u0026rooms=1\u0026channel=0\u0026market=1\u0026bookingDate=2026-12-01\": read tcp 10.244.8.19:37718-\u003e10.109.129.165:8080: read: connection reset by peer",
+      "errors_pct": 76.43,
+      "status": {
+        "200": 5304,
+        "503": 1852
+      },
+      "bytes_per_response": 6654,
+      "latency": {
+        "count": 22500,
+        "p50_ms": 5033.165,
+        "p90_ms": 5402.264,
+        "p99_ms": 6039.798,
+        "p999_ms": 6945.767,
+        "max_ms": 6951.201,
+        "mean_ms": 4347.267
+      },
+      "ok_latency": {
+        "count": 5304,
+        "p50_ms": 2734.686,
+        "p90_ms": 4764.729,
+        "p99_ms": 5603.59,
+        "p999_ms": 6073.352,
+        "max_ms": 6370.31,
+        "mean_ms": 2627.726
+      },
+      "send_lag_p99_ms": 968.884,
+      "send_lag_max_ms": 1107.796,
+      "saturated": true,
+      "reason": "served 265/s \u003c 95 % of offered 1500/s; errors 76.43 % \u003e 1.00 %"
+    }
+  ],
+  "max_sustained_rate": 1000,
+  "max_sustained_served": 991.44,
+  "saturated_at": 1500,
+  "stop_reason": "served 265/s \u003c 95 % of offered 1500/s; errors 76.43 % \u003e 1.00 %"
+}

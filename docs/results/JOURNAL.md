@@ -1484,3 +1484,91 @@ while the ports were compiling.
 **Reading.** Here v3 is +14 % (10 hotels) and +11-15 % (100) above v2, and the fast paths win
 3-4 % at 10 hotels and nothing at 100: the two machines disagree on where the gain is, so the effect
 is within what noise moves; it needs quiet runs. On both, the §17 target is **not met**.
+
+### Same day · a third fast path, discarded
+
+Plan money without a call: `searchHotel` read the plan's exchange rate and VAT once per plan and
+skipped `Rules.netCents` / `Rules.vat` when the plan is in the hotel's currency with taxes included
+(the JIT does not inline either in v3). Golden identical. Interleaved ×3 (v2 / v3+fast /
+v3+fast+money), p50 µs: 10 hotels 3.96, 4.00, 3.83 / 5.62, 5.16, 4.95 / 5.74, 4.95, 4.87; 100 hotels
+52.7, 48.6, 45.2 / 62.5, 53.0, 54.7 / 62.5, 53.6, 53.2. No difference beyond the noise: reverted
+(not worth three conditionals in the hot loop). The office session measured the first two fast paths
+on its i9 (+3-4 % at 10 hotels, its own entry): both machines agree v3 is still 10-15 % above v2.
+
+## 2026-12-05 · Load suite · first run of `zcbe-load` · laptop → public demo (internet)
+
+`zcbe-load run --target https://zcbe.ec1.mateu.io --destination 1 --rates 10,25,50,100,200 --step 10s
+--warmup 5s` from the laptop on home Wi-Fi. RTT (one search, sequential) 125 ms median.
+
+| offered/s | served/s | 2xx | 429 | p50 ms | p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 100 % | 0 | 122 | 191 |
+| 25 | 24.8 | 100 % | 0 | 123 | 179 |
+| 50 | 47.8 | 96.4 % | 3.6 % | 121 | 187 |
+
+Not a capacity figure: the public node limits each client to 20 requests/s (`-Dzcbe.rateLimit=20`,
+deploy/demo/search-node.yaml; the burst lets 25/s through), and latency is the network (p50 ≈ RTT).
+What it shows: the generator works end to end, and capacity on Hetzner must be measured from inside
+the cluster (a `zcbe-load` pod, rate limit off or the pod allow-listed) — which also fixes where the
+hosted service of the load suite has to run. Raw: `docs/results/load/2026-12-05-laptop-to-public-demo-d1.json`.
+Cluster access from the laptop failed (Cloudfleet token expired; renewing it needs the user's login).
+
+### Same day · fourth fast path: plain inventory lines
+
+Two more derived arrays, recomputed when the inventory changes (copy-on-write constructor,
+lines × words words scanned per inventory event): `lineSpecial[line]` (the line has a free-sale or
+on-request night somewhere in the horizon) and `roomStops[room]` (a stop-sale night somewhere).
+`lineInventory` and `poolRoomLine` skip their `Bits.anySet` calls when the flag is clear. Golden
+identical. Interleaved ×3, quieter laptop (load 8 → 4), p50 µs:
+
+| hotels | v2 | v3 + 2 fast paths | v3 + inventory flags |
+|---:|---:|---:|---:|
+| 10 | 3.75, 3.79, 3.92 | 4.74, 4.91, 4.79 (+26 %) | 4.37, 4.37, 4.37 (+14 %) |
+| 100 | 45.7, 45.3, 45.3 | 52.7, 52.1, 52.0 (+15 %) | 50.7, 52.5, 49.6 (+12 %) |
+
+Kept. v3 is now +12–14 % over v2 on v2-shaped requests (was +22–32 %).
+
+## 2026-12-05 · HTTP on Hetzner · v2 vs v3 search node, zcbe-load · hetzner-cx23 (dedicated node)
+
+Setup (`deploy/bench/http-cx23.yaml`): search node (`search-node.jar`, v2 = `main` 4d7e2c3, v3 =
+`v3-laptop` with the fast paths up to the inventory flags) on a freshly provisioned cx23 (2 shared
+vCPU Skylake, nbg1, nothing else but daemonsets), Temurin 25, `-Xms1g -Xmx1g -XX:+AlwaysPreTouch`,
+2 worker threads, queue 128, benchmark catalog (1,660 hotels), 20 s warm-up, no rate limit, no
+Kafka. Generator `zcbe-load` (open model, `load/`), 15 s per rate, 10 s warm-up, benchmark mix of
+destination 1 (100 hotels) and 2 (1000 hotels), in two places:
+- **cross-node**: another cx23 in nbg1 (idle, but shared with two small pods: the NodePool was at its
+  20-CPU limit, so only the node under test got a new node), through the cluster network (Cilium
+  VXLAN over Cloudfleet's node mesh; sequential RTT of one search 3–5 ms);
+- **loopback**: in the node's own pod (it shares the 2 vCPU with the node).
+Raw JSON: `docs/results/load/2026-12-05-hetzner/`.
+
+**Finding 1 — TCP_NODELAY.** First loopback run: p50 **42 ms at any rate**, even 100 req/s. The JDK
+`HttpServer` leaves Nagle on, writes headers and body separately, and on Linux the second segment
+waits for the client's delayed ACK (~40 ms). macOS loopback never showed it (laptop runs). The Rust
+and C nodes set TCP_NODELAY; the Java node did not. With `-Dsun.net.httpserver.nodelay=true`: p50
+42 → 1.4 ms at 1,000 req/s. Cross-node p50 did not change (3.3 ms). **Fixed in code**: `SearchNode`
+and `Router` now set the property at start-up unless given. The public demo node runs the old image
+and may pay this on some paths: to check when it is redeployed.
+
+**Finding 2 — on this box HTTP, not the engine, is the limit.** All with nodelay:
+
+| path | destination | v2 max sustained (p50 / p99 there) | v3 max sustained (p50 / p99 there) |
+|---|---|---|---|
+| loopback | 100 hotels | 2,000/s (1.45 / 25 ms); 3,000 → 2 % 503 | 2,000/s (1.24 / 21 ms); 3,000 → 1.3 % 503 |
+| loopback | 1000 hotels | ≥ 1,000/s (1.92 / 13.5 ms), ladder ended | ≥ 1,000/s (1.92 / 15.6 ms), ladder ended |
+| cross-node | 100 hotels | ~1,000/s (8.5 / 171 ms); 1,500 collapses | ~1,000/s (7.3 / 210 ms); 1,500 collapses |
+| cross-node | 1000 hotels | ~800/s (43 / 1,795 ms, 0.3 % 503) | ~800/s (10.6 / 85 ms) |
+
+v2 and v3 are indistinguishable over HTTP: the 10–15 % in-process gap (a few µs per search) is
+lost in a request that costs ~1–2 ms of HTTP, JSON and kernel on a shared 2-vCPU box. During a
+1,200 req/s cross-node step the node spent 32 % in the kernel and 14 % in softirq against ~36 %
+in the two search threads: per-request network cost of the overlay. Odd but consistent: the
+1000-hotel destination is not much below the 100-hotel one cross-node, because both are bound by
+requests per second through the network, not by search work.
+
+**Failed attempts, for the record.**
+- First cross-node ladder started cold at 1,000 req/s: hundreds of timeouts and p50 461 ms (a
+  connection storm before the keep-alive pool fills). Ladders now start at 250 req/s.
+- A diagnostic run overlapped another (two generators at once): discarded.
+
+Cleanup: namespace `zcbe-bench` deleted (the autoscaler reclaims the extra node).

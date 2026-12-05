@@ -1,0 +1,85 @@
+# HTTP capacity of one search node on a dedicated Hetzner cx23 (2 shared vCPU, 4 GB), measured
+# with zcbe-load from another node in the same zone (load/README.md). Not the public demo: no
+# per-client rate limit, no Kafka, the benchmark catalog generated at start-up.
+#
+#   kubectl --context cloudfleet-hetzner apply -f deploy/bench/http-cx23.yaml
+#   kubectl -n zcbe-bench cp search-node/target/search-node.jar node:/work/search-node.jar
+#   kubectl -n zcbe-bench exec node -- sh -c 'cd /work && nohup java -Xms1g -Xmx1g -XX:+AlwaysPreTouch \
+#       -Dzcbe.threads=2 -Dzcbe.queue=128 -Dzcbe.warmup=20 -jar search-node.jar > node.log 2>&1 &'
+#   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -C load -o /tmp/zcbe-load .
+#   kubectl -n zcbe-bench cp /tmp/zcbe-load load:/work/zcbe-load
+#   kubectl -n zcbe-bench exec load -- /work/zcbe-load run --target http://node.zcbe-bench:8080 ...
+#   kubectl delete namespace zcbe-bench      # the autoscaler reclaims both nodes
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zcbe-bench
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: node
+  namespace: zcbe-bench
+  labels:
+    app: zcbe-http-node
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+    topology.kubernetes.io/zone: nbg1
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: node
+      image: eclipse-temurin:25-jdk
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      ports:
+        - containerPort: 8080
+      resources:
+        requests:          # does not fit next to other workloads: a node of its own
+          cpu: "1500m"
+          memory: "2Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: node
+  namespace: zcbe-bench
+spec:
+  selector:
+    app: zcbe-http-node
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: load
+  namespace: zcbe-bench
+  labels:
+    app: zcbe-load
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    node.kubernetes.io/instance-type: cx23
+    karpenter.sh/capacity-type: on-demand
+    topology.kubernetes.io/zone: nbg1
+  affinity:
+    podAntiAffinity:       # never on the node under test
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app: zcbe-http-node
+          topologyKey: kubernetes.io/hostname
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: load
+      image: alpine:3.22
+      command: ["sh", "-c", "mkdir -p /work && sleep infinity"]
+      workingDir: /work
+      resources:
+        requests:          # small: fits on an existing node (the NodePool CPU limit leaves room for
+          cpu: "300m"      # one new node, the node under test's); no limit, it uses the node's idle CPU
+          memory: "256Mi"
