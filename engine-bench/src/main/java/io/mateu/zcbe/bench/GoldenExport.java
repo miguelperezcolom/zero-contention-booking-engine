@@ -3,6 +3,7 @@ package io.mateu.zcbe.bench;
 import io.mateu.zcbe.core.Catalog;
 import io.mateu.zcbe.core.CatalogRef;
 import io.mateu.zcbe.core.HotelSnapshot;
+import io.mateu.zcbe.core.RandomHotels;
 import io.mateu.zcbe.core.SearchEngine;
 import io.mateu.zcbe.core.SearchRequest;
 import io.mateu.zcbe.core.SearchResult;
@@ -47,10 +48,21 @@ import java.util.List;
  * </ul>
  * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
  * in destinations 100+, requests with the next ids): rules the synthetic data does not exercise.
+ * Last, a random section ({@link RandomHotels}, destinations 900 and 901): the scenarios on which
+ * the oracle test certifies the Java engine, so every port is checked on them too.
  */
 public final class GoldenExport {
 
     static final int[] NIGHTS = {1, 3, 7, 14};
+    /**
+     * The random section ({@link RandomHotels}: every feature, horizon edges, ties, mixed occupancies),
+     * the same scenarios the oracle test of engine-core certifies the Java engine on.
+     */
+    static final long RANDOM_SEED = 20261205L;
+    static final int RANDOM_HOTELS = 110;
+    static final int RANDOM_REQUESTS = 2_000;
+    static final int RANDOM_DESTINATION = 900;
+    static final int RANDOM_FIRST_ID = 900_001;
     static final int PER_COMBINATION = 25;
 
     private GoldenExport() {
@@ -67,6 +79,12 @@ public final class GoldenExport {
             all.add(synthetic.hotel(i));
         }
         all.addAll(edge.hotels);                        // after the synthetic ones: their indexes do not move
+        java.util.SplittableRandom rnd = new java.util.SplittableRandom(RANDOM_SEED);
+        List<HotelSnapshot> random = new ArrayList<>();
+        for (int i = 0; i < RANDOM_HOTELS; i++) {     // last: the indexes before them do not move either
+            random.add(RandomHotels.randomHotel(rnd, RANDOM_FIRST_ID + i, i % 10 == 9 ? RANDOM_DESTINATION + 1 : RANDOM_DESTINATION));
+        }
+        all.addAll(random);
         Catalog catalog = new Catalog(all);
 
         Path dir = out.resolve("catalog");
@@ -100,6 +118,11 @@ public final class GoldenExport {
                 }
             }
             for (SearchRequest req : edge.requests) {   // edge cases last: the synthetic part stays byte-identical
+                lines += export(engine, req, id++, result, requests, expected);
+            }
+            for (int k = 0; k < RANDOM_REQUESTS; k++) { // then the random section: the parts before stay byte-identical
+                int dest = k % 20 == 19 ? RANDOM_DESTINATION + 1 : RANDOM_DESTINATION;
+                SearchRequest req = k % 4 == 3 ? RandomHotels.randomMixedRequest(rnd, dest) : RandomHotels.randomRequest(rnd, dest);
                 lines += export(engine, req, id++, result, requests, expected);
             }
         }

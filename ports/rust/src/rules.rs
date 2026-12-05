@@ -591,7 +591,7 @@ pub fn prepare_offers(h: &HotelSnapshot, req: &mut SearchRequest, lead: i32) {
             1 => {
                 let stay = h.off_stay[o] as i64;
                 let free = window / stay * (stay - h.off_pay[o] as i64);
-                bp = free * BP / window;
+                bp = (free * BP + window - 1) / window; // rounded up: a bound never above the price
             }
             2 => fixed = h.off_value[o] as i64 * BP * window,
             3 => fixed = h.off_value[o] as i64 * BP,
@@ -616,7 +616,8 @@ pub fn prepare_offers(h: &HotelSnapshot, req: &mut SearchRequest, lead: i32) {
     let s = &mut req.scratch;
     s.eligible_count = count;
     s.bound_bp = best_single_bp.max(BP - combo_remaining);
-    s.bound_fixed = best_single_fixed.max(combo_fixed);
+    // apply rounds each night's percentage discount half up: one unit per night and offer of slack
+    s.bound_fixed = best_single_fixed.max(combo_fixed) + n as i64 * count as i64;
 }
 
 /// Request-level conditions of an offer (model-v3 §9): channel, booking window, nights, advance,

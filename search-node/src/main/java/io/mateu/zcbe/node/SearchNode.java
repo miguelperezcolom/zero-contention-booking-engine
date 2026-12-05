@@ -254,12 +254,24 @@ public final class SearchNode {
             }
             w.query.parse(ex.getRequestURI().getRawQuery());
             switch (route) {
-                case AVAILABLE -> available(w);
-                case VALUATION -> valuation(w);
-                case DESTINATIONS -> destinations(w);
-                case STATUS -> status(w);
-                case HOTEL -> hotel(w);
-                case CPU -> cpu(w);
+                case AVAILABLE:
+                    available(w);
+                    break;
+                case VALUATION:
+                    valuation(w);
+                    break;
+                case DESTINATIONS:
+                    destinations(w);
+                    break;
+                case STATUS:
+                    status(w);
+                    break;
+                case HOTEL:
+                    hotel(w);
+                    break;
+                case CPU:
+                    cpu(w);
+                    break;
             }
         } catch (ApiException e) {
             status = e.status;

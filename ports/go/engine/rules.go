@@ -548,7 +548,7 @@ func prepareOffers(h *Snapshot, q *Request, lead int) {
 		case 1:
 			stay := int64(h.offStay[o])
 			free := window / stay * (stay - int64(h.offPay[o]))
-			bp = free * BP / window
+			bp = (free*BP + window - 1) / window // rounded up: a bound never above the price
 		case 2:
 			fixed = int64(h.offValue[o]) * BP * window
 		case 3:
@@ -571,7 +571,8 @@ func prepareOffers(h *Snapshot, q *Request, lead int) {
 	}
 	q.eligibleCount = count
 	q.boundBp = max(bestSingleBp, BP-comboRemaining)
-	q.boundFixed = max(bestSingleFixed, comboFixed)
+	// apply rounds each night's percentage discount half up: one unit per night and offer of slack
+	q.boundFixed = max(bestSingleFixed, comboFixed) + int64(n)*int64(count)
 }
 
 // offerConditions: request-level conditions of an offer (channel, booking window, nights, advance,
