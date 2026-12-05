@@ -1,5 +1,5 @@
 ---
-title: "A 2012 Raspberry Pi prices a hotel in 76 µs. What does your booking engine do?"
+title: "A 2012 Raspberry Pi prices a hotel in 76 µs and serves 40 searches per second over HTTP. What does your booking engine do?"
 published: true
 description: "How to build a first-class hotel booking engine: eliminate contention. Measured on a laptop, a cloud server and a 2012 Raspberry Pi, with Kafka, a backoffice, test bookings and ports to Go, Rust and C."
 tags: java, performance, architecture, kafka
