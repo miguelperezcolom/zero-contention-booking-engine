@@ -1,4 +1,4 @@
-//! The search allocates nothing: a counting global allocator around 900 golden searches.
+//! The search allocates nothing: a counting global allocator around every golden search (mixed occupancies included).
 //! (The only `unsafe` of the crate, test-only: implementing `GlobalAlloc` requires it.)
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -35,5 +35,5 @@ fn search_does_not_allocate() {
     }
     let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
     assert!(found > 200_000);
-    assert_eq!(allocations, 0, "{allocations} allocations in 900 searches");
+    assert_eq!(allocations, 0, "{allocations} allocations in the golden searches");
 }

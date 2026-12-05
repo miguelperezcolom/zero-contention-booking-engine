@@ -1,5 +1,5 @@
 # C11 port of the search engine. Targets:
-#   make test    golden test (900 requests vs expected.csv) + decoder fuzz + reclamation stress,
+#   make test    golden test (1169 requests vs expected.csv) + decoder fuzz + reclamation stress,
 #                optimised, then with -fsanitize=address,undefined (and thread for reclamation)
 #   make bench   single-thread latency benchmark (-O3 -march=native), see README.md
 #   make server  HTTP search node (/v2/hotel/available)

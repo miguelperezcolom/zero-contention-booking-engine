@@ -1,11 +1,15 @@
 # C port of the search engine
 
 C11, no dependencies beyond libc and pthreads (clang or gcc; macOS and Linux). It loads the golden
-catalog (`ports/golden`, see `ports/README.md`) and gives exactly the Java results.
+catalog (`ports/golden`, see `ports/README.md`) and gives exactly the Java results, model v3
+(`docs/design/model-v3.md`): audience (client, group, agent type, sale scope, 256 markets, sell window
+in minutes), inventory pools and lines, positional prices and per-plan child bands, offers with
+conditions, several benefits and upgrades, optional extras, markup limits, plan currency and VAT,
+and mixed occupancies (rooms with different occupancies in one request).
 
 ```
 cd ports/c
-make test     # golden 900/900 + decoder fuzz + reclamation stress; then ASan+UBSan, then TSan
+make test     # golden 1169/1169 + decoder fuzz + reclamation stress; then ASan+UBSan, then TSan
 make bench    # the benchmark: ONE reproducible command (-O3 -march=native, 1 thread)
 make server && ./build/server ../golden --port 28931 --threads 1 --queue 128
 PORT=28931 ./http/run-vegeta.sh /tmp/vegeta-c     # HTTP load, if vegeta is installed
@@ -21,10 +25,10 @@ Golden data first (from the repository root):
 |---|---|---|
 | `src/zcbe.h` | types, packed layout constants, API | `HotelSnapshot` fields, `Limits` |
 | `src/codec.c` | ZCBS / ZCBI decoder + **validation**, inventory copy-on-write | `SnapshotCodec`, `HotelSnapshot(In)`, `withInventory` |
-| `src/search.c` | the hot path: rules, pruning, money, tie-breaks | `SearchEngine`, `Rules`, `Bits` |
+| `src/search.c` | the hot path: rules, pruning, money, tie-breaks; mixed occupancies | `SearchEngine`, `Rules`, `Bits`, `Valuator.valuate` |
 | `src/catalog.c` | immutable catalog, atomic publication, **epoch reclamation** | `Catalog`, `CatalogRef` (+ the GC) |
 | `src/server.c` | `/v2/hotel/available`, `/v2/destinations` over kqueue/epoll | `SearchNode`, `Query`, `JsonWriter` |
-| `src/test_golden.c` | 900 requests vs `expected.csv`, byte for byte | `GoldenExport` |
+| `src/test_golden.c` | 1169 requests vs `expected.csv`, byte for byte | `GoldenExport` |
 | `src/test_fuzz.c` | mutated snapshots / inventory events: reject or search safely | — |
 | `src/test_reclaim.c` | readers search while a writer swaps catalogs and frees old ones | — |
 | `src/bench.c` | latency per search, `SplittableRandom` + `RequestMix` ported bit for bit | `SearchBenchmark`, `RequestMix` |
@@ -43,8 +47,14 @@ Trailing bytes are rejected (Java ignores them). The fuzz test runs ~25,000 muta
 
 **Integer arithmetic.** `int64_t` where Java uses `long`; Java `int` expressions that could wrap
 (epoch-day differences, `offset + limit`, query numbers) are bounded at the input instead, because
-signed overflow is undefined in C. Integer division truncates toward zero in both languages, so
-`toCents` of a negative amount (possible only with negative supplements) matches too.
+signed overflow is undefined in C. Amounts a valid snapshot cannot bound (exchange rate, markup,
+VAT, the sum of the rooms of a mixed booking) use wrapping helpers (`wadd`, `wmul`: Java's `long`
+wraps the same way). Integer division truncates toward zero in both languages; `toCents` is a
+floor division in Java (`Math.floorDiv`) and in C.
+
+**Requests.** `zc_request_init` before the first use, `zc_request_free` at the end: `zc_request_room`
+(mixed occupancies) allocates the per-room requests and the scratch once, while the request is
+built, as Java's `SearchRequest.room` does; searches never allocate.
 
 **Publication and reclamation.** `zc_ref` holds `_Atomic(zc_catalog *)`; readers do
 `slot = epoch; c = load(current)` before a search and `slot = 0` after (one store and one load per

@@ -3,8 +3,10 @@
 //! - `hdr` (`i32`): room blocks, plan blocks, restriction-set table, tariff tables, block minimums
 //!   and cheapest-first orders, contiguous, addressed by the offset constants below;
 //! - `cal` (`i16`): per plan × room × day, tariff index and restriction-set index side by side;
-//! - `masks` (`i64`): allowed occupancies, plan channels and markets, closed channels per set;
-//! - inventory apart (`allotment`, `bits`), so an inventory event replaces only those.
+//! - `masks` (`i64`): allowed occupancies, plan channels, markets (256 bits per plan), agent types
+//!   and sale scopes, closed channels per set;
+//! - inventory apart (`allotment`, `bits`), so an inventory event replaces only those; one row per
+//!   inventory line (pool, room, use), lines `[0, rooms)` being the house (model v3 §5).
 //!
 //! Every array is an `Arc<[T]>`: one indirection, like a Java array reference, and an inventory
 //! update shares the whole contract with the previous snapshot (copy-on-write, writer side only).
@@ -22,7 +24,7 @@ pub const RM_MIN_OCC: usize = 4;
 pub const RM_MAX_OCC: usize = 5;
 pub const RM_INCLUDED: usize = 6;
 
-pub const PLAN_STRIDE: usize = 31;
+pub const PLAN_STRIDE: usize = 46;
 pub const PL_MODE: usize = 0;
 pub const PL_COMMERCIAL: usize = 1;
 pub const PL_SELL_FROM: usize = 2;
@@ -40,6 +42,23 @@ pub const PL_TARIFF_COUNT: usize = 27;
 pub const PL_BLOCK_MIN: usize = 28;
 pub const PL_ROOM_ORDER: usize = 29;
 pub const PL_BOARD_ORDER: usize = 30;
+pub const PL_CLIENT: usize = 31; // 0 = any client
+pub const PL_CLIENT_GROUP: usize = 32; // 0 = any client group
+pub const PL_POOL: usize = 33; // inventory pool the plan consumes (0 = house)
+pub const PL_SHARE: usize = 34; // share of the pool's units the plan may sell, bp (BP = all)
+pub const PL_POS_FLAGS: usize = 35; // positional plans: POS_PER_UNIT, POS_SINGLE_USE
+pub const PL_OWN_BANDS: usize = 36; // number of the plan's own child bands, 0 = the hotel's
+pub const PL_INFANT_MAX: usize = 37; // the plan's infant max age when it has own bands
+pub const PL_BAND_TO: usize = 38; // + band (MAX_BANDS): last age of each own band
+pub const PL_MARKUP_MIN: usize = 42; // markup per stay, cents: minimum (0 = none)
+pub const PL_MARKUP_MAX: usize = 43; //   and maximum (0 = none)
+pub const PL_FX_PPM: usize = 44; // plan currency -> hotel currency, parts per million
+pub const PL_VAT_BP: usize = 45; // VAT on top of the selling price, bp (0 = taxes included)
+
+pub const POS_PER_UNIT: i32 = 1;
+pub const POS_SINGLE_USE: i32 = 2;
+
+pub const POOL_BOUND_TO_HOUSE: i8 = 1;
 
 pub const RS_STRIDE: usize = 8;
 pub const RS_FLAGS: usize = 0;
@@ -57,7 +76,8 @@ pub const RS_CTD: i32 = 4;
 pub const RS_HAS_CHANNELS: i32 = 8;
 
 pub const OFFER_TYPES: [&str; 5] = ["EARLY_BOOKING", "LONG_STAY", "LAST_MINUTE", "FREE_NIGHTS", "OTHER"];
-pub const OFFER_EFFECTS: [&str; 4] = ["PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY"];
+pub const OFFER_EFFECTS: [&str; 7] =
+    ["PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY", "ROOM_UPGRADE", "BOARD_UPGRADE", "POINTS"];
 
 macro_rules! wire_type {
     (int) => { i32 };
@@ -110,6 +130,8 @@ snapshot_fields! {
     restriction_sets: int,
     mask_plan_channels: int,
     mask_plan_markets: int,
+    mask_plan_agent_types: int,
+    mask_plan_sale_scopes: int,
     mask_closed_channels: int,
     markup_bp: shorts,
     markup_fixed: ints,
@@ -156,6 +178,41 @@ snapshot_fields! {
     tax_cents: int,
     tax_min_age: int,
     tax_max_nights: int,
+    // model v3: pools and uses (lines [0, rooms) are the house: pool 0, use 0)
+    lines: int,
+    pools: int,
+    line_room: shorts,
+    line_use: shorts,
+    line_fallback: shorts,
+    pool_room_start: ints,
+    line_order: shorts,
+    use_masks: longs,
+    pool_flags: bytes,
+    // offers v3: one entry per benefit; markets MARKET_WORDS per offer
+    off_group: shorts,
+    off_weekdays: bytes,
+    off_client: ints,
+    off_client_group: ints,
+    off_agent_types: longs,
+    off_sale_scopes: longs,
+    off_markets: longs,
+    off_promo: ints,
+    off_loyalty: longs,
+    off_min_rooms: bytes,
+    off_max_rooms: bytes,
+    off_min_guests: bytes,
+    off_max_guests: bytes,
+    off_guest_type: bytes,
+    off_occupancy: longs,
+    off_target: bytes,
+    // phase 5: packages per band / infant / guest and stay, occupancy, extra code; penalty type and payment
+    pkg_per_band: ints,
+    pkg_per_infant: ints,
+    pkg_flat_per_guest: ints,
+    pkg_occupancy: longs,
+    pkg_extra: ints,
+    cx_type: bytes,
+    cx_payment: longs,
 }
 
 impl HotelSnapshot {
