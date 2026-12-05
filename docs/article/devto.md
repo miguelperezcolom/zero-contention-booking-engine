@@ -15,7 +15,7 @@ cover_image: https://raw.githubusercontent.com/miguelperezcolom/zero-contention-
 - A **Raspberry Pi 1 from 2012** (one 700 MHz core, 512 MB) evaluates a hotel in **about 76 µs**: **~130 searches per second** on a 100-hotel destination in process, and **~40 per second over HTTP** across Wi-Fi with the richer v3 contract model, JSON responses and every request shape, on its single core.
 - The search allocates **zero bytes** and keeps answering while it absorbs **100,000 inventory updates per second (a quick run on a 100-hotel destination)**.
 - Over HTTP, with one worker thread, a laptop serves 8,000 searches per second on a 100-hotel destination with p99 under 3 ms (preliminary). Architecture beats hardware. Everything is open source and reproducible.
-- **Updated in December 2026:** a contract model as rich as a large chain's costs 12 to 14 % per search and nothing measurable over HTTP; the Pi now serves real HTTP requests; and I gave up maintainability for speed, because the AI maintains the code. What makes that safe is a slow, readable reference engine checked against the fast one, and its first run found a pricing bug the golden tests had missed. See [the December update](#december-update-a-richer-model-the-pi-over-http-and-an-oracle).
+- **Updated in December 2026:** a contract model as rich as a large chain's costs 12 to 14 % per search and nothing measurable over HTTP; the Pi now serves real HTTP requests; a €5.50-a-month cloud server serves 1,000 to 2,000 searches a second on a 100-hotel destination; and I gave up maintainability for speed, because the AI maintains the code. What makes that safe is a slow, readable reference engine checked against the fast one, and its first run found a pricing bug the golden tests had missed. See [the December update](#december-update-a-richer-model-the-pi-over-http-and-an-oracle).
 
 
 {% embed https://youtu.be/I3mZAJbY_do %}
@@ -362,6 +362,17 @@ Saturation tests on shared cloud machines mix too many things: the load generato
 | Rust | 1,300 to 1,900 | 170 to 180 |
 
 The figure grows with load as fixed costs spread over more requests, so compare at similar load. On the 1,000-hotel destination both languages are equal: about 6 ms of CPU per request on this cloud CPU against 1.6 ms on the M3, because the search waits on memory, and no language makes memory faster. Rust also lost most of its lead with v3, from 1.4 times Java to about 1.1 in process: the hot function grew, LLVM stopped inlining its rules, and forcing it back only recovered part of it.
+
+### What a €5.50-a-month server serves
+
+The cloud numbers come from Hetzner's cx23: 2 shared vCPUs and 4 GB of memory, about €5.50 a month before VAT at Hetzner's prices after June 2026. One Java search node with two worker threads, the v3 model and every request shape:
+
+| Load from | 100 hotels | 1,000 hotels |
+| --- | --- | --- |
+| The same machine (no network) | 2,000/s on an Intel Skylake, over 4,000/s on an AMD EPYC; p50 about 1.3 ms | 600 to 1,000/s |
+| Another machine in the cluster | About 1,000/s, limited by the cluster's network, not by the engine | About 800/s |
+
+Put differently: a thousand searches a second, around the clock, is 2.6 billion searches a month for about €5.50, a fifth of a cent per million searches. Even in the heaviest case measured, a 1,000-hotel destination on the slower Skylake at 150 to 200 requests per CPU-second, the two vCPUs serve about 300 searches a second, some 800 million a month. The server is not where a booking engine's money goes.
 
 ### What did not work
 
