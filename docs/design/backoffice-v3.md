@@ -30,3 +30,13 @@ Principles, kept from v2:
 2. Contract search and page (1, 2) with publish and diff.
 3. Each model phase brings its screen: audience → tab of 3; pools → 5; positional prices → 3 and 4;
    offers → 7; extras, currency, penalties → tabs of 3; derived tariffs → 6; history → 9.
+
+## Status (2026-12-05)
+- **8, price simulator**: done (`/simulator/:id`, from the hotel page): every option with its
+  price or the reason it is not sold, night-by-night breakdown, rooms of a mixed booking, penalties.
+- **v3 terms** (all of 3–7's model, one screen for now, `/terms/:id`): each term read as a sentence
+  (who can buy, offers with conditions and benefits, allotments, derived tariffs, extras, money,
+  penalties) and the document that holds them, validated against the engine and published as a new
+  contract version (`ContractV3Service`, table `contract_v3`). Dedicated editors per section (3–7)
+  replace the document editor one by one; until then the document is the expert's way in.
+- Not done: 1–2 (contract search and page with diff), 4 (daily view), 5 (pool calendar), 9 (history).
