@@ -26,3 +26,5 @@ docs/results/JOURNAL.md.
 | 11:00–11:25 | `zcbe-load` generator (agent, `load/`, Go, no deps): run ladder (open model), live ticks, hosted `serve` with allow-list | tests pass (race), cherry-picked as bed64c5 |
 | 11:26 | first real run: laptop → public demo over the internet | 25/s OK, 50/s → 429: the demo's 20 req/s per-client limit; RTT 125 ms |
 | 11:27 | Hetzner cluster | blocked: Cloudfleet token expired, needs the user's login |
+| 11:28–11:33 | 4th fast path: per-line free-sale/on-request and per-room stop flags | 10 hotels +26 % → +14 %, 100 hotels +15 % → +12 %: kept |
+| 11:30 | Hetzner: bench namespace `zcbe-bench`, search node on a dedicated cx23, zcbe-load pod on another node (NodePool at its 20-CPU limit: only one new node) | |

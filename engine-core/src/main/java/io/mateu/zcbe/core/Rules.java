@@ -164,8 +164,9 @@ final class Rules {
         int end = d0 + nights;
         short[] allotment = h.allotment;
         int base = line * h.days + d0;
-        boolean freeSale = Bits.anySet(bits, h.bitsFreeSale + w, d0, end);
-        boolean onRequest = Bits.anySet(bits, h.bitsOnRequest + w, d0, end);
+        boolean special = h.lineSpecial[line];          // most lines are plain allotment every night
+        boolean freeSale = special && Bits.anySet(bits, h.bitsFreeSale + w, d0, end);
+        boolean onRequest = special && Bits.anySet(bits, h.bitsOnRequest + w, d0, end);
         boolean share = shareBp < Money.BP;
         if (!freeSale && !onRequest) {
             for (int i = 0; i < nights; i++) {          // the common case: plain allotment
@@ -209,7 +210,7 @@ final class Rules {
      * to the house also needs the house to have the room. Room stop sales close every pool.
      */
     static int poolRoomLine(HotelSnapshot h, int pool, int r, SearchRequest req, int d0, int nights, int units, int shareBp) {
-        if (Bits.anySet(h.bits, h.bitsRoomStop + r * h.words, d0, d0 + nights)) {
+        if (h.roomStops[r] && Bits.anySet(h.bits, h.bitsRoomStop + r * h.words, d0, d0 + nights)) {
             req.lineStatus = UNAVAILABLE;
             return -1;
         }

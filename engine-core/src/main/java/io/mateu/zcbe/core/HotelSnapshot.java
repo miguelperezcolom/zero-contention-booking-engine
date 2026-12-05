@@ -176,6 +176,8 @@ public final class HotelSnapshot {
     // derived on construction, not serialized: fast paths that keep v2-shaped data at v2 cost
     final boolean[] offPlain;        // the offer has no v3 condition: only the v2 checks apply
     final short[] poolRoomDirect;    // [pool * rooms + room] -> its first line if that line takes any occupancy, else -1
+    final boolean[] lineSpecial;     // the line has a free-sale or on-request night somewhere in the horizon
+    final boolean[] roomStops;       // the room has a stop-sale night somewhere in the horizon
 
     // ---------------------------------------------------------------- packages
     final long[] pkgPlans;
@@ -418,6 +420,8 @@ public final class HotelSnapshot {
         taxMaxNights = a.taxMaxNights;
         offPlain = plainOffers();
         poolRoomDirect = directLines();
+        lineSpecial = lineSpecial(bits);
+        roomStops = roomStops(bits);
     }
 
     /** Copy-on-write of the inventory only: every contract array is shared with {@code base}. */
@@ -526,6 +530,8 @@ public final class HotelSnapshot {
         taxCents = base.taxCents;
         taxMinAge = base.taxMinAge;
         taxMaxNights = base.taxMaxNights;
+        lineSpecial = lineSpecial(bits);                // the inventory changed: recomputed (lines × words)
+        roomStops = roomStops(bits);
     }
 
     /**
@@ -820,6 +826,37 @@ public final class HotelSnapshot {
         cxPayment = in.readLongs();
         offPlain = plainOffers();
         poolRoomDirect = directLines();
+        lineSpecial = lineSpecial(bits);
+        roomStops = roomStops(bits);
+    }
+
+    private boolean[] lineSpecial(long[] bits) {
+        boolean[] special = new boolean[Math.max(0, lines)];
+        for (int line = 0; line < special.length; line++) {
+            special[line] = anyWord(bits, bitsFreeSale + line * words) || anyWord(bits, bitsOnRequest + line * words);
+        }
+        return special;
+    }
+
+    private boolean[] roomStops(long[] bits) {
+        boolean[] stops = new boolean[Math.max(0, rooms)];
+        for (int r = 0; r < stops.length; r++) {
+            stops[r] = anyWord(bits, bitsRoomStop + r * words);
+        }
+        return stops;
+    }
+
+    /** Any bit set in the {@code words} words from {@code base}; true (the slow, checked path) when out of range. */
+    private boolean anyWord(long[] bits, int base) {
+        if (base < 0 || words < 0 || base + words > bits.length) {
+            return true;
+        }
+        for (int k = 0; k < words; k++) {
+            if (bits[base + k] != 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Offers whose v3 conditions are all at their defaults (any client, audience, guests, promo, loyalty). */

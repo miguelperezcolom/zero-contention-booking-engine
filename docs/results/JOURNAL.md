@@ -1512,3 +1512,18 @@ What it shows: the generator works end to end, and capacity on Hetzner must be m
 the cluster (a `zcbe-load` pod, rate limit off or the pod allow-listed) — which also fixes where the
 hosted service of the load suite has to run. Raw: `docs/results/load/2026-12-05-laptop-to-public-demo-d1.json`.
 Cluster access from the laptop failed (Cloudfleet token expired; renewing it needs the user's login).
+
+### Same day · fourth fast path: plain inventory lines
+
+Two more derived arrays, recomputed when the inventory changes (copy-on-write constructor,
+lines × words words scanned per inventory event): `lineSpecial[line]` (the line has a free-sale or
+on-request night somewhere in the horizon) and `roomStops[room]` (a stop-sale night somewhere).
+`lineInventory` and `poolRoomLine` skip their `Bits.anySet` calls when the flag is clear. Golden
+identical. Interleaved ×3, quieter laptop (load 8 → 4), p50 µs:
+
+| hotels | v2 | v3 + 2 fast paths | v3 + inventory flags |
+|---:|---:|---:|---:|
+| 10 | 3.75, 3.79, 3.92 | 4.74, 4.91, 4.79 (+26 %) | 4.37, 4.37, 4.37 (+14 %) |
+| 100 | 45.7, 45.3, 45.3 | 52.7, 52.1, 52.0 (+15 %) | 50.7, 52.5, 49.6 (+12 %) |
+
+Kept. v3 is now +12–14 % over v2 on v2-shaped requests (was +22–32 %).
