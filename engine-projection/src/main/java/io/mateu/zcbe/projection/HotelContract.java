@@ -13,7 +13,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * Write model of one hotel (model v2), as a contracting team thinks about it: periods, not days.
+ * Write model of one hotel (model v2, plus the model v3 part in {@link ContractV3}), as a
+ * contracting team thinks about it: periods, not days.
  *
  * <p>Conventions:
  * <ul>
@@ -45,9 +46,33 @@ public record HotelContract(
         List<RestrictionPeriod> restrictions,
         List<Package> packages,
         List<Offer> offers,
-        TouristTax touristTax) {
+        TouristTax touristTax,
+        ContractV3 v3) {
 
     public static final String ALL = "*";
+
+    public HotelContract {
+        v3 = v3 == null ? ContractV3.EMPTY : v3;
+    }
+
+    /** A v2 contract (no v3 part). */
+    public HotelContract(int hotelId, int destinationId, String name, int stars, String currency, int infantMaxAge,
+                         List<AgeBand> childBands, List<RoomType> rooms, List<RatePlan> plans, List<PlanMarkup> markups,
+                         List<CancellationTier> cancellation, List<PricePeriod> prices, List<AllotmentPeriod> allotments,
+                         List<InventoryModePeriod> inventoryModes, List<Dates> stopSales, List<RoomDates> roomStopSales,
+                         List<RestrictionPeriod> restrictions, List<Package> packages, List<Offer> offers,
+                         TouristTax touristTax) {
+        this(hotelId, destinationId, name, stars, currency, infantMaxAge, childBands, rooms, plans, markups, cancellation,
+                prices, allotments, inventoryModes, stopSales, roomStopSales, restrictions, packages, offers, touristTax,
+                ContractV3.EMPTY);
+    }
+
+    /** The same contract with another v3 part. */
+    public HotelContract withV3(ContractV3 part) {
+        return new HotelContract(hotelId, destinationId, name, stars, currency, infantMaxAge, childBands, rooms, plans,
+                markups, cancellation, prices, allotments, inventoryModes, stopSales, roomStopSales, restrictions, packages,
+                offers, touristTax, part);
+    }
 
     public record AgeBand(int fromAge, int toAge) {
     }

@@ -15,7 +15,7 @@ import (
 // The Java javadoc says "u16 version", but the code writes a 4-byte int: this decoder follows
 // the code.
 const (
-	FormatVersion  = 1
+	FormatVersion  = 2
 	snapshotMagic  = 0x5342435A // "ZCBS"
 	inventoryMagic = 0x4942435A // "ZCBI"
 )
@@ -166,6 +166,8 @@ func DecodeSnapshot(b []byte) (*Snapshot, int64, error) {
 	h.restrictionSets = r.int()
 	h.maskPlanChannels = r.int()
 	h.maskPlanMarkets = r.int()
+	h.maskPlanAgentTypes = r.int()
+	h.maskPlanSaleScopes = r.int()
 	h.maskClosedChannels = r.int()
 	h.markupBp = r.shorts()
 	h.markupFixed = r.ints()
@@ -212,6 +214,38 @@ func DecodeSnapshot(b []byte) (*Snapshot, int64, error) {
 	h.taxCents = r.int()
 	h.taxMinAge = r.int()
 	h.taxMaxNights = r.int()
+	h.lines = r.int()
+	h.pools = r.int()
+	h.lineRoom = r.shorts()
+	h.lineUse = r.shorts()
+	h.lineFallback = r.shorts()
+	h.poolRoomStart = r.ints()
+	h.lineOrder = r.shorts()
+	h.useMasks = r.longs()
+	h.poolFlags = r.bytes()
+	h.offGroup = r.shorts()
+	h.offWeekdays = r.bytes()
+	h.offClient = r.ints()
+	h.offClientGroup = r.ints()
+	h.offAgentTypes = r.longs()
+	h.offSaleScopes = r.longs()
+	h.offMarkets = r.longs()
+	h.offPromo = r.ints()
+	h.offLoyalty = r.longs()
+	h.offMinRooms = r.bytes()
+	h.offMaxRooms = r.bytes()
+	h.offMinGuests = r.bytes()
+	h.offMaxGuests = r.bytes()
+	h.offGuestType = r.bytes()
+	h.offOccupancy = r.longs()
+	h.offTarget = r.bytes()
+	h.pkgPerBand = r.ints()
+	h.pkgPerInfant = r.ints()
+	h.pkgFlatPerGuest = r.ints()
+	h.pkgOccupancy = r.longs()
+	h.pkgExtra = r.ints()
+	h.cxType = r.bytes()
+	h.cxPayment = r.longs()
 	if r.err != nil {
 		return nil, 0, r.err
 	}
@@ -265,6 +299,7 @@ func EncodeInventory(h *Snapshot, hotelVersion int64) []byte {
 // than with an index panic on the search path.
 func (h *Snapshot) validate() error {
 	bad := func(what string) error { return fmt.Errorf("hotel %d: bad snapshot (%s)", h.HotelID, what) }
+	no, np := len(h.offType), len(h.pkgPlans)
 	switch {
 	case h.Rooms < 1 || h.Rooms > MaxRoomTypes, h.Boards < 1 || h.Boards > 8, h.Plans < 1 || h.Plans > MaxPlans:
 		return bad("shape")
@@ -272,18 +307,63 @@ func (h *Snapshot) validate() error {
 		return bad("days")
 	case len(h.cal) != 2*h.Plans*h.Rooms*h.Days:
 		return bad("cal")
-	case len(h.allotment) != h.Rooms*h.Days || len(h.bits) != h.words+3*h.Rooms*h.words:
+	case h.lines < h.Rooms || h.lines > MaxLines || h.pools < 1 || h.pools > MaxPools:
+		return bad("lines and pools")
+	case len(h.allotment) != h.lines*h.Days || len(h.bits) != h.words+h.Rooms*h.words+2*h.lines*h.words ||
+		h.bitsRoomStop != h.words || h.bitsFreeSale != h.words+h.Rooms*h.words ||
+		h.bitsOnRequest != h.bitsFreeSale+h.lines*h.words:
 		return bad("inventory")
+	case len(h.lineRoom) != h.lines || len(h.lineUse) != h.lines || len(h.lineFallback) != h.lines ||
+		len(h.poolFlags) != h.pools || len(h.useMasks) < 1 || len(h.useMasks) > MaxUses ||
+		len(h.poolRoomStart) != h.pools*h.Rooms+1 || len(h.lineOrder) != h.lines:
+		return bad("pool arrays")
 	case len(h.markupBp) < h.Plans*MaxChannels || len(h.markupFixed) < h.Plans*MaxChannels:
 		return bad("markup")
-	case len(h.offType) > MaxOffers || len(h.pkgPlans) > MaxPackages:
+	case no > MaxOffers || np > MaxPackages:
 		return bad("offers/packages")
+	case len(h.offGroup) != no || len(h.offWeekdays) != no || len(h.offClient) != no || len(h.offClientGroup) != no ||
+		len(h.offAgentTypes) != no || len(h.offSaleScopes) != no || len(h.offMarkets) != no*MarketWords ||
+		len(h.offPromo) != no || len(h.offLoyalty) != no || len(h.offMinRooms) != no || len(h.offMaxRooms) != no ||
+		len(h.offMinGuests) != no || len(h.offMaxGuests) != no || len(h.offGuestType) != no ||
+		len(h.offOccupancy) != no || len(h.offTarget) != no:
+		return bad("offers v3")
+	case len(h.pkgPerBand) != np*MaxBands || len(h.pkgPerInfant) != np || len(h.pkgFlatPerGuest) != np ||
+		len(h.pkgOccupancy) != np || len(h.pkgExtra) != np:
+		return bad("packages v3")
 	case h.planOrderBase+h.Plans > len(h.hdr) || h.rsBase+h.restrictionSets*rsStride > len(h.hdr):
 		return bad("hdr")
-	case h.maskClosedChannels+h.restrictionSets > len(h.masks):
+	case h.maskClosedChannels+h.restrictionSets > len(h.masks) ||
+		h.maskPlanSaleScopes+h.Plans > len(h.masks) || h.maskPlanMarkets+h.Plans*MarketWords > len(h.masks):
 		return bad("masks")
 	case len(h.bandFromAge) > MaxBands || h.taxMaxNights < 0 || h.taxCents < 0 || h.taxCents > math.MaxInt32:
 		return bad("bands/taxes")
+	}
+	for k := 0; k < h.lines; k++ {
+		if int(h.lineRoom[k]) >= h.Rooms || h.lineRoom[k] < 0 || h.lineUse[k] < 0 || int(h.lineUse[k]) >= len(h.useMasks) ||
+			h.lineFallback[k] < -1 || int(h.lineFallback[k]) >= h.lines {
+			return bad("line")
+		}
+	}
+	for _, l := range h.lineOrder {
+		if l < 0 || int(l) >= h.lines {
+			return bad("pool line")
+		}
+	}
+	for k := 0; k < h.pools*h.Rooms; k++ {
+		if h.poolRoomStart[k] < 0 || h.poolRoomStart[k] > h.poolRoomStart[k+1] || int(h.poolRoomStart[k+1]) > h.lines {
+			return bad("pool index")
+		}
+	}
+	for p := 0; p < h.Plans; p++ {
+		o := h.planBase + p*planStride
+		if pool := h.hdr[o+plPool]; pool < 0 || int(pool) >= h.pools {
+			return bad("plan pool")
+		}
+	}
+	for k := 0; k < no; k++ {
+		if h.offGroup[k] < 0 || int(h.offGroup[k]) >= no {
+			return bad("offer group")
+		}
 	}
 	return nil
 }
