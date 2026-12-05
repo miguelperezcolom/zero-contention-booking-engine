@@ -1,0 +1,169 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "node",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5"
+  },
+  "target": "http://127.0.0.1:8080",
+  "request_set": "destination 2, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T15:24:25.077517288Z",
+  "duration_s": 50.41231949,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://127.0.0.1:8080/v2/hotel/available?destination=2\u0026checkin=2027-08-24\u0026checkout=2027-08-25\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-04-24",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 8.278,
+    "median_ms": 9.634,
+    "max_ms": 12.063
+  },
+  "node": {
+    "url": "http://127.0.0.1:8080/v2/admin/cpu",
+    "cpus": 2,
+    "cpu_model": "Intel Xeon Processor (Skylake, IBRS, no TSX)",
+    "engine": "rust"
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 100,
+      "duration_s": 15,
+      "sent": 1500,
+      "sent_rate": 100,
+      "served_rate": 99.97,
+      "ok_2xx": 1500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 1500
+      },
+      "bytes_per_response": 24161,
+      "latency": {
+        "count": 1500,
+        "p50_ms": 10.355,
+        "p90_ms": 15.86,
+        "p99_ms": 25.952,
+        "p999_ms": 46.016,
+        "max_ms": 46.016,
+        "mean_ms": 11.063
+      },
+      "ok_latency": {
+        "count": 1500,
+        "p50_ms": 10.355,
+        "p90_ms": 15.86,
+        "p99_ms": 25.952,
+        "p999_ms": 46.016,
+        "max_ms": 46.016,
+        "mean_ms": 11.063
+      },
+      "send_lag_p99_ms": 2.703,
+      "send_lag_max_ms": 12.507,
+      "node_cpu_s": 12.82,
+      "node_cores": 0.85,
+      "req_per_cpu_s": 117,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 200,
+      "duration_s": 15,
+      "sent": 3000,
+      "sent_rate": 200,
+      "served_rate": 199.96,
+      "ok_2xx": 3000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 3000
+      },
+      "bytes_per_response": 25416,
+      "latency": {
+        "count": 3000,
+        "p50_ms": 8.454,
+        "p90_ms": 14.287,
+        "p99_ms": 24.51,
+        "p999_ms": 35.127,
+        "max_ms": 36.508,
+        "mean_ms": 8.994
+      },
+      "ok_latency": {
+        "count": 3000,
+        "p50_ms": 8.454,
+        "p90_ms": 14.287,
+        "p99_ms": 24.51,
+        "p999_ms": 35.127,
+        "max_ms": 36.508,
+        "mean_ms": 8.994
+      },
+      "send_lag_p99_ms": 2.392,
+      "send_lag_max_ms": 8.106,
+      "node_cpu_s": 18.01,
+      "node_cores": 1.2,
+      "req_per_cpu_s": 166.57,
+      "saturated": false
+    },
+    {
+      "index": 2,
+      "offered_rate": 400,
+      "duration_s": 15,
+      "sent": 6000,
+      "sent_rate": 400,
+      "served_rate": 293.9,
+      "ok_2xx": 4524,
+      "status_503": 1476,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 24.6,
+      "status": {
+        "200": 4524,
+        "503": 1476
+      },
+      "bytes_per_response": 18660,
+      "latency": {
+        "count": 6000,
+        "p50_ms": 402.653,
+        "p90_ms": 492.831,
+        "p99_ms": 629.146,
+        "p999_ms": 637.534,
+        "max_ms": 641.45,
+        "mean_ms": 314.739
+      },
+      "ok_latency": {
+        "count": 4524,
+        "p50_ms": 432.013,
+        "p90_ms": 501.219,
+        "p99_ms": 629.146,
+        "p999_ms": 641.45,
+        "max_ms": 641.45,
+        "mean_ms": 416.946
+      },
+      "send_lag_p99_ms": 3.195,
+      "send_lag_max_ms": 21.052,
+      "node_cpu_s": 25.26,
+      "node_cores": 1.64,
+      "req_per_cpu_s": 179.1,
+      "saturated": true,
+      "reason": "served 294/s \u003c 95 % of offered 400/s; errors 24.60 % \u003e 1.00 %"
+    }
+  ],
+  "max_sustained_rate": 200,
+  "max_sustained_served": 199.96,
+  "saturated_at": 400,
+  "stop_reason": "served 294/s \u003c 95 % of offered 400/s; errors 24.60 % \u003e 1.00 %"
+}

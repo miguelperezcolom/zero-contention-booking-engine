@@ -1,0 +1,27 @@
+--- Execution profile ---
+Total samples       : 53074
+
+          ns  percent  samples  top
+  ----------  -------  -------  ---
+  4716000000   44.43%    23580  io.mateu.zcbe.core.SearchEngine.searchHotel
+  1293400000   12.18%     6467  io.mateu.zcbe.core.Rules.weights
+   787200000    7.42%     3936  java.lang.Math.floorDiv
+   602800000    5.68%     3014  io.mateu.zcbe.core.Rules.restrictionsOk
+   502000000    4.73%     2510  io.mateu.zcbe.core.Rules.inventory
+   381600000    3.59%     1908  io.mateu.zcbe.core.Rules.occupancyFits
+   342600000    3.23%     1713  io.mateu.zcbe.core.Bits.anySet
+   324400000    3.06%     1622  io.mateu.zcbe.core.Rules.selling
+   316800000    2.98%     1584  io.mateu.zcbe.core.Rules.prepareOffers
+   205000000    1.93%     1025  io.mateu.zcbe.core.Rules.planSellable
+   163000000    1.54%      815  io.mateu.zcbe.core.Rules.nightOffsets
+   151600000    1.43%      758  io.mateu.zcbe.core.Rules.packageUnits
+   148200000    1.40%      741  io.mateu.zcbe.core.Rules.applyOffers
+   137400000    1.29%      687  io.mateu.zcbe.core.Rules.sum
+   126600000    1.19%      633  io.mateu.zcbe.core.Rules.apply
+   126200000    1.19%      631  io.mateu.zcbe.core.Rules.toCents
+    64200000    0.60%      321  io.mateu.zcbe.core.Rules.preparePackages
+    51800000    0.49%      259  io.mateu.zcbe.core.SearchResult.add
+    34000000    0.32%      170  io.mateu.zcbe.core.Rules.openDayIndex
+    32000000    0.30%      160  io.mateu.zcbe.core.Rules.packageOnNight
+    29400000    0.28%      147  io.mateu.zcbe.core.SearchEngine.search
+    18200000    0.17%       91  io.mateu.zcbe.bench.SearchBenchmark.search

@@ -1399,3 +1399,444 @@ against the Raspberry Pi, stays on the list). Nothing here is started.
 5. **Use this project for an EventConductor workshop.**
 6. **Add a JMeter chart.** To settle: the HTTP figures so far come from vegeta and the in-process
    ones from JMH, so this is either a new JMeter run or a chart of one of those.
+
+## 2026-12-05 · Model v3 · cost of v3 on v2-style requests · local-m3max (noisy)
+
+Question: does the v3 engine (branch `model-v3`, `3b2cd2c`, all six phases) answer v2-style
+requests (no client, promo, extras or mixed rooms) as fast as v2 (`main`, `4d7e2c3`)? Design target
+(model-v3.md §17): stay within the v2 per-hotel cost.
+
+Both `benchmarks.jar` built with `mvn clean install` (v2 in a worktree of `origin/main`), checked
+(the v3 jar holds `mixed`/`extraRooms` symbols, the v2 jar none). Same catalog
+(`DatasetSpec.benchmark`, the data generator did not change), `BenchMain article latency`,
+1 thread, Corretto 26.0.2, 2 forks × 5 × 2 s. **Laptop noisy**: load average 9–14 on 16 cores (other
+Maven builds and headless Chrome running), so runs were interleaved v2, v3, v2, v3 and the table
+uses the median (p50), which the noise moves least; absolute values are ~40 % above the quiet
+2026-11-29 figures (v2 100 hotels: 49 µs here vs 34 µs quiet). Raw: `docs/results/v3/latency-*`.
+
+| hotels | nights | occupancy | p50 v2 (run 1, 2) µs | p50 v3 (run 1, 2) µs | v3 vs v2 |
+|---:|---:|:--|---:|---:|---:|
+| 10 | 3 | A2 | 3.66, 3.75 | 4.58, 4.66 | +25 % |
+| 10 | 7 | A2 | 3.87, 3.92 | 5.00, 5.25 | +32 % |
+| 10 | 14 | A2 | 4.21, 4.37 | 5.58, 5.91 | +34 % |
+| 100 | 3 | A2 | 43.8, 49.0 | 54.2, 54.8 | +17 % |
+| 100 | 7 | A2 | 48.1, 49.6 | 58.8, 60.1 | +22 % |
+| 100 | 7 | A2C2 | 62.3, 67.7 | 71.2, 70.3 | +9 % |
+| 100 | 7 | A3 | 54.7, 57.4 | 64.9, 64.5 | +15 % |
+| 100 | 14 | A2 | 51.8, 52.6 | 61.4, 61.1 | +17 % |
+| 1000 | 3 | A2 | 730, 829 | 710, 924 | +5 % |
+| 1000 | 7 | A2 | 702, 678 | 907, 743 | +20 % |
+| 1000 | 14 | A2 | 939, 642 | 783, 724 | −5 % |
+
+**Reading.** v3 costs ~100–130 ns more per hotel in cache (10–100 hotels: +15–34 %); at 1000 hotels
+(memory-bound) the difference is inside the noise. The target "within the v2 per-hotel cost" is
+**not met** yet.
+
+**Where** (async-profiler, cpu, 100 hotels, 7 nights, A2; `docs/results/v3/profile-*`): new frames
+in v3 are `offerConditions` (4.5 %: ~20 v3 conditions per offer, checked for every offer even when
+the hotel's offers use none), `matchingLine` (3.6 %: the use lookup per (pool, room), where v2 read
+the room's line directly) and `lineInventory` (shares, fallbacks); `restrictionsOk` and
+`occupancyFits` also weigh more. Next: fast paths that keep v2-shaped data on v2 cost (a per-offer
+"has v3 conditions" flag, a direct line when a room has one line and no use mask), measured the
+same way.
+
+### Same day · first fast paths for v2-shaped data
+
+Two arrays derived when a snapshot is built or decoded (not serialized: the wire format and the
+ports' golden data do not change; `expected.csv` regenerated and byte-identical):
+- `offPlain[o]`: the offer has no v3 condition; `offerConditions` checks the v2 conditions first and
+  stops there for plain offers;
+- `poolRoomDirect[pool·rooms + room]`: the first line in matching order takes any occupancy, so
+  `matchingLine` returns it with one load instead of walking the uses.
+
+Interleaved v2 / v3 / v3+fast, ×2, JMH SampleTime 1 fork 5 × 2 s, 7 nights A2, load average up to
+23 (the three port agents were compiling): p50 µs
+
+| hotels | v2 | v3 | v3 + fast paths |
+|---:|---:|---:|---:|
+| 10 | 3.96, 4.00 | 5.12, 5.50 | 5.08, 5.33 |
+| 100 | 47.2, 50.7 | 60.5, 61.1 | 54.5, 54.7 |
+
+At 100 hotels the gap goes from +24 % to +11 %. At 10 hotels nothing changes (+30 %): a profile
+there (`docs/results/v3/profile-*-10h-*`) shows the inventory checks (`poolRoomLine`,
+`lineInventory`, `Bits.anySet`: ~18 % of samples vs ~8 % for v2's `inventory` + `anySet`) and
+`planSellable` (audience: 4.5 % vs 1.9 %). Part of it may be inlining: `searchHotel` grew and its
+callees are no longer inlined. Next suspects, not tried yet: per-line "has any free sale / on
+request" flags kept with the inventory (they change with inventory events), and a per-plan
+"audience is any" flag. Maintainability cost so far: two derived arrays (≈60 lines) and two early
+returns; the rules themselves are unchanged.
+
+### Same day · the same idea measured on another machine · local-i9-14900 (noisy)
+
+An equivalent implementation was written in parallel (an offer flag and a direct line when a
+(pool, room) has a single any-use line) and dropped for the one above; it was measured before that,
+on an i9-14900 (32 threads, Linux): JMH SampleTime, 1 thread pinned to 4 cores (`taskset`), 1 fork
+× 5 × 1 s, jars interleaved v2 → v3 → v3 + fast paths, twice; round 2's p50 (µs), round 1 ran
+while the ports were compiling.
+
+| hotels | nights | occupancy | v2 (`main`) | v3 | v3 + fast paths |
+|---:|---:|:--|---:|---:|---:|
+| 10 | 7 | A2 | 4.01 | 4.56 | 4.41 |
+| 10 | 7 | A2C2 | 4.54 | 5.51 | 5.30 |
+| 100 | 7 | A2 | 42.8 | 49.0 | 49.2 |
+| 100 | 7 | A2C2 | 58.9 | 65.5 | 65.1 |
+
+**Reading.** Here v3 is +14 % (10 hotels) and +11-15 % (100) above v2, and the fast paths win
+3-4 % at 10 hotels and nothing at 100: the two machines disagree on where the gain is, so the effect
+is within what noise moves; it needs quiet runs. On both, the §17 target is **not met**.
+
+### Same day · a third fast path, discarded
+
+Plan money without a call: `searchHotel` read the plan's exchange rate and VAT once per plan and
+skipped `Rules.netCents` / `Rules.vat` when the plan is in the hotel's currency with taxes included
+(the JIT does not inline either in v3). Golden identical. Interleaved ×3 (v2 / v3+fast /
+v3+fast+money), p50 µs: 10 hotels 3.96, 4.00, 3.83 / 5.62, 5.16, 4.95 / 5.74, 4.95, 4.87; 100 hotels
+52.7, 48.6, 45.2 / 62.5, 53.0, 54.7 / 62.5, 53.6, 53.2. No difference beyond the noise: reverted
+(not worth three conditionals in the hot loop). The office session measured the first two fast paths
+on its i9 (+3-4 % at 10 hotels, its own entry): both machines agree v3 is still 10-15 % above v2.
+
+## 2026-12-05 · Load suite · first run of `zcbe-load` · laptop → public demo (internet)
+
+`zcbe-load run --target https://zcbe.ec1.mateu.io --destination 1 --rates 10,25,50,100,200 --step 10s
+--warmup 5s` from the laptop on home Wi-Fi. RTT (one search, sequential) 125 ms median.
+
+| offered/s | served/s | 2xx | 429 | p50 ms | p99 ms |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 100 % | 0 | 122 | 191 |
+| 25 | 24.8 | 100 % | 0 | 123 | 179 |
+| 50 | 47.8 | 96.4 % | 3.6 % | 121 | 187 |
+
+Not a capacity figure: the public node limits each client to 20 requests/s (`-Dzcbe.rateLimit=20`,
+deploy/demo/search-node.yaml; the burst lets 25/s through), and latency is the network (p50 ≈ RTT).
+What it shows: the generator works end to end, and capacity on Hetzner must be measured from inside
+the cluster (a `zcbe-load` pod, rate limit off or the pod allow-listed) — which also fixes where the
+hosted service of the load suite has to run. Raw: `docs/results/load/2026-12-05-laptop-to-public-demo-d1.json`.
+Cluster access from the laptop failed (Cloudfleet token expired; renewing it needs the user's login).
+
+### Same day · fourth fast path: plain inventory lines
+
+Two more derived arrays, recomputed when the inventory changes (copy-on-write constructor,
+lines × words words scanned per inventory event): `lineSpecial[line]` (the line has a free-sale or
+on-request night somewhere in the horizon) and `roomStops[room]` (a stop-sale night somewhere).
+`lineInventory` and `poolRoomLine` skip their `Bits.anySet` calls when the flag is clear. Golden
+identical. Interleaved ×3, quieter laptop (load 8 → 4), p50 µs:
+
+| hotels | v2 | v3 + 2 fast paths | v3 + inventory flags |
+|---:|---:|---:|---:|
+| 10 | 3.75, 3.79, 3.92 | 4.74, 4.91, 4.79 (+26 %) | 4.37, 4.37, 4.37 (+14 %) |
+| 100 | 45.7, 45.3, 45.3 | 52.7, 52.1, 52.0 (+15 %) | 50.7, 52.5, 49.6 (+12 %) |
+
+Kept. v3 is now +12–14 % over v2 on v2-shaped requests (was +22–32 %).
+
+## 2026-12-05 · HTTP on Hetzner · v2 vs v3 search node, zcbe-load · hetzner-cx23 (dedicated node)
+
+Setup (`deploy/bench/http-cx23.yaml`): search node (`search-node.jar`, v2 = `main` 4d7e2c3, v3 =
+`v3-laptop` with the fast paths up to the inventory flags) on a freshly provisioned cx23 (2 shared
+vCPU Skylake, nbg1, nothing else but daemonsets), Temurin 25, `-Xms1g -Xmx1g -XX:+AlwaysPreTouch`,
+2 worker threads, queue 128, benchmark catalog (1,660 hotels), 20 s warm-up, no rate limit, no
+Kafka. Generator `zcbe-load` (open model, `load/`), 15 s per rate, 10 s warm-up, benchmark mix of
+destination 1 (100 hotels) and 2 (1000 hotels), in two places:
+- **cross-node**: another cx23 in nbg1 (idle, but shared with two small pods: the NodePool was at its
+  20-CPU limit, so only the node under test got a new node), through the cluster network (Cilium
+  VXLAN over Cloudfleet's node mesh; sequential RTT of one search 3–5 ms);
+- **loopback**: in the node's own pod (it shares the 2 vCPU with the node).
+Raw JSON: `docs/results/load/2026-12-05-hetzner/`.
+
+**Finding 1 — TCP_NODELAY.** First loopback run: p50 **42 ms at any rate**, even 100 req/s. The JDK
+`HttpServer` leaves Nagle on, writes headers and body separately, and on Linux the second segment
+waits for the client's delayed ACK (~40 ms). macOS loopback never showed it (laptop runs). The Rust
+and C nodes set TCP_NODELAY; the Java node did not. With `-Dsun.net.httpserver.nodelay=true`: p50
+42 → 1.4 ms at 1,000 req/s. Cross-node p50 did not change (3.3 ms). **Fixed in code**: `SearchNode`
+and `Router` now set the property at start-up unless given. The public demo node runs the old image
+and may pay this on some paths: to check when it is redeployed.
+
+**Finding 2 — on this box HTTP, not the engine, is the limit.** All with nodelay:
+
+| path | destination | v2 max sustained (p50 / p99 there) | v3 max sustained (p50 / p99 there) |
+|---|---|---|---|
+| loopback | 100 hotels | 2,000/s (1.45 / 25 ms); 3,000 → 2 % 503 | 2,000/s (1.24 / 21 ms); 3,000 → 1.3 % 503 |
+| loopback | 1000 hotels | ≥ 1,000/s (1.92 / 13.5 ms), ladder ended | ≥ 1,000/s (1.92 / 15.6 ms), ladder ended |
+| cross-node | 100 hotels | ~1,000/s (8.5 / 171 ms); 1,500 collapses | ~1,000/s (7.3 / 210 ms); 1,500 collapses |
+| cross-node | 1000 hotels | ~800/s (43 / 1,795 ms, 0.3 % 503) | ~800/s (10.6 / 85 ms) |
+
+v2 and v3 are indistinguishable over HTTP: the 10–15 % in-process gap (a few µs per search) is
+lost in a request that costs ~1–2 ms of HTTP, JSON and kernel on a shared 2-vCPU box. During a
+1,200 req/s cross-node step the node spent 32 % in the kernel and 14 % in softirq against ~36 %
+in the two search threads: per-request network cost of the overlay. Odd but consistent: the
+1000-hotel destination is not much below the 100-hotel one cross-node, because both are bound by
+requests per second through the network, not by search work.
+
+**Failed attempts, for the record.**
+- First cross-node ladder started cold at 1,000 req/s: hundreds of timeouts and p50 461 ms (a
+  connection storm before the keep-alive pool fills). Ladders now start at 250 req/s.
+- A diagnostic run overlapped another (two generators at once): discarded.
+
+Cleanup: namespace `zcbe-bench` deleted (the autoscaler reclaims the extra node).
+
+## 2026-12-05 · Public demo · search node 0.1.6 (TCP_NODELAY) · hetzner demo node
+
+Redeployed `miguelperezcolom/zcbe-search-node:0.1.6` (multi-arch): `main` plus only the TCP_NODELAY
+change (branch `demo-nodelay`; the demo stays on the v2 engine, the write side and the browser demo
+are v2). Same 10 req/s (under the per-client limit), destination 1, 20 s:
+
+| from | 0.1.5 p50 / p99 | 0.1.6 p50 / p99 |
+|---|---|---|
+| a pod in `zcbe-demo` (cluster network, other node) | 3.93 / 9.4 ms | 4.95 / 12.0 ms (JIT still warming), then 4.16 / 12.5 ms |
+| laptop over the internet (ingress) | 120.6 / 185.6 ms (RTT 124 ms) | 102.8–104.9 / 190–197 ms (RTT 105 ms) |
+
+No measurable change: the demo never paid the 40 ms, because its clients are on other hosts (the
+ingress, other pods) and the cross-node runs on the bench node did not pay it either; the delayed
+ACK bit on loopback only. The internet p50 fell by as much as the RTT did (route, not the node). The
+fix stays: it removes the trap for any client on the same host (sidecars, a load generator next to
+the node, the Pi tests with the generator on the Pi).
+
+## 2026-12-05 · Ports · Rust lost its lead with v3 · local-m3max (busy: load 18–21, IntelliJ indexing)
+
+Prompted by the Hetzner HTTP runs (below): the Rust node did not beat the Java node. In process,
+`ports/rust/bench.sh` (target-cpu=native), interleaved, p50 µs, 7 nights, A2:
+
+| build (golden data) | 10 hotels | 100 hotels | 1000 hotels |
+|---|---|---|---|
+| Rust v2 (`main`, its golden) | 2.54 / 2.54 / 2.58 | 24.7 / 24.4 / 24.4 | 396 / 402 / 415 |
+| Rust v3 (`model-v3`) | 4.08 / 4.04 / 4.08 | 36.0 / 35.6 / 36.2 | 608 / 592 / 625 |
+| + Java's four fast paths | 3.96 / 3.92 / 3.92 | 35.1 / 34.6 / 34.6 | 593 / 645 / 569 |
+| + `#[inline(always)]` on 8 hot rules | **3.67 / 3.71 / 3.67** | 32.4 / 33.4 / 36.9 | 551 / 578 / 625 |
+| Java v3 (JMH, same hour, golden-sized catalog) | 4.50 | 37.4 | 626 |
+
+- Rust v3 was **+58 %** over Rust v2 (Java: +12 %): Rust went from 1.4× Java to ~1.1×.
+- Why, from `sample` profiles: in v2 LLVM inlined every rule into `engine::search` (all samples in
+  `search`); in v3 `search` grew and `weights`, `selling`, `line_inventory`, `restrictions_ok`,
+  `pool_room_line`, `plan_sellable` became calls (25 % of samples outside `search`). Forcing them
+  inline: −7 % at 10 hotels. The four Java fast paths (plain offers, direct line, free-sale/on-request
+  and stop-sale flags): −3 %. Both kept (golden tests pass). Still +42 % over Rust v2.
+- Not explained yet: the rest of the gap. The port follows Java line by line; the v3 golden catalog
+  is not the v2 one (the generator adds v3 features), so part is more work per hotel, as in Java.
+
+## 2026-12-05 · HTTP on Hetzner · Rust node vs Java node, same catalog · hetzner-cx23 (EPYC-Rome this time)
+
+Same pods as the morning (`deploy/bench/http-cx23.yaml`), now with the generator on a node of its
+own (NodePool limit raised to 24 CPU). Both nodes on the same cx23 (this one an **AMD EPYC-Rome**,
+the morning's a Skylake), 2 search threads, queue 128, the golden catalog (10/100/1000 hotels; Java
+with `-Dzcbe.hotels=10,100,1000`, Rust reading `ports/golden`). Rust built on a `rust:1-bookworm`
+pod (generic x86-64; cross-building under qemu on the Mac segfaults). Raw:
+`docs/results/load/2026-12-05-hetzner-rust-java/`.
+
+**Cross-node is unusable between this pair of nodes**: one search round trip 5–10 ms (loopback
+0.4 ms; morning pair 3 ms). Java saturated at 500/s (100 hotels) and 100–200/s (1000 hotels), Rust
+at 500/s and 200/s: the overlay path between these two fresh nodes, not the nodes. So the
+comparison is on **loopback** (generator on the same 2 vCPU, equally for both):
+
+| node | 100 hotels | 1000 hotels: max sustained (p50 / p99 at 500/s) |
+|---|---|---|
+| Java v3 | ≥ 4,000/s (ladder end; p99 15 ms at 4,000) | 600/s (—; 400/s: 3.9 / 17.8 ms) |
+| Rust v3 (`model-v3`) | ≥ 4,000/s (p99 12.6 ms at 4,000) | 600/s ×2 runs (5.05 / 48.2 and 3.90 / 29.1 ms) |
+| Rust v3 + fast paths + inline | — | **700/s ×2 runs** (4.19 / 26.0 and 3.80 / 21.4 ms) |
+
+Reading: at 100 hotels both outrun a 2-vCPU box's HTTP stack (≥ 4,000/s with the generator
+sharing the CPU); at 1000 hotels the engine is the limit and Rust with today's changes gives
++17 % over Java. For the public demo (behind the ingress and the cluster network, 20 req/s per
+client) the network will bind long before either engine.
+
+## 2026-12-05 · Requests per CPU-second · Java and Rust nodes · hetzner-cx23 (Skylake) and local-m3max
+
+New: nodes answer `GET /v2/admin/cpu` (process CPU time) and `zcbe-load` reports, per step, the
+node's cores busy and its **2xx answers per CPU-second** (load/README.md, "Requests per
+CPU-second"). Comparable across machines and engines, without saturating the node and without the
+generator's CPU. Golden-sized catalog (10/100/1000 hotels), the load mix (all nights and
+occupancies of the benchmark mix, heavier than JMH's 7 nights A2). Raw:
+`docs/results/load/2026-12-05-hetzner-cpu/`.
+
+| node, machine | 100 hotels: req/CPU-s (cores busy) | 1000 hotels: req/CPU-s (cores busy) |
+|---|---|---|
+| Java, cx23 Skylake, loopback | 683 (0.73) · 1,136 (0.88) · 1,678 (1.18, 2,000/s) | 143 (0.70) · 151 (1.32) · 196 (1.64, saturated) |
+| Java, cx23 Skylake, from another node | 721 (0.35) · 984 (0.51) | 141 (0.71) · 157 (1.27) |
+| Rust, cx23 Skylake, loopback | 1,087 (0.46) · 1,295 (0.77) · 1,937 (1.03, 2,000/s) | 117 (0.85) · 167 (1.20) · 179 (1.64, saturated) |
+| Rust, cx23 Skylake, from another node | 817 (0.31) · 1,244 (0.40) | 130 (0.77) · 167 (1.20) |
+| Java, M3 Max (laptop, busy), loopback | — | 483 (0.41) · 613 (0.65) |
+
+Reading:
+- The figure grows with load: fixed per-second costs (GC, JIT, timers, the event loop) spread over
+  more requests. Compare at similar cores busy, ideally near saturation.
+- 100 hotels: Rust ~1.2–1.6× Java per CPU-second. 1000 hotels: **equal** on this Skylake (memory
+  bound: ~55 MB per destination against a small shared L3), ~6 ms of CPU per request, about 4× the
+  M3 (~1.6 ms).
+- The load mix costs more than JMH's 7-night A2 case (M3: 1.6 ms of CPU per HTTP request at 1000
+  hotels against 0.63 ms per JMH search). The Java profile under HTTP load is almost all engine
+  (searchHotel, restrictionsOk, weights, inventory); the HTTP stack is a few %.
+
+## 2026-12-05 · Engine · two attempts discarded · local-m3max (very busy: load 10–46, Docker at 690 %)
+
+- **No-winner skip of the lower-bound pricing** (while a hotel has no winner yet, `selling`,
+  `netCents` and `vat` of the bounds cannot prune: skip them). Golden identical in Java and Rust.
+  Rust 10 h 3.67–3.75 vs 3.71–3.88 µs, 1000 h worse in all three rounds (668–736 vs 609–701);
+  Java noise of ±40 % at 1000 h. Reverted in both: no evidence of a gain.
+- **Function-level v2 vs v3 profile of the Rust port** (every rule `#[inline(never)]` in both
+  builds, same 8 s sample): what v3 adds is spread out — the bound pricing chain (`net_cents`,
+  `selling`, `vat`: ~1,150 samples against ~1,000 for `selling`+`to_cents` in v2), `price_classes`,
+  `pool_room_line`, `offer_conditions`, `package_on_night`; v2 and v3 golden catalogs are the same
+  size (+2 %). No single culprit.
+- The laptop is too loaded for sub-10 % comparisons right now. Next: data compactness for the
+  1000-hotel case (memory bound on cloud CPUs), measured with req/CPU-s on Hetzner.
+
+## 2026-12-05 · Engine · data layout for 1000-hotel destinations · hetzner-cx23 (Skylake, dedicated pod)
+
+Measured where it matters: JMH on the bench pod (`SearchBenchmark.search`, 7 nights A2, golden-sized
+catalog) and requests per CPU-second over HTTP with the full load mix (zcbe-load, 1000 hotels,
+150 req/s for 30 s, loopback), alternating builds, three rounds. Every variant golden-identical.
+
+Where a hotel's bytes are (golden catalog, 1000-hotel destination, 62.6 KB per hotel): `cal` 52 %
+(plan × room × day: tariff and restriction indexes), `hdr` 35 % (tariff tables, headers, bounds),
+`allotment` 9 %, `bits` 2 %.
+
+Per hotel the Skylake is ~4.3× the M3 at 10 and 100 hotels (CPU), but at 1000 hotels it costs
+3.8–4.3 µs per hotel against 1.6 (M3: 0.63 against 0.37): memory. JFR under HTTP load: `searchHotel`
+46 %, `restrictionsOk` 11 %, `classify` 7.7 % (0.2 % on the M3: it is the first touch of each
+hotel and takes its misses), `lineInventory` 7.4 %.
+
+| variant (derived arrays, wire format unchanged) | JMH 1000 h p50 ms (3 rounds) | HTTP req/CPU-s |
+|---|---|---|
+| base | 3.83 / 4.25 / 4.24 · 4.32 / 4.22 / 4.10 · 4.15 / 5.28 / 4.30 | 140 / 133 / 134 |
+| `cal` day-major (a stay's nights for every plan×room contiguous) | 4.33 / 4.48 / 4.26 (worse) | — |
+| + price bounds block-major (one block of a plan in 2–4 lines, not one per room×board) | 3.60 / 3.97 / 3.90 | — |
+| bounds only | 5.01 / 3.91 / 4.16 | — |
+| bounds + `allotment` day-major | 4.15 / 3.88 / 3.84 (≈ −10 %) | 143 / 135 / 132 (= base) |
+
+Discarded: the JMH gain (7-night A2 only) does not show in the full mix over HTTP, and the copies
+cost +11 KB per hotel. Lesson: the misses are not in the big arrays' layout but in the number of
+distinct objects a hotel search touches (the snapshot object, ~80 separate arrays: bands, masks,
+bits, offers, packages, markups…), each a cold line on a 1000-hotel destination.
+
+**Warm-ahead reads** (while hotel k is searched, read the snapshot object of hotel k+2 and one word
+of each array hotel k+1 starts with: independent misses that overlap; a software prefetch, Java has
+none). HTTP req/CPU-s, 1000 hotels: base 125 / 132 / 135, warm 137 / 137 / 128 (+2.5 % on average,
+inside the ±5 % of a shared vCPU). Golden-identical; reverted for lack of evidence.
+
+Where this leaves the 1000-hotel case: ~7 ms of CPU per request of the full mix on a cx23 Skylake
+(~130–140 req/CPU-s), ~1.6 ms on the M3. A real gain needs fewer distinct objects per hotel (one
+contiguous block with the hot data of a hotel: header, bands, masks, bits, offers, packages,
+markups), which touches every reader in the engine and the four ports' snapshot layout: a project,
+not a tweak. Not started.
+
+## 2026-12-05 · Engine · where a 1000-hotel search spends its misses (before a "contiguous block per hotel") · hetzner-cx23 EPYC-Rome
+
+Before packing each hotel's ~80 small arrays into one block, a diagnostic: `searchHotel` cut after each
+phase (temporary `-Dzcbe.phase`), JMH 7 nights A2, two rounds, per hotel of the destination:
+
+| phase reached | 100 hotels | 1000 hotels |
+|---|---|---|
+| open days + age classes | 0.01 µs | 0.014 µs |
+| + occupancy and house inventory (lines, allotment, bits) | 0.15 | 0.33–0.39 |
+| + offers and packages prepared | 0.20 | 0.51–0.55 |
+| full search (pricing loop) | 1.03 | 3.37–3.60 |
+
+Work per hotel that reaches pricing (golden-sized catalog, counted locally, 7 nights A2, 1000 hotels):
+1.9 plans, 8.0 room checks, 6.2 (room, board) bounds, 4.25 (room, board) priced, all to the end.
+
+Reading: the small arrays a block would merge cost at most ~0.3 µs of the ~2.5 µs that the 1000-hotel
+destination adds per hotel (≈13 %), an upper bound. The rest is the pricing loop, whose data is
+already in two arrays (`hdr`: plan headers, rooms, bounds, tariff tables; `cal`): what costs is the
+number of distinct lines read inside them (bounds [room][board][block] put each (room, board) on its
+own line; one `cal` line per (plan, room); tariff rows). The block per hotel was not started.
+
+## 2026-12-05 · HTTP · the Raspberry Pi 1 serving real requests over the LAN (pending item of 2026-12-01)
+
+`search-node` now compiles for Java 11 (switch rules and a pattern `instanceof` rewritten; the
+router's virtual threads looked up by reflection, a cached pool on Java 11), built with
+`mvn -Ppi,server package -pl search-node -am` (class files version 55, verified). Pi 1 Model B
+(ARMv6 700 MHz, 1 core, Zulu 11 Client VM), `-Xms256m -Xmx256m -Dzcbe.hotels=10,100
+-Dzcbe.threads=1 -Dzcbe.queue=64`; catalog of 110 hotels generated on the Pi in 121 s. zcbe-load on
+the laptop over Wi-Fi (RTT 58–98 ms with one search), destination 1 (100 hotels), the full v3 request
+mix, 30 s per step. Files: `docs/results/load/2026-12-05-pi-http/`.
+
+| offered/s | served/s | p50 ms | p99 ms | node cores | req/CPU-s |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 10 | 26.9 | 48.5 | 0.26 | 38 |
+| 20 | 20 | 24.5 | 55.6 | 0.48 | 42 |
+| 40 | 38 | 165.7 | 1,745 | 0.95 | 40 |
+| 60 | 42 (26.6 % 503) | 1,460 | 1,678 | 0.98 | 43 — saturated |
+
+**The Pi serves ~40 requests/s over HTTP** (100 hotels, full mix, JSON responses of ~15 KB),
+≈ 25 ms of CPU per request. The "~130 searches per second" of the article and README comes from
+JMH in process (model v2, 7 nights A2 only, no HTTP, no JSON); with model v3, the full mix and the
+HTTP stack the real figure is about a third. Per the 2026-12-01 plan the headline should be reworded
+(in-process capacity) or replaced by this figure; that change to the published article is the
+user's call: not done.
+
+## 2026-12-05 · Correctness · an oracle for the fast path, differential tests, mutation testing — and a bug
+
+The user's position: the hot path may stop being maintainable by a person ("ese código es
+inmantenible por un humano") as long as an automatic net keeps it right ("con una cobertura
+perfecta para asegurarnos de que no lo rompes"). The net, built today:
+
+1. **Oracle** (`engine-core/src/test/.../ReferenceRules`, `ReferenceValuator`, `ReferenceSearch`):
+   frozen copies of `Rules` and `Valuator` without the fast path's derived shortcut arrays
+   (`lineSpecial`, `roomStops`, `poolRoomDirect`, `offPlain`), plus a search with no pruning and
+   no memo: every (plan, room, board) valued one by one; mixed occupancies by enumerating every
+   assignment of room types and checking the inventory together. Tie rules written out. It reads
+   only the canonical arrays (the ones on the wire) and changes only when the model changes.
+2. **Differential test** (`FastPathAgainstOracleTest`): 200 random catalogs (1-10 hotels in a
+   destination plus another destination shuffled in), 24 requests each searched twice (stale
+   scratch), on the built snapshots, after random inventory updates (copy-on-write path) and after
+   a wire round trip (decode path); every field of every result, the returned count, and the full
+   valuation of every option (nights, units, offers, packages, points, markup, taxes) must be
+   equal. The memo stamp is made to wrap. Generator (`RandomHotels`, now in engine-core main):
+   every feature (audiences, markets, sell windows to the minute, all restriction kinds, pools with
+   uses and fallbacks, shares of the house, free sale / on request, stop sales, tourist tax,
+   cancellation, packages with rhythms and extras, offers of every effect and condition), horizons
+   of 60 and 180 days, stays across the edges and up to 14 nights, lead 0 and negative, 5-7 adults,
+   flat-price hotels (ties), one unit per line (collisions). 28,800 searches, ~21,000 options and
+   ~27,000 valuations compared, in 0.6 s.
+3. **Mutation testing** (PIT 1.16.1, `mvn -Pmutation -pl engine-core test-compile
+   org.pitest:pitest-maven:mutationCoverage`, ~2 min): small bugs planted in `SearchEngine` and
+   `Rules`. Score of the oracle test alone, as it grew: first version 849 / 1,124 killed (76 %),
+   richer generator 970 (86 %), with edges, ties and valuations **1,027 / 1,122 (91.5 %), 0
+   without coverage**. The 94 survivors, read one by one: almost all *equivalent* (looser pruning
+   bounds only cost speed; `o + 0` offsets; comparisons with values that cannot occur, e.g. ≥ 8
+   adults in an occupancy bit; a loop that goes one past and hits a range check; markup limits at
+   equality). Real but rare, still open: child-band ordering with position-dependent factors,
+   lead exactly equal to max advance, fallback chains longer than 4 hops, the memo stamp wrapping
+   onto a different hotel, the bookkeeping of lines released in 3-room mixed searches.
+   `Rules.inventory` (no caller) was deleted.
+
+**The bug it found.** Fast path vs oracle, on a flat-price hotel: three boards at the same price,
+the oracle returns board 0 (the tie rule), the fast path board 1. Cause: the lower bound used to
+prune options with offers was not always a lower bound. `apply` rounds each night's percentage
+discount half up, while the bound applies the percentage to the total and truncates; free nights
+truncated their share (`free × BP / window`). The bound could end a few 10⁻⁴ cents above the true
+price and skip an option that ties, or one cheaper by less than that, which would return a dearer
+price by up to a cent. Fix (Java, Go, Rust, C): free-night share rounded up, and one unit
+(10⁻⁴ cent) per night and eligible offer of slack in `boundFixed`. The old golden data never
+reached the case (expected.csv unchanged by the fix), so:
+
+4. **Golden data gets a random section** (`GoldenExport`: 110 `RandomHotels` hotels, 2,000
+   requests, destinations 900/901, after the edge cases; the 212,349 lines before stay
+   byte-identical; 235,076 in all). With the fix reverted, 81 lines of the new section change;
+   Go without the fix fails on them, with it passes; Rust and C pass (3,169/3,169 requests). The
+   ports are now checked on the scenarios the oracle certifies.
+
+Also: `search-node` builds for Java 11 (the Pi), see the Pi entry. `RouterTest.valuationsFollowTheHotel`
+failed once in a full build with a non-HTTP answer from another local service on the port it uses
+(a database driver's version message): pre-existing flakiness, passed 3/3 when rerun.
+
+## 2026-12-05 · Public demo · switched to model v3 (backoffice 0.2.0, search node 0.2.0, wasm v3)
+
+At the user's request the public demo now runs model v3 (it was `main` = v2 plus TCP_NODELAY), which
+also brings the offer-bound fix of the entry above. Images built from `model-v3` (`e5f9baa`, full
+suite green), multi-arch: `miguelperezcolom/zcbe-backoffice:0.2.0`, `miguelperezcolom/zcbe-search-node:0.2.0`.
+
+- **Write side**: backoffice 0.2.0 applied migration V6 (contract v3) on start. Then `demo-reset` by
+  hand (`job demo-reset-v3`): 1660 hotels re-seeded in 474 s (v2: ~2 min; the v3 seed writes the new
+  terms) and republished in 192 s, every snapshot with a newer version in the v3 wire format.
+  The startup republish thread (`republish-on-startup`) was still running when the reset deleted the
+  contracts and died with `unknown hotel 105`: a race of the manual reset with the startup bootstrap,
+  harmless here (the reset republishes everything), but the startup thread should not run into a reset.
+- **Search node** 0.2.0: bootstrapped 1660 hotels from 3441 records in 8.9 s, **1676 rejected**: the
+  v2 snapshots still in the compacted topics (not yet compacted away), which the v3 codec refuses;
+  each has a newer v3 record. Warm-up 2176 searches in 5.3 s.
+- **Checks through the Netlify proxy**: destinations, availability on 10/100/1000-hotel destinations
+  (100 hotels: 0.48 ms compute), valuation, a TEST prebook + release; the site's search page in a
+  browser (100 hotels in 5.15 ms of compute on the first visit, cold).
+- **Browser demo** (`/try-in-your-browser`): the wasm package rebuilt from the v3 Rust port and the v3
+  golden bundle of destination 1 (wasm golden 300/300), site redeployed. Fixed on the way: the Rust
+  API wrote the hotel's *position* in the catalog in `rateId` (`h24` for hotel 34; also in v2), the Java
+  node writes the hotel id; nothing parses it in Rust, so it was only visible. Rust golden 3169/3169.

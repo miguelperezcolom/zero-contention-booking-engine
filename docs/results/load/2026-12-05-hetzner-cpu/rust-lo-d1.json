@@ -1,0 +1,166 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "node",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5"
+  },
+  "target": "http://127.0.0.1:8080",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T15:23:34.258727398Z",
+  "duration_s": 50.014809957,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://127.0.0.1:8080/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 0.634,
+    "median_ms": 0.913,
+    "max_ms": 1.654
+  },
+  "node": {
+    "url": "http://127.0.0.1:8080/v2/admin/cpu",
+    "cpus": 2,
+    "cpu_model": "Intel Xeon Processor (Skylake, IBRS, no TSX)",
+    "engine": "rust"
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 500,
+      "duration_s": 15,
+      "sent": 7500,
+      "sent_rate": 500,
+      "served_rate": 500,
+      "ok_2xx": 7500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 7500
+      },
+      "bytes_per_response": 18939,
+      "latency": {
+        "count": 7500,
+        "p50_ms": 1.843,
+        "p90_ms": 3.162,
+        "p99_ms": 7.733,
+        "p999_ms": 13.304,
+        "max_ms": 23.966,
+        "mean_ms": 2.096
+      },
+      "ok_latency": {
+        "count": 7500,
+        "p50_ms": 1.843,
+        "p90_ms": 3.162,
+        "p99_ms": 7.733,
+        "p999_ms": 13.304,
+        "max_ms": 23.966,
+        "mean_ms": 2.096
+      },
+      "send_lag_p99_ms": 1.704,
+      "send_lag_max_ms": 10.403,
+      "node_cpu_s": 6.9,
+      "node_cores": 0.46,
+      "req_per_cpu_s": 1086.96,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 1000,
+      "duration_s": 15,
+      "sent": 15000,
+      "sent_rate": 1000,
+      "served_rate": 999.84,
+      "ok_2xx": 15000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 15000
+      },
+      "bytes_per_response": 18729,
+      "latency": {
+        "count": 15000,
+        "p50_ms": 1.851,
+        "p90_ms": 4.424,
+        "p99_ms": 13.042,
+        "p999_ms": 36.7,
+        "max_ms": 51.425,
+        "mean_ms": 2.552
+      },
+      "ok_latency": {
+        "count": 15000,
+        "p50_ms": 1.851,
+        "p90_ms": 4.424,
+        "p99_ms": 13.042,
+        "p999_ms": 36.7,
+        "max_ms": 51.425,
+        "mean_ms": 2.552
+      },
+      "send_lag_p99_ms": 2.523,
+      "send_lag_max_ms": 11.539,
+      "node_cpu_s": 11.58,
+      "node_cores": 0.77,
+      "req_per_cpu_s": 1295.34,
+      "saturated": false
+    },
+    {
+      "index": 2,
+      "offered_rate": 2000,
+      "duration_s": 15,
+      "sent": 30000,
+      "sent_rate": 2000,
+      "served_rate": 1999.9,
+      "ok_2xx": 30000,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 30000
+      },
+      "bytes_per_response": 18729,
+      "latency": {
+        "count": 30000,
+        "p50_ms": 1.933,
+        "p90_ms": 8.454,
+        "p99_ms": 32.506,
+        "p999_ms": 51.118,
+        "max_ms": 64.337,
+        "mean_ms": 3.928
+      },
+      "ok_latency": {
+        "count": 30000,
+        "p50_ms": 1.933,
+        "p90_ms": 8.454,
+        "p99_ms": 32.506,
+        "p999_ms": 51.118,
+        "max_ms": 64.337,
+        "mean_ms": 3.928
+      },
+      "send_lag_p99_ms": 4.424,
+      "send_lag_max_ms": 22.763,
+      "node_cpu_s": 15.49,
+      "node_cores": 1.03,
+      "req_per_cpu_s": 1936.73,
+      "saturated": false
+    }
+  ],
+  "max_sustained_rate": 2000,
+  "max_sustained_served": 1999.9,
+  "stop_reason": "ladder finished without saturation"
+}

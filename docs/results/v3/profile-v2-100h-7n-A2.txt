@@ -1,0 +1,30 @@
+--- Execution profile ---
+Total samples       : 908
+
+          ns  percent  samples  top
+  ----------  -------  -------  ---
+  4330000000   47.69%      433  io.mateu.zcbe.core.SearchEngine.searchHotel
+  1080000000   11.89%      108  io.mateu.zcbe.core.Rules.weights
+   600000000    6.61%       60  io.mateu.zcbe.core.Rules.inventory
+   450000000    4.96%       45  io.mateu.zcbe.core.Bits.anySet
+   430000000    4.74%       43  java.lang.Math.floorDiv
+   390000000    4.30%       39  io.mateu.zcbe.core.Rules.restrictionsOk
+   350000000    3.85%       35  io.mateu.zcbe.core.Rules.prepareOffers
+   200000000    2.20%       20  io.mateu.zcbe.core.Rules.apply
+   170000000    1.87%       17  io.mateu.zcbe.core.Rules.occupancyFits
+   170000000    1.87%       17  io.mateu.zcbe.core.Rules.planSellable
+   160000000    1.76%       16  io.mateu.zcbe.core.Rules.packageUnits
+   160000000    1.76%       16  io.mateu.zcbe.core.Rules.selling
+   120000000    1.32%       12  io.mateu.zcbe.core.Rules.nightOffsets
+   110000000    1.21%       11  io.mateu.zcbe.core.Rules.applyOffers
+    90000000    0.99%        9  io.mateu.zcbe.core.Rules.sum
+    80000000    0.88%        8  io.mateu.zcbe.core.Rules.toCents
+    40000000    0.44%        4  io.mateu.zcbe.core.Rules.preparePackages
+    30000000    0.33%        3  io.mateu.zcbe.core.SearchResult.add
+    30000000    0.33%        3  io.mateu.zcbe.core.Rules.packageOnNight
+    10000000    0.11%        1  Node_Backward_Iterator::next
+    10000000    0.11%        1  io.mateu.zcbe.core.Rules.openDayIndex
+    10000000    0.11%        1  __psynch_cvwait
+    10000000    0.11%        1  TypeInstPtr::hash
+    10000000    0.11%        1  Type::hashcons
+    10000000    0.11%        1  java.io.ObjectOutputStream$HandleTable.growSpine
