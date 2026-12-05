@@ -207,12 +207,13 @@ public final class SearchNode {
         server.createContext("/v2/hotel/valuation", ex -> handle(ex, Route.VALUATION));
         server.createContext("/v2/destinations", ex -> handle(ex, Route.DESTINATIONS));
         server.createContext("/v2/admin/status", ex -> handle(ex, Route.STATUS));
+        server.createContext("/v2/admin/cpu", ex -> handle(ex, Route.CPU));
         server.createContext("/v2/admin/hotel", ex -> handle(ex, Route.HOTEL));
         server.start();
         return server;
     }
 
-    enum Route { AVAILABLE, VALUATION, DESTINATIONS, STATUS, HOTEL }
+    enum Route { AVAILABLE, VALUATION, DESTINATIONS, STATUS, HOTEL, CPU }
 
     private static final byte[] RATE_LIMITED = "{\"error\":\"too many requests, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -258,6 +259,7 @@ public final class SearchNode {
                 case DESTINATIONS -> destinations(w);
                 case STATUS -> status(w);
                 case HOTEL -> hotel(w);
+                case CPU -> cpu(w);
             }
         } catch (ApiException e) {
             status = e.status;
@@ -497,6 +499,19 @@ public final class SearchNode {
     }
 
     /** Readiness, catalog size and, when fed by events, feed counters and visibility latency (µs). */
+    /**
+     * CPU time used by this process so far (every thread: search, HTTP, GC, JIT), for the load
+     * generator's requests per CPU-second (load/README.md). Cheap: no search, no catalog.
+     */
+    private void cpu(Worker w) {
+        w.json.reset().beginObject()
+                .name(F_CPU_NANOS).value(CpuInfo.processCpuNanos())
+                .name(F_CPUS).value(Runtime.getRuntime().availableProcessors())
+                .name(F_CPU_MODEL).asciiValue(CpuInfo.MODEL)
+                .name(F_ENGINE).asciiValue("java " + Runtime.version().feature())
+                .endObject();
+    }
+
     private void status(Worker w) {
         Catalog cat = catalog.get();
         JsonWriter j = w.json.reset().beginObject()
@@ -749,6 +764,10 @@ public final class SearchNode {
     private static final byte[] F_DAYS = JsonWriter.field("days");
     private static final byte[] F_BASIS = JsonWriter.field("basis");
     private static final byte[] F_READY = JsonWriter.field("ready");
+    private static final byte[] F_CPU_NANOS = JsonWriter.field("cpuNanos");
+    private static final byte[] F_CPUS = JsonWriter.field("cpus");
+    private static final byte[] F_CPU_MODEL = JsonWriter.field("cpuModel");
+    private static final byte[] F_ENGINE = JsonWriter.field("engine");
     private static final byte[] F_FEED = JsonWriter.field("feed");
     private static final byte[] F_SNAPSHOTS = JsonWriter.field("snapshots");
     private static final byte[] F_INVENTORIES = JsonWriter.field("inventories");

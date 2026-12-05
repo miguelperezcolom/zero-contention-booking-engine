@@ -20,6 +20,7 @@ type Result struct {
 	TimeoutMs          float64   `json:"timeout_ms"`
 	Criteria           Criteria  `json:"criteria"`
 	RTT                RTT       `json:"rtt"`
+	Node               *Node     `json:"node,omitempty"` // from its CPU endpoint, if it has one
 	Steps              []Step    `json:"steps"`
 	MaxSustainedRate   int       `json:"max_sustained_rate"`   // highest offered rate that did not saturate
 	MaxSustainedServed float64   `json:"max_sustained_served"` // its served (2xx) rate
@@ -80,8 +81,13 @@ type Step struct {
 	OKLatency        Latency          `json:"ok_latency"` // 2xx only
 	SendLagP99Ms     float64          `json:"send_lag_p99_ms"`
 	SendLagMaxMs     float64          `json:"send_lag_max_ms"`
-	Saturated        bool             `json:"saturated"`
-	Reason           string           `json:"reason,omitempty"`
+	// node CPU over the step (its CPU endpoint read at the step's start and end, stragglers included):
+	// CPU-seconds used, cores busy on average, and 2xx answers per CPU-second of the node's process
+	NodeCPUSeconds  float64 `json:"node_cpu_s,omitempty"`
+	NodeCores       float64 `json:"node_cores,omitempty"`
+	ReqPerCPUSecond float64 `json:"req_per_cpu_s,omitempty"`
+	Saturated       bool    `json:"saturated"`
+	Reason          string  `json:"reason,omitempty"`
 }
 
 // Tick is the per-second line of --live and of the hosted mode's event stream.
@@ -140,8 +146,15 @@ func (r *Result) Markdown(w io.Writer) {
 		fmt.Fprintf(w, "RTT (%d sequential requests, %s): min %.3f / median %.3f / max %.3f ms\n\n",
 			r.RTT.Samples, what, r.RTT.MinMs, r.RTT.MedianMs, r.RTT.MaxMs)
 	}
-	fmt.Fprintln(w, "| offered/s | sent/s | served/s | 2xx | 503 | other | timeouts | p50 ms | p90 ms | p99 ms | p99.9 ms | max ms | KB/resp | |")
-	fmt.Fprintln(w, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+	cpu := r.Node != nil
+	if cpu {
+		fmt.Fprintf(w, "node: %s, %d CPUs, %s (CPU endpoint %s)\n\n", r.Node.Engine, r.Node.CPUs, r.Node.Model, r.Node.URL)
+		fmt.Fprintln(w, "| offered/s | sent/s | served/s | 2xx | 503 | other | timeouts | p50 ms | p90 ms | p99 ms | p99.9 ms | max ms | KB/resp | node cores | req/CPU-s | |")
+		fmt.Fprintln(w, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+	} else {
+		fmt.Fprintln(w, "| offered/s | sent/s | served/s | 2xx | 503 | other | timeouts | p50 ms | p90 ms | p99 ms | p99.9 ms | max ms | KB/resp | |")
+		fmt.Fprintln(w, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+	}
 	for _, s := range r.Steps {
 		n := float64(s.OK + s.S503 + s.OtherStatus + s.Timeouts + s.Errors)
 		pct := func(v int64) string {
@@ -154,9 +167,16 @@ func (r *Result) Markdown(w io.Writer) {
 		if s.Saturated {
 			mark = "saturated"
 		}
-		fmt.Fprintf(w, "| %d | %.0f | %.0f | %s | %s | %s | %d | %.2f | %.2f | %.2f | %.2f | %.2f | %.1f | %s |\n",
+		cols := ""
+		if cpu {
+			cols = "– | – | "
+			if s.NodeCPUSeconds > 0 {
+				cols = fmt.Sprintf("%.2f | %.0f | ", s.NodeCores, s.ReqPerCPUSecond)
+			}
+		}
+		fmt.Fprintf(w, "| %d | %.0f | %.0f | %s | %s | %s | %d | %.2f | %.2f | %.2f | %.2f | %.2f | %.1f | %s%s |\n",
 			s.Offered, s.SentRate, s.ServedRate, pct(s.OK), pct(s.S503), pct(s.OtherStatus+s.Errors), s.Timeouts,
-			s.Latency.P50, s.Latency.P90, s.Latency.P99, s.Latency.P999, s.Latency.Max, float64(s.BytesPerResponse)/1024, mark)
+			s.Latency.P50, s.Latency.P90, s.Latency.P99, s.Latency.P999, s.Latency.Max, float64(s.BytesPerResponse)/1024, cols, mark)
 	}
 	fmt.Fprintf(w, "\nmax sustained: %d req/s offered (%.0f served/s); stop: %s\n", r.MaxSustainedRate, r.MaxSustainedServed, r.StopReason)
 	for _, s := range r.Steps {

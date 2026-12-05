@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,5 +174,36 @@ func TestHealthEndpointUsedForRTT(t *testing.T) {
 	res := ladder(t, srv, []int{10}, 200*time.Millisecond, nil)
 	if res.RTT.Fallback || !strings.HasSuffix(res.RTT.URL, "/health") || res.Steps[0].Saturated {
 		t.Fatalf("rtt %+v, step %+v", res.RTT, res.Steps[0])
+	}
+}
+
+// A node that says it burns half a core: the step reports ~0.5 cores and 2xx per CPU-second.
+func TestNodeCPUColumns(t *testing.T) {
+	start := time.Now()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/admin/cpu" {
+			nanos := time.Since(start).Nanoseconds() / 2
+			w.Write([]byte(`{"cpuNanos":` + strconv.FormatInt(nanos, 10) + `,"cpus":2,"cpuModel":"Test CPU","engine":"fake"}`))
+			return
+		}
+		w.Write([]byte(`{"hotels":[]}`))
+	}))
+	defer srv.Close()
+	res := ladder(t, srv, []int{200}, time.Second, func(c *Config) { c.CPUURL = srv.URL + "/v2/admin/cpu" })
+	if res.Node == nil || res.Node.Model != "Test CPU" || res.Node.CPUs != 2 {
+		t.Fatalf("node: %+v", res.Node)
+	}
+	s := res.Steps[0]
+	if s.NodeCores < 0.45 || s.NodeCores > 0.55 {
+		t.Fatalf("node cores %.2f, want ~0.5", s.NodeCores)
+	}
+	want := float64(s.OK) / s.NodeCPUSeconds
+	if s.ReqPerCPUSecond < 0.99*want || s.ReqPerCPUSecond > 1.01*want || s.ReqPerCPUSecond < 300 {
+		t.Fatalf("req per CPU-second %.0f (ok %d, cpu %.3f s)", s.ReqPerCPUSecond, s.OK, s.NodeCPUSeconds)
+	}
+	// a node without the endpoint: no columns, no error
+	res = ladder(t, srv, []int{50}, 500*time.Millisecond, func(c *Config) { c.CPUURL = srv.URL + "/nope" })
+	if res.Node != nil || res.Steps[0].NodeCPUSeconds != 0 {
+		t.Fatalf("no endpoint: %+v %+v", res.Node, res.Steps[0])
 	}
 }

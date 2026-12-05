@@ -31,6 +31,7 @@ type Config struct {
 	Criteria    Criteria
 	RTTURL      string // light endpoint for the baseline; falls back to Requests[0]
 	RTTSamples  int
+	CPUURL      string // the node's CPU endpoint (GET /v2/admin/cpu); "" or no answer: no CPU columns
 	Label       string // where the generator runs, e.g. "Hetzner fsn1, same VLAN"
 	Client      *http.Client
 	OnTick      func(Tick) // once per second, if set
@@ -98,6 +99,12 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	res.RTT = measureRTT(ctx, cfg)
 
 	r := &run{cfg: cfg, t0: time.Now()}
+	if cfg.CPUURL != "" {
+		if a, _, err := fetchCPU(ctx, cfg.Client, cfg.CPUURL); err == nil {
+			res.Node = &Node{URL: cfg.CPUURL, CPUs: a.CPUs, Model: a.Model, Engine: a.Engine}
+			r.cpuURL = cfg.CPUURL
+		}
+	}
 	if cfg.Warmup > 0 {
 		r.step(ctx, -1, cfg.Rates[0], cfg.Warmup)
 	}
@@ -131,9 +138,10 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 
 // run is the state shared by the steps of one run.
 type run struct {
-	cfg  Config
-	t0   time.Time
-	next int // next request of cfg.Requests
+	cfg    Config
+	t0     time.Time
+	cpuURL string // set when the node answered its CPU endpoint
+	next   int    // next request of cfg.Requests
 
 	mu     sync.Mutex
 	window *acc // current second, for ticks
@@ -205,6 +213,14 @@ func (r *run) step(ctx context.Context, idx, rate int, d time.Duration) Step {
 	r.cur, r.curIdx, r.curOff = a, idx, rate
 	r.mu.Unlock()
 
+	var c0 cpuAnswer
+	var ct0 time.Time
+	cpuOK := false
+	if idx >= 0 && r.cpuURL != "" {
+		var err error
+		c0, ct0, err = fetchCPU(ctx, r.cfg.Client, r.cpuURL)
+		cpuOK = err == nil
+	}
 	total := Total(rate, d)
 	sem := make(chan struct{}, r.cfg.MaxInFlight)
 	var wg sync.WaitGroup
@@ -233,6 +249,11 @@ func (r *run) step(ctx context.Context, idx, rate int, d time.Duration) Step {
 	a.sent = sent
 	s := summarize(a, rate, d, start, sendEnd)
 	s.Index = idx
+	if cpuOK {
+		if c1, ct1, err := fetchCPU(ctx, r.cfg.Client, r.cpuURL); err == nil {
+			nodeCPU(&s, c0, c1, ct0, ct1)
+		}
+	}
 	return s
 }
 

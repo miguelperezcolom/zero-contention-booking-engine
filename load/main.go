@@ -74,6 +74,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")
 	inflight := fs.Int("max-inflight", 10000, "concurrent requests (connections) at most")
 	rttPath := fs.String("rtt-path", "/health", "light endpoint for the RTT baseline (falls back to a search)")
+	cpuPath := fs.String("cpu-path", "/v2/admin/cpu", "the node's CPU endpoint, read per step for its cores busy and requests per CPU-second (\"\": off)")
 	label := fs.String("label", "", "where the generator runs, stored in the result (e.g. \"Hetzner fsn1, same VLAN\")")
 	out := fs.String("out", "", "write the result JSON to this file")
 	live := fs.Bool("live", false, "print one JSON line per second (and per step) on stdout")
@@ -139,6 +140,9 @@ func cmdRun(ctx context.Context, args []string) error {
 	}
 	if *rttPath != "" {
 		cfg.RTTURL = base + *rttPath
+	}
+	if *cpuPath != "" {
+		cfg.CPUURL = base + *cpuPath
 	}
 	if *live {
 		cfg.OnTick = func(t runner.Tick) { emit(t) }
