@@ -70,3 +70,4 @@ document to publish).
 | 14:50 | `zcbe-bench` deleted | |
 | 15:00–16:30 | requests per CPU-second (`/v2/admin/cpu` in Java and Rust nodes, columns in zcbe-load); Hetzner Skylake run | 100 h: Rust 1.2–1.6× Java; 1000 h: equal, ~6 ms CPU per request (memory bound) |
 | 16:00–16:25 | no-winner skip of bound pricing, Java + Rust | no gain on a very busy laptop: reverted |
+| 16:40–18:10 | data layout on Hetzner Skylake: day-major cal, block-major bounds, day-major allotment, warm-ahead reads (JMH + HTTP req/CPU-s, A/B ×3) | JMH up to −10 % (7n A2), HTTP full mix ±0: all reverted; misses are in the many small objects per hotel |
