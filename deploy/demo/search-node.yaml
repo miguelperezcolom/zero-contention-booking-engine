@@ -57,7 +57,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: search-node
-          image: miguelperezcolom/zcbe-search-node:0.1.5
+          image: miguelperezcolom/zcbe-search-node:0.1.6
           ports:
             - name: http
               containerPort: 8080

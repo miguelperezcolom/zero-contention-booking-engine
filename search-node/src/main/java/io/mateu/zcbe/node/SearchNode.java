@@ -117,6 +117,9 @@ public final class SearchNode {
     }
 
     public static void main(String[] args) throws IOException {
+        // TCP_NODELAY on accepted connections (the JDK server leaves Nagle on): on Linux a response written
+        // in two segments otherwise waits for the client's delayed ACK, ~40 ms per request (JOURNAL 2026-12-05)
+        System.setProperty("sun.net.httpserver.nodelay", System.getProperty("sun.net.httpserver.nodelay", "true"));
         int port = Integer.getInteger("zcbe.port", 8080);
         int threads = Integer.getInteger("zcbe.threads", Runtime.getRuntime().availableProcessors());
         String sizes = System.getProperty("zcbe.hotels");

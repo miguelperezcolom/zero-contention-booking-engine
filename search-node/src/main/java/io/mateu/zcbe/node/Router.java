@@ -66,6 +66,9 @@ public final class Router {
     }
 
     public static void main(String[] args) throws IOException {
+        // TCP_NODELAY on accepted connections (the JDK server leaves Nagle on): on Linux a response written
+        // in two segments otherwise waits for the client's delayed ACK, ~40 ms per request (JOURNAL 2026-12-05)
+        System.setProperty("sun.net.httpserver.nodelay", System.getProperty("sun.net.httpserver.nodelay", "true"));
         String file = System.getProperty("zcbe.shards");
         if (file == null) {
             throw new IllegalArgumentException("-Dzcbe.shards=<shard map file> required");
