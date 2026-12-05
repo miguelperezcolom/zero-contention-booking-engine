@@ -28,3 +28,36 @@ docs/results/JOURNAL.md.
 | 11:27 | Hetzner cluster | blocked: Cloudfleet token expired, needs the user's login |
 | 11:28–11:33 | 4th fast path: per-line free-sale/on-request and per-room stop flags | 10 hotels +26 % → +14 %, 100 hotels +15 % → +12 %: kept |
 | 11:30 | Hetzner: bench namespace `zcbe-bench`, search node on a dedicated cx23, zcbe-load pod on another node (NodePool at its 20-CPU limit: only one new node) | |
+| 11:36–11:41 | 5th fast path: per-plan "open audience" flag in planSellable | no gain beyond noise: reverted |
+| 11:35–11:50 | Hetzner HTTP, v2 node (cx23 dedicated, 2 threads): see JOURNAL | **TCP_NODELAY missing in the Java node** (+40 ms per request on Linux loopback) |
+| 11:51–11:58 | browser review of the office's backoffice screens (local backoffice on :8095, seed data) | notes below |
+
+## Review of the office's v3 screens (11:55, Chrome, backoffice from `model-v3` 4b0c0ae, seed data)
+
+The office session could not open them in a browser (its Chrome could not reach its localhost).
+
+**Price simulator** (`/simulator/0`, from the hotel page's "…" menu): renders; validated the engine's
+answers on hotel 0, arrival 2027-01-31, 7 nights, booked 2026-12-05:
+- `2+5`: NRF DBL SA, net 533.40 + taxes 21.00 = 554.40 EUR; night by night 69.00 + child 7.20 = 76.20 × 7 ✓;
+  "Every option" lists 56 options cheapest first (FLEX DBL SA 623.70, NRF DBL AD 632.80, …) ✓.
+- `2; 2+5,9` (mixed): 2 adults → DBL SA 483.00 | 2 adults + 5, 9 → FAM SA 908.60, net 1,391.60,
+  taxes 42.00, header total 1,433.60 ✓.
+
+Findings (UX, none blocks):
+1. Mixed request: header says **"Available options 0"** while there is an answer, and "Every option"
+   and "Night by night" stay empty without saying why (valuate refuses mixed options by design):
+   show "per-room breakdown not available for mixed occupancies" or value each room with
+   `valuateRoom`.
+2. Header "Room and board" shows only the first room for a mixed answer (DBL SA).
+3. The **Simulate** button is at the very bottom, below the answer tables: after the first run the
+   user scrolls past the results to re-run. Put it next to the request (or run on Enter).
+4. "Every option" opens collapsed in a single "Options" group (one click to see anything); the
+   grouping adds nothing with one group.
+
+**Contract terms (v3)** (`/terms/0`): renders; with the seed data every section is empty
+("Every tariff is sold to anyone", "No v3 offers"), counters 0. Same single-group pattern in each
+table. Not tried: Validate / Publish (they write to the local database only, but there was no v3
+document to publish).
+| 11:45–12:05 | Hetzner HTTP v2 vs v3 with nodelay, loopback and cross-node | same capacity: HTTP/network bound (2,000/s loopback, ~1,000/s cross-node at 100 hotels) |
+| 12:05 | `SearchNode`/`Router` set `sun.net.httpserver.nodelay=true` by default | built, tests pass |
+| 12:06 | `zcbe-bench` namespace deleted | |

@@ -1527,3 +1527,48 @@ identical. Interleaved ×3, quieter laptop (load 8 → 4), p50 µs:
 | 100 | 45.7, 45.3, 45.3 | 52.7, 52.1, 52.0 (+15 %) | 50.7, 52.5, 49.6 (+12 %) |
 
 Kept. v3 is now +12–14 % over v2 on v2-shaped requests (was +22–32 %).
+
+## 2026-12-05 · HTTP on Hetzner · v2 vs v3 search node, zcbe-load · hetzner-cx23 (dedicated node)
+
+Setup (`deploy/bench/http-cx23.yaml`): search node (`search-node.jar`, v2 = `main` 4d7e2c3, v3 =
+`v3-laptop` with the fast paths up to the inventory flags) on a freshly provisioned cx23 (2 shared
+vCPU Skylake, nbg1, nothing else but daemonsets), Temurin 25, `-Xms1g -Xmx1g -XX:+AlwaysPreTouch`,
+2 worker threads, queue 128, benchmark catalog (1,660 hotels), 20 s warm-up, no rate limit, no
+Kafka. Generator `zcbe-load` (open model, `load/`), 15 s per rate, 10 s warm-up, benchmark mix of
+destination 1 (100 hotels) and 2 (1000 hotels), in two places:
+- **cross-node**: another cx23 in nbg1 (idle, but shared with two small pods: the NodePool was at its
+  20-CPU limit, so only the node under test got a new node), through the cluster network (Cilium
+  VXLAN over Cloudfleet's node mesh; sequential RTT of one search 3–5 ms);
+- **loopback**: in the node's own pod (it shares the 2 vCPU with the node).
+Raw JSON: `docs/results/load/2026-12-05-hetzner/`.
+
+**Finding 1 — TCP_NODELAY.** First loopback run: p50 **42 ms at any rate**, even 100 req/s. The JDK
+`HttpServer` leaves Nagle on, writes headers and body separately, and on Linux the second segment
+waits for the client's delayed ACK (~40 ms). macOS loopback never showed it (laptop runs). The Rust
+and C nodes set TCP_NODELAY; the Java node did not. With `-Dsun.net.httpserver.nodelay=true`: p50
+42 → 1.4 ms at 1,000 req/s. Cross-node p50 did not change (3.3 ms). **Fixed in code**: `SearchNode`
+and `Router` now set the property at start-up unless given. The public demo node runs the old image
+and may pay this on some paths: to check when it is redeployed.
+
+**Finding 2 — on this box HTTP, not the engine, is the limit.** All with nodelay:
+
+| path | destination | v2 max sustained (p50 / p99 there) | v3 max sustained (p50 / p99 there) |
+|---|---|---|---|
+| loopback | 100 hotels | 2,000/s (1.45 / 25 ms); 3,000 → 2 % 503 | 2,000/s (1.24 / 21 ms); 3,000 → 1.3 % 503 |
+| loopback | 1000 hotels | ≥ 1,000/s (1.92 / 13.5 ms), ladder ended | ≥ 1,000/s (1.92 / 15.6 ms), ladder ended |
+| cross-node | 100 hotels | ~1,000/s (8.5 / 171 ms); 1,500 collapses | ~1,000/s (7.3 / 210 ms); 1,500 collapses |
+| cross-node | 1000 hotels | ~800/s (43 / 1,795 ms, 0.3 % 503) | ~800/s (10.6 / 85 ms) |
+
+v2 and v3 are indistinguishable over HTTP: the 10–15 % in-process gap (a few µs per search) is
+lost in a request that costs ~1–2 ms of HTTP, JSON and kernel on a shared 2-vCPU box. During a
+1,200 req/s cross-node step the node spent 32 % in the kernel and 14 % in softirq against ~36 %
+in the two search threads: per-request network cost of the overlay. Odd but consistent: the
+1000-hotel destination is not much below the 100-hotel one cross-node, because both are bound by
+requests per second through the network, not by search work.
+
+**Failed attempts, for the record.**
+- First cross-node ladder started cold at 1,000 req/s: hundreds of timeouts and p50 461 ms (a
+  connection storm before the keep-alive pool fills). Ladders now start at 250 req/s.
+- A diagnostic run overlapped another (two generators at once): discarded.
+
+Cleanup: namespace `zcbe-bench` deleted (the autoscaler reclaims the extra node).

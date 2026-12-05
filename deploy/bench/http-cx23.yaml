@@ -4,7 +4,7 @@
 #
 #   kubectl --context cloudfleet-hetzner apply -f deploy/bench/http-cx23.yaml
 #   kubectl -n zcbe-bench cp search-node/target/search-node.jar node:/work/search-node.jar
-#   kubectl -n zcbe-bench exec node -- sh -c 'cd /work && nohup java -Xms2g -Xmx2g -XX:+AlwaysPreTouch \
+#   kubectl -n zcbe-bench exec node -- sh -c 'cd /work && nohup java -Xms1g -Xmx1g -XX:+AlwaysPreTouch \
 #       -Dzcbe.threads=2 -Dzcbe.queue=128 -Dzcbe.warmup=20 -jar search-node.jar > node.log 2>&1 &'
 #   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -C load -o /tmp/zcbe-load .
 #   kubectl -n zcbe-bench cp /tmp/zcbe-load load:/work/zcbe-load
@@ -39,7 +39,7 @@ spec:
       resources:
         requests:          # does not fit next to other workloads: a node of its own
           cpu: "1500m"
-          memory: "3Gi"
+          memory: "2Gi"
 ---
 apiVersion: v1
 kind: Service
