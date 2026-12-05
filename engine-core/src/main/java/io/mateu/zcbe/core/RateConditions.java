@@ -69,21 +69,27 @@ public final class RateConditions {
                 throw new IllegalArgumentException("malformed rate conditions");
             }
             String v = part.substring(1);
-            switch (part.charAt(0)) {
-                case 'c' -> client = Integer.parseInt(v);
-                case 'g' -> group = Integer.parseInt(v);
-                case 't' -> agentType = Integer.parseInt(v);
-                case 's' -> saleScope = Integer.parseInt(v);
-                case 'p' -> req.promo(Integer.parseInt(v));
-                case 'l' -> req.loyalty(Integer.parseInt(v));
-                case 'x' -> {
-                    int dash = v.indexOf('-');
-                    if (dash < 1) {
-                        throw new IllegalArgumentException("malformed extra in rate conditions");
-                    }
-                    req.extra(Integer.parseInt(v.substring(0, dash)), Integer.parseInt(v.substring(dash + 1)));
+            char key = part.charAt(0);
+            if (key == 'c') {
+                client = Integer.parseInt(v);
+            } else if (key == 'g') {
+                group = Integer.parseInt(v);
+            } else if (key == 't') {
+                agentType = Integer.parseInt(v);
+            } else if (key == 's') {
+                saleScope = Integer.parseInt(v);
+            } else if (key == 'p') {
+                req.promo(Integer.parseInt(v));
+            } else if (key == 'l') {
+                req.loyalty(Integer.parseInt(v));
+            } else if (key == 'x') {
+                int dash = v.indexOf('-');
+                if (dash < 1) {
+                    throw new IllegalArgumentException("malformed extra in rate conditions");
                 }
-                default -> throw new IllegalArgumentException("unknown rate condition " + part.charAt(0));
+                req.extra(Integer.parseInt(v.substring(0, dash)), Integer.parseInt(v.substring(dash + 1)));
+            } else {
+                throw new IllegalArgumentException("unknown rate condition " + key);
             }
         }
         return req.buyer(client, group, agentType, saleScope);
