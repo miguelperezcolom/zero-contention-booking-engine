@@ -83,12 +83,26 @@ func LoadCatalog(dir string) (*engine.Catalog, error) {
 	return engine.NewCatalog(hotels, versions), nil
 }
 
+// Extra is an optional extra asked for: code and quantity.
+type Extra struct{ Code, Quantity int }
+
+// Room is a room after the first of a mixed-occupancy request.
+type Room struct {
+	Adults    int
+	ChildAges []int
+}
+
 // Request is one line of requests.csv.
 type Request struct {
 	ID                                               int
 	Destination, CheckIn, Nights, BookingDay, Adults int
 	ChildAges                                        []int
 	Rooms, Channel, Market                           int
+	BookingMinute                                    int // 0: midnight of BookingDay
+	Client, ClientGroup, AgentType, SaleScope        int
+	Promo, Loyalty                                   int
+	Extras                                           []Extra
+	ExtraRooms                                       []Room // when set, Rooms is the total count
 }
 
 // Fill sets an engine request from this line.
@@ -101,20 +115,74 @@ func (r *Request) Fill(q *engine.Request) error {
 			return err
 		}
 	}
-	if err := q.SetRooms(r.Rooms); err != nil {
+	if len(r.ExtraRooms) > 0 {
+		for _, room := range r.ExtraRooms {
+			if err := q.AddRoom(room.Adults, room.ChildAges...); err != nil {
+				return err
+			}
+		}
+		if q.Rooms != r.Rooms {
+			return fmt.Errorf("rooms %d but %d extra rooms", r.Rooms, len(r.ExtraRooms))
+		}
+	} else if err := q.SetRooms(r.Rooms); err != nil {
 		return err
 	}
-	return q.SetChannel(r.Channel, r.Market)
+	if err := q.SetChannel(r.Channel, r.Market); err != nil {
+		return err
+	}
+	if r.BookingMinute > 0 {
+		q.SetBookingTime(r.BookingMinute)
+	}
+	if err := q.SetBuyer(r.Client, r.ClientGroup, r.AgentType, r.SaleScope); err != nil {
+		return err
+	}
+	if err := q.SetPromo(r.Promo, r.Loyalty); err != nil {
+		return err
+	}
+	for _, e := range r.Extras {
+		if err := q.AddExtra(e.Code, e.Quantity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joinInts(v []int, sep string) string {
+	s := make([]string, len(v))
+	for i, a := range v {
+		s[i] = strconv.Itoa(a)
+	}
+	return strings.Join(s, sep)
 }
 
 // String formats the request as a requests.csv line.
 func (r *Request) String() string {
-	ages := make([]string, len(r.ChildAges))
-	for i, a := range r.ChildAges {
-		ages[i] = strconv.Itoa(a)
+	minute := r.BookingMinute
+	if minute <= 0 {
+		minute = r.BookingDay * engine.MinutesPerDay
 	}
-	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%s,%d,%d,%d", r.ID, r.Destination, r.CheckIn, r.Nights, r.BookingDay,
-		r.Adults, strings.Join(ages, ";"), r.Rooms, r.Channel, r.Market)
+	extras := make([]string, len(r.Extras))
+	for i, e := range r.Extras {
+		extras[i] = fmt.Sprintf("%d:%d", e.Code, e.Quantity)
+	}
+	rooms := make([]string, len(r.ExtraRooms))
+	for i, x := range r.ExtraRooms {
+		rooms[i] = strconv.Itoa(x.Adults) + "/" + joinInts(x.ChildAges, ".")
+	}
+	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s", r.ID, r.Destination, r.CheckIn,
+		r.Nights, r.BookingDay, r.Adults, joinInts(r.ChildAges, ";"), r.Rooms, r.Channel, r.Market, minute, r.Client,
+		r.ClientGroup, r.AgentType, r.SaleScope, r.Promo, r.Loyalty, strings.Join(extras, ";"), strings.Join(rooms, ";"))
+}
+
+func ints(s, sep string) []int {
+	if s == "" {
+		return nil
+	}
+	var v []int
+	for _, a := range strings.Split(s, sep) {
+		v = append(v, atoi(a))
+	}
+	return v
 }
 
 func LoadRequests(dir string) ([]Request, error) {
@@ -124,11 +192,24 @@ func LoadRequests(dir string) ([]Request, error) {
 	}
 	out := make([]Request, len(rows))
 	for i, c := range rows {
+		if len(c) != 19 {
+			return nil, fmt.Errorf("requests.csv line %d: %d columns, want 19", i+2, len(c))
+		}
 		r := Request{ID: atoi(c[0]), Destination: atoi(c[1]), CheckIn: atoi(c[2]), Nights: atoi(c[3]),
-			BookingDay: atoi(c[4]), Adults: atoi(c[5]), Rooms: atoi(c[7]), Channel: atoi(c[8]), Market: atoi(c[9])}
-		if c[6] != "" {
-			for _, a := range strings.Split(c[6], ";") {
-				r.ChildAges = append(r.ChildAges, atoi(a))
+			BookingDay: atoi(c[4]), Adults: atoi(c[5]), ChildAges: ints(c[6], ";"), Rooms: atoi(c[7]),
+			Channel: atoi(c[8]), Market: atoi(c[9]), BookingMinute: atoi(c[10]), Client: atoi(c[11]),
+			ClientGroup: atoi(c[12]), AgentType: atoi(c[13]), SaleScope: atoi(c[14]), Promo: atoi(c[15]),
+			Loyalty: atoi(c[16])}
+		if c[17] != "" {
+			for _, e := range strings.Split(c[17], ";") {
+				kv := strings.SplitN(e, ":", 2)
+				r.Extras = append(r.Extras, Extra{atoi(kv[0]), atoi(kv[1])})
+			}
+		}
+		if c[18] != "" {
+			for _, x := range strings.Split(c[18], ";") {
+				a, ages, _ := strings.Cut(x, "/")
+				r.ExtraRooms = append(r.ExtraRooms, Room{Adults: atoi(a), ChildAges: ints(ages, ".")})
 			}
 		}
 		out[i] = r
@@ -136,16 +217,23 @@ func LoadRequests(dir string) ([]Request, error) {
 	return out, nil
 }
 
-// FormatOption formats one result as an expected.csv line.
-func FormatOption(requestID int, o *engine.Option) string {
+// FormatOption formats option i of a result as an expected.csv line.
+func FormatOption(requestID int, res *engine.Result, i int) string {
+	o := &res.Options[i]
 	b2i := func(b bool) int {
 		if b {
 			return 1
 		}
 		return 0
 	}
-	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", requestID, o.HotelID, o.Plan, o.Room, o.Board,
-		int64(o.Offers), o.NetCents, o.SellingCents, o.TaxCents, b2i(o.OnRequest()), b2i(o.Refundable()))
+	mixed := make([]string, o.MixedRooms)
+	for k := range mixed {
+		m := res.Mixed(i, k)
+		mixed[k] = fmt.Sprintf("%d/%d/%d/%d", m.Room, m.PricedRoom, m.Board, m.Line)
+	}
+	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s", requestID, o.HotelID, o.Plan, o.Room, o.Board,
+		int64(o.Offers), o.NetCents, o.SellingCents, o.TaxCents, b2i(o.OnRequest()), b2i(o.Refundable()), o.Line,
+		o.PricedRoom, o.PricedBoard, strings.Join(mixed, ";"))
 }
 
 // LoadExpected returns expected.csv lines grouped by request id.

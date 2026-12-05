@@ -1,7 +1,13 @@
 # Rust port
 
-The search engine of `engine-core` (model v2) in Rust: same binary snapshots, same rules, same
-integer money, same pruning and tie-breaks, **same results as Java on all 900 golden requests**.
+The search engine of `engine-core` (model v3, docs/design/model-v3.md) in Rust: same binary snapshots
+(`ZCBS` format 2), same rules, same integer money, same pruning and tie-breaks, **same results as Java
+on all 1169 golden requests** (900 RequestMix + 269 edge cases, the v3 ones in destinations 110-115).
+Model v3 covered: audience (client, client group, agent type, sale scope, 256 markets, sell window
+in minutes), inventory pools and uses (lines, fallbacks, shares, pools bound to the house), positional
+prices and per-plan child bands, offers v3 (benefit groups, conditions, weekdays, room/board
+upgrades; points are ignored by the search), optional extras, markup limits, plan exchange rate, VAT,
+and mixed occupancies (`SearchRequest::room`, depth-first assignment as `SearchEngine.searchMixed`).
 Safe Rust: no `unsafe` in the library, the node or the wasm build (the only `unsafe` is the
 counting allocator of the zero-allocation test).
 
@@ -25,9 +31,11 @@ Needs the golden data first (`ports/golden`, see `ports/README.md`; or set `ZCBE
 cargo test --release
 ```
 
-`tests/golden.rs` runs the 900 requests of `requests.csv` and diffs every line against
-`expected.csv` (and checks that `mix.rs` regenerates `requests.csv` exactly); `tests/no_alloc.rs`
-asserts 0 allocations in 900 searches.
+`tests/golden.rs` runs every request of `requests.csv` and diffs every line against
+`expected.csv`, new columns included (line, priced room and board, per-room assignment of mixed
+options), and checks that `mix.rs` regenerates the RequestMix part of `requests.csv` exactly;
+`tests/no_alloc.rs` asserts 0 allocations in all those searches (a mixed-occupancy request allocates
+its per-room requests once, when built with `room(...)`, as in Java).
 
 ## Benchmark (one command)
 
@@ -91,10 +99,10 @@ Output (`wasm/pkg/`):
 
 | file | size | |
 |---|---:|---|
-| `zcbe.wasm` | ~156 KB | the engine (no wasm-bindgen, no imports) |
+| `zcbe.wasm` | ~226 KB | the engine (no wasm-bindgen, no imports) |
 | `zcbe.js` | 5 KB | ES module: `createEngine`, `Engine` |
 | `zcbe.d.ts` | 2 KB | types |
-| `destination-1.zcbb.gz` | ~657 KB | destination 1, 100 hotels (5.6 MB raw `ZCBB`, not committed) |
+| `destination-1.zcbb.gz` | ~666 KB | destination 1, 100 hotels (5.6 MB raw `ZCBB`, not committed) |
 
 No wasm-bindgen: the module exports a handful of C-ABI functions over numbers, and bytes travel
 through two buffers owned by the module, so neither side needs `unsafe` nor a generated glue
@@ -112,6 +120,9 @@ const page = engine.search({ destination, checkin: '2027-03-01', checkout: '2027
 const b = engine.bench(2000);   // { searches, hotels, totalMs, usPerSearch, nsPerHotel, searchesPerSecond }
 ```
 
+Model v3 parameters are optional (also on the HTTP node): `bookingMinute`, `client`, `clientGroup`,
+`agentType`, `saleScope`, `promo`, `loyalty`, `extras` (`code:qty;...`) and `extraRooms` (mixed
+occupancies, rooms after the first as `adults/age.age;adults/`; `rooms` is then ignored).
 `bookingDate` defaults to today (in the browser's time zone); the catalog's horizon is 2027.
 `engine.searchCsv(params)` returns the result in `expected.csv` format (used by the golden test).
 `bench(n, { nights = 7 })` runs n searches over the benchmark request mix after a warm-up.

@@ -1,0 +1,77 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "load",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5",
+    "label": "hetzner nbg1, other cx23 node, same zone"
+  },
+  "target": "http://node.zcbe-bench:8080",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T10:35:27.807616767Z",
+  "duration_s": 29.361879137,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://node.zcbe-bench:8080/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 5.987,
+    "median_ms": 10.355,
+    "max_ms": 15.584
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 1000,
+      "duration_s": 15,
+      "sent": 15000,
+      "sent_rate": 1000,
+      "served_rate": 790.73,
+      "ok_2xx": 14168,
+      "status_503": 388,
+      "status_other": 0,
+      "timeouts": 444,
+      "errors": 0,
+      "errors_pct": 5.55,
+      "status": {
+        "200": 14168,
+        "503": 388
+      },
+      "bytes_per_response": 13631,
+      "latency": {
+        "count": 15000,
+        "p50_ms": 461.373,
+        "p90_ms": 2566.914,
+        "p99_ms": 5033.165,
+        "p999_ms": 5033.165,
+        "max_ms": 5115.537,
+        "mean_ms": 930.533
+      },
+      "ok_latency": {
+        "count": 14168,
+        "p50_ms": 457.179,
+        "p90_ms": 2197.815,
+        "p99_ms": 4462.739,
+        "p999_ms": 4966.056,
+        "max_ms": 5033.371,
+        "mean_ms": 817.768
+      },
+      "send_lag_p99_ms": 20.578,
+      "send_lag_max_ms": 93.571,
+      "saturated": true,
+      "reason": "served 791/s \u003c 95 % of offered 1000/s; errors 5.55 % \u003e 1.00 %"
+    }
+  ],
+  "max_sustained_rate": 0,
+  "max_sustained_served": 0,
+  "saturated_at": 1000,
+  "stop_reason": "served 791/s \u003c 95 % of offered 1000/s; errors 5.55 % \u003e 1.00 %"
+}

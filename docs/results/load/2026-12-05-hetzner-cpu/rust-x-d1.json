@@ -1,0 +1,124 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "load",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "go": "go1.23.5"
+  },
+  "target": "http://node.zcbe-bench:8080",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T15:25:16.367361664Z",
+  "duration_s": 35.018231349,
+  "step_s": 15,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "http://node.zcbe-bench:8080/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 3.374,
+    "median_ms": 4.112,
+    "max_ms": 6.485
+  },
+  "node": {
+    "url": "http://node.zcbe-bench:8080/v2/admin/cpu",
+    "cpus": 2,
+    "cpu_model": "Intel Xeon Processor (Skylake, IBRS, no TSX)",
+    "engine": "rust"
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 250,
+      "duration_s": 15,
+      "sent": 3750,
+      "sent_rate": 250,
+      "served_rate": 249.97,
+      "ok_2xx": 3750,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 3750
+      },
+      "bytes_per_response": 20101,
+      "latency": {
+        "count": 3750,
+        "p50_ms": 4.915,
+        "p90_ms": 7.799,
+        "p99_ms": 14.549,
+        "p999_ms": 25.166,
+        "max_ms": 26.652,
+        "mean_ms": 5.359
+      },
+      "ok_latency": {
+        "count": 3750,
+        "p50_ms": 4.915,
+        "p90_ms": 7.799,
+        "p99_ms": 14.549,
+        "p999_ms": 25.166,
+        "max_ms": 26.652,
+        "mean_ms": 5.359
+      },
+      "send_lag_p99_ms": 1.712,
+      "send_lag_max_ms": 3.559,
+      "node_cpu_s": 4.59,
+      "node_cores": 0.31,
+      "req_per_cpu_s": 816.99,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 500,
+      "duration_s": 15,
+      "sent": 7500,
+      "sent_rate": 500,
+      "served_rate": 499.96,
+      "ok_2xx": 7500,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 7500
+      },
+      "bytes_per_response": 18518,
+      "latency": {
+        "count": 7500,
+        "p50_ms": 4.981,
+        "p90_ms": 11.731,
+        "p99_ms": 28.705,
+        "p999_ms": 55.837,
+        "max_ms": 72.587,
+        "mean_ms": 6.493
+      },
+      "ok_latency": {
+        "count": 7500,
+        "p50_ms": 4.981,
+        "p90_ms": 11.731,
+        "p99_ms": 28.705,
+        "p999_ms": 55.837,
+        "max_ms": 72.587,
+        "mean_ms": 6.493
+      },
+      "send_lag_p99_ms": 1.761,
+      "send_lag_max_ms": 6.622,
+      "node_cpu_s": 6.03,
+      "node_cores": 0.4,
+      "req_per_cpu_s": 1243.78,
+      "saturated": false
+    }
+  ],
+  "max_sustained_rate": 500,
+  "max_sustained_served": 499.96,
+  "stop_reason": "ladder finished without saturation"
+}

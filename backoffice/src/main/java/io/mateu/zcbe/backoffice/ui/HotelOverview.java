@@ -174,6 +174,18 @@ public class HotelOverview implements PostHydrationHandler {
         return UICommand.navigateTo("/inventory/" + id);
     }
 
+    @Toolbar(order = 3)
+    @Label("Contract terms (v3)")
+    public Object terms(HttpRequest httpRequest) {
+        return UICommand.navigateTo("/terms/" + id);
+    }
+
+    @Toolbar(order = 2)
+    @Label("Price simulator")
+    public Object simulator(HttpRequest httpRequest) {
+        return UICommand.navigateTo("/simulator/" + id);
+    }
+
     /** A tariff row was clicked: open its editor. */
     public Object openTariff(HttpRequest httpRequest) {
         return UICommand.navigateTo("/tariffs/" + httpRequest.runActionRq().parameters().get("_rowId"));

@@ -16,6 +16,10 @@ package io.mateu.zcbe.core;
  * </ul>
  * Never more than the selling price; the tourist tax is never a penalty (it is not owed if the guest
  * does not stay). No tiers = free cancellation.
+ *
+ * <p>Model v3 §12: a tier has a type (cancellation, no-show, modification) and the payment methods
+ * it applies to; {@link #cents(PenaltyType, int, HotelSnapshotBuilder.CancellationTier[], int, int, int, long, long[])}
+ * considers only the tiers of that type and method. The v2 entry point is cancellation, any method.
  */
 public final class CancellationPenalty {
 
@@ -40,9 +44,19 @@ public final class CancellationPenalty {
      */
     public static long cents(HotelSnapshotBuilder.CancellationTier[] tiers, int checkIn, int bookingDay, int cancelDay,
                              long sellingCents, long[] nightUnits) {
+        return cents(PenaltyType.CANCELLATION, -1, tiers, checkIn, bookingDay, cancelDay, sellingCents, nightUnits);
+    }
+
+    /**
+     * Penalty of {@code type} for a booking paid with {@code paymentMethod} (0..63; -1 = any tier
+     * regardless of its methods), on {@code day} (the cancellation, modification or no-show day).
+     */
+    public static long cents(PenaltyType type, int paymentMethod, HotelSnapshotBuilder.CancellationTier[] tiers,
+                             int checkIn, int bookingDay, int day, long sellingCents, long[] nightUnits) {
         long penalty = 0;
         for (HotelSnapshotBuilder.CancellationTier t : tiers) {
-            if (cancelDay < deadline(t, checkIn, bookingDay)) {
+            if (t.type() != type || (paymentMethod >= 0 && (t.paymentMethods() & (1L << paymentMethod)) == 0)
+                    || day < deadline(t, checkIn, bookingDay)) {
                 continue;
             }
             long p;

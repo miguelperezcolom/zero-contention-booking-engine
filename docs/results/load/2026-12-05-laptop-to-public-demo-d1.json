@@ -1,0 +1,155 @@
+{
+  "tool": "zcbe-load",
+  "machine": {
+    "hostname": "MacBook-Pro-de-Miguel.local",
+    "os": "darwin",
+    "arch": "arm64",
+    "cpus": 14,
+    "go": "go1.23.5",
+    "label": "laptop (home Wi-Fi) -\u003e public demo over the internet"
+  },
+  "target": "https://zcbe.ec1.mateu.io",
+  "request_set": "destination 1, benchmark mix",
+  "requests": 5000,
+  "start": "2026-12-05T10:26:10.164148Z",
+  "duration_s": 35.190674167,
+  "step_s": 10,
+  "timeout_ms": 5000,
+  "criteria": {
+    "min_achieved": 0.95,
+    "max_errors_pct": 1
+  },
+  "rtt": {
+    "url": "https://zcbe.ec1.mateu.io/v2/hotel/available?destination=1\u0026checkin=2027-01-26\u0026checkout=2027-01-27\u0026occupancy=2\u0026rooms=1\u0026channel=0\u0026market=0\u0026bookingDate=2027-01-17",
+    "fallback": true,
+    "samples": 5,
+    "min_ms": 125.193,
+    "median_ms": 125.829,
+    "max_ms": 126.168
+  },
+  "steps": [
+    {
+      "index": 0,
+      "offered_rate": 10,
+      "duration_s": 10,
+      "sent": 100,
+      "sent_rate": 10,
+      "served_rate": 10,
+      "ok_2xx": 100,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 100
+      },
+      "bytes_per_response": 11585,
+      "latency": {
+        "count": 100,
+        "p50_ms": 122.159,
+        "p90_ms": 156.238,
+        "p99_ms": 190.841,
+        "p999_ms": 206.107,
+        "max_ms": 206.107,
+        "mean_ms": 120.526
+      },
+      "ok_latency": {
+        "count": 100,
+        "p50_ms": 122.159,
+        "p90_ms": 156.238,
+        "p99_ms": 190.841,
+        "p999_ms": 206.107,
+        "max_ms": 206.107,
+        "mean_ms": 120.526
+      },
+      "send_lag_p99_ms": 1.294,
+      "send_lag_max_ms": 1.44,
+      "saturated": false
+    },
+    {
+      "index": 1,
+      "offered_rate": 25,
+      "duration_s": 10,
+      "sent": 250,
+      "sent_rate": 25,
+      "served_rate": 24.79,
+      "ok_2xx": 250,
+      "status_503": 0,
+      "status_other": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 0,
+      "status": {
+        "200": 250
+      },
+      "bytes_per_response": 12376,
+      "latency": {
+        "count": 250,
+        "p50_ms": 123.208,
+        "p90_ms": 139.461,
+        "p99_ms": 179.306,
+        "p999_ms": 216.107,
+        "max_ms": 216.107,
+        "mean_ms": 119.252
+      },
+      "ok_latency": {
+        "count": 250,
+        "p50_ms": 123.208,
+        "p90_ms": 139.461,
+        "p99_ms": 179.306,
+        "p999_ms": 216.107,
+        "max_ms": 216.107,
+        "mean_ms": 119.252
+      },
+      "send_lag_p99_ms": 1.352,
+      "send_lag_max_ms": 1.614,
+      "saturated": false
+    },
+    {
+      "index": 2,
+      "offered_rate": 50,
+      "duration_s": 10,
+      "sent": 500,
+      "sent_rate": 50,
+      "served_rate": 47.82,
+      "ok_2xx": 482,
+      "status_503": 0,
+      "status_other": 18,
+      "timeouts": 0,
+      "errors": 0,
+      "errors_pct": 3.6,
+      "status": {
+        "200": 482,
+        "429": 18
+      },
+      "bytes_per_response": 11209,
+      "latency": {
+        "count": 500,
+        "p50_ms": 121.111,
+        "p90_ms": 147.849,
+        "p99_ms": 186.647,
+        "p999_ms": 206.03,
+        "max_ms": 206.03,
+        "mean_ms": 119.268
+      },
+      "ok_latency": {
+        "count": 482,
+        "p50_ms": 121.635,
+        "p90_ms": 148.898,
+        "p99_ms": 190.841,
+        "p999_ms": 206.03,
+        "max_ms": 206.03,
+        "mean_ms": 119.621
+      },
+      "send_lag_p99_ms": 1.163,
+      "send_lag_max_ms": 2.161,
+      "saturated": true,
+      "reason": "errors 3.60 % \u003e 1.00 %"
+    }
+  ],
+  "max_sustained_rate": 25,
+  "max_sustained_served": 24.79,
+  "saturated_at": 50,
+  "stop_reason": "errors 3.60 % \u003e 1.00 %"
+}

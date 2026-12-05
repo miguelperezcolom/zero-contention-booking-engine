@@ -1,0 +1,148 @@
+# zcbe-load: load ladder for booking engines
+
+Load generator of the load suite (`docs/design/load-suite.md`). It sends the benchmark searches to
+`GET /v2/hotel/available` at a constant rate, step by step, until the target saturates, and reports
+served searches/s and latency percentiles per step. It measures our own nodes (Java `search-node`,
+the Go, Rust and C ports) over HTTP. Later it will measure any engine that speaks the same API.
+
+Go module with no third-party dependencies (Go 1.23).
+
+## Use
+
+```sh
+cd load
+go build -o zcbe-load .
+
+# ladder against a node on this machine, 10 s per rate, destination 1 (100 hotels)
+./zcbe-load run --target http://localhost:8080 --rates 2000,4000,6000,8000,12000 --step 10s --out result.json
+
+# destination 2 (1000 hotels), one JSON line per second for a chart, a p99 limit
+./zcbe-load run --target http://localhost:8080 --destination 2 --rates 500,1000,1500 --max-p99 50ms --live
+
+# vegeta target files work as the request set ("GET <url>" or bare URLs/paths, one per line)
+./zcbe-load run --target http://localhost:8080 --mix d100.txt
+
+# Docker (static binary on distroless)
+docker build -t zcbe-load .
+docker run --rm --network host zcbe-load run --target http://localhost:8080 --rates 500,1000
+```
+
+`run` flags: `--rates` (ascending req/s), `--step` (time per rate), `--warmup` (at the first rate, not
+recorded), `--max-errors-pct` (default 1), `--min-achieved` (default 0.95), `--max-p99` (default
+none), `--destination` / `--requests` or `--mix`, `--timeout` (5 s), `--max-inflight` (10,000),
+`--rtt-path` (`/health`), `--label` (where the generator runs; it goes into the result), `--out`,
+`--live`. Ctrl-C stops the ladder and still prints what was measured.
+
+Output: one line per step on stderr while it runs (with `--live`, JSON lines on stdout instead),
+then a markdown table on stdout, and the full result as JSON with `--out`:
+
+```
+zcbe-load → http://127.0.0.1:18299 (destination 1, benchmark mix, 5000 requests)
+from laptop, loopback (… darwin/arm64, 14 CPUs), 2026-12-05T10:21:29Z, 2 s per step
+RTT (5 sequential requests, one search, no light endpoint): min 1.894 / median 2.621 / max 11.771 ms
+
+| offered/s | sent/s | served/s | 2xx | 503 | other | timeouts | p50 ms | p90 ms | p99 ms | p99.9 ms | max ms | KB/resp | |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 200 | 200 | 200 | 100.0 % | 0.0 % | 0.0 % | 0 | 3.00 | 10.81 | 19.40 | 24.43 | 24.43 | 14.6 |  |
+| 500 | 500 | 500 | 100.0 % | 0.0 % | 0.0 % | 0 | 1.74 | 9.11 | 24.51 | 33.16 | 36.07 | 14.6 |  |
+| 1000 | 1000 | 847 | 88.6 % | 11.4 % | 0.0 % | 0 | 69.21 | 85.46 | 118.49 | 120.59 | 120.96 | 13.0 | saturated |
+
+max sustained: 500 req/s offered (500 served/s); stop: served 847/s < 95 % of offered 1000/s; errors 11.40 % > 1.00 %
+```
+(That is a fake one-worker node with a 1 ms service time on a busy laptop, only to show the format.
+It is not a measurement.)
+
+## Method
+
+- **Request set.** `--destination N` generates the same searches as the journal's vegeta runs, bit
+  for bit: `internal/mix` is a copy of `ports/go/mix` (the `RequestMix` port). The paths match
+  `zcbe-node -targets N -n 5000`: nights 1/3/7/14 × occupancies A2/A2C2/A3, dates, lead times,
+  channels, markets and rooms of the benchmark mix. A test pins this. Requests are sent in order
+  and cycled, like vegeta. In the benchmark catalog destination 1 has 100 hotels ("d100") and
+  destination 2 has 1000 ("d1000").
+- **Open model, no coordinated omission.** Request *i* of a step at rate *r* is due at
+  `start + i/r`, in integer nanoseconds so there is no drift. The pacer wakes up, sends everything
+  that is due, and sleeps until the next one. Latency is measured from the *intended* start, so if
+  the server or the generator falls behind, the wait shows up in the latency instead of being
+  hidden. At `--max-inflight` the pacer blocks, and that wait counts too. The send lag (actual send
+  minus intended send) is reported per step. If its p99 is above 10 ms, or sent/s is below the
+  offered rate, the report warns that the client may be the bottleneck.
+- **Connections.** One keep-alive pool (`net/http`) with up to `--max-inflight` connections, no
+  proxy, no compression. `--timeout` applies to each request from its actual send.
+- **Histogram.** `internal/hist` is a log-linear histogram in the HdrHistogram style, in
+  nanoseconds. Below 256 ns every value has its own bucket. Above that, each power of two is split
+  into 128 sub-buckets, so the relative error is < 0.8 % over the whole range. Percentiles report
+  the bucket's upper edge, so they never under-report. Count, min, max and mean are exact. Each step
+  keeps two histograms: all requests (as vegeta reports, so 503s and timeouts are included) and
+  2xx only.
+- **Per step.** Offered rate, sent/s, served/s, status counts (2xx, 503, other, timeouts,
+  connection errors), p50/p90/p99/p99.9/max, and bytes per response. Served/s is 2xx divided by
+  the time from the first send to the last response (at least the step length). It is vegeta's
+  throughput and the journal's "served/s".
+- **Saturation.** A step is saturated if served/s < `--min-achieved` × offered (95 %), or if
+  non-2xx > `--max-errors-pct` (1 %), or if p99 > `--max-p99` (when set). The ladder stops at the
+  first saturated step and keeps that step in the result. `max_sustained_rate` is the last rate
+  that passed. Each step waits for its stragglers (bounded by the timeout) before the next one
+  starts.
+- **RTT baseline.** Before the ladder: one unrecorded request to open the connection, then 5
+  sequential requests to `--rtt-path` (`/health`). If that endpoint does not answer 2xx, a search
+  is used instead (our nodes have no `/health` yet, so on them this RTT includes one search). The
+  RTT is reported apart from the steps, together with the machine (hostname, OS/arch, CPUs,
+  `--label`).
+- **Requests per CPU-second.** The comparable number across machines, languages and generator
+  placements. At the start and end of each step the generator reads the node's
+  `GET /v2/admin/cpu` (`{"cpuNanos":…,"cpus":…,"cpuModel":"…","engine":"…"}`: CPU time of the whole
+  node process, every thread). The step reports `node_cores` (CPU-seconds / wall seconds, i.e.
+  cores busy on average) and `req_per_cpu_s` (2xx answers / CPU-seconds), and the report header
+  shows the node's CPU model. It does not need the node saturated and does not count the
+  generator's CPU, so a loopback run is fair. Java reads the JVM's process CPU time (GC and JIT
+  included); Rust reads `/proc/self/stat` (Linux only, 10 ms resolution). A node without the
+  endpoint just gets no such columns; `--cpu-path ""` turns it off. Below ~30 % of a core the
+  figure is pessimistic: idle costs (GC, timers, JIT) are spread over few requests.
+- **Live stream.** With `--live`, one JSON line per second: `{"type":"tick","t":…,"offered_rate":…,"responses":…,"ok_2xx":…,"status_503":…,"other":…,"timeouts":…,"p50_ms":…,"p99_ms":…,"errors_pct":…}`.
+  The values are counted by completion time within that second. After each step there is also a
+  `{"type":"step",…}` line. The hosted mode sends the same objects as SSE events, and the web panel
+  will read that stream.
+- **Caveats.** On one machine the generator competes with the node for CPU (see the loopback caveat
+  in `docs/results/JOURNAL.md`). For clean numbers, run it on another machine on the same LAN or
+  VLAN, give it a `--label`, and compare its RTT. On a quiet laptop with the generator alone, the
+  pacer holds tens of thousands of req/s. Above that, use several instances.
+
+## Hosted mode (`serve`)
+
+```sh
+./zcbe-load serve --listen :8090 --allow-target http://search-node:8080,http://rust-node:8080 \
+  --max-rate 20000 --max-duration 3m --max-step 30s --label "Hetzner (Cloudfleet)"
+
+curl -s -XPOST localhost:8090/tests -d '{"target":"http://search-node:8080","rates":[1000,2000,4000],"step_s":10,"destination":1}'
+# {"events":"/tests/3f…/events","id":"3f…","result":"/tests/3f…"}
+curl -N localhost:8090/tests/3f…/events   # SSE: event tick | step | result | error
+curl -s localhost:8090/tests/3f…          # status, and the result JSON once done
+```
+
+- `POST /tests` takes `{target, rates, step_s, destination, requests}`. The **target must be in the
+  `--allow-target` list** (403 otherwise). Rates are capped by `--max-rate`, each step by
+  `--max-step`, and the whole ladder (steps × step) by `--max-duration`. At most `--max-concurrent`
+  tests run at once (default 1; otherwise 429 with `Retry-After`).
+- `GET /tests/{id}/events` replays every event so far, then streams new ones until the `result`
+  (or `error`) event. A comment line is sent every 15 s so that proxies keep the stream open.
+  Tests are kept in memory only: the last 100 finished tests, lost on restart.
+- `GET /healthz` for the probes.
+
+**No authentication yet: expose `serve` only inside the cluster** (ClusterIP service, no ingress,
+or a NetworkPolicy that admits only the web panel's backend). Anyone who can reach it can make our
+nodes take up to `--max-rate` req/s.
+
+## Left for later
+
+- **Target ownership proof** before loading anything that is not ours: a token at
+  `/.well-known/zcbe-challenge` or a DNS TXT record, as ACME. There is a `TODO(ownership proof)` in
+  `internal/serve/serve.go`. Until it exists, the allow-list is the only gate.
+- **Login** (GitHub or email), per-user caps, a cool-down per target, an audit log.
+- **Web panel**: a live chart from the SSE stream (offered vs served, p50/p99, errors), our
+  reference machines beside it, and shareable results (persisted JSON + link).
+- A real `/health` on the nodes, so the RTT baseline does not include a search.
+- The result should say what the target claims to support (catalog shape, hotels, plans), for
+  comparability (load-suite "Comparability").
+- Several generator pods for rates above what one node can send. Per-step CPU usage of the
+  generator itself.

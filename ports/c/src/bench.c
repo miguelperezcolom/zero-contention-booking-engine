@@ -91,6 +91,7 @@ static void request_mix(int first_day, int destination, int nights, int occupanc
         g->check_in = first_day + next_int_bound(&r, span + 1);
         g->nights = nights;
         g->booking_day = g->check_in - lead(&r);
+        g->booking_minute = g->booking_day * ZC_MINUTES_PER_DAY;
         g->adults = adults;
         for (int c = 0; c < children; c++) {
             g->child_ages[g->child_count++] = 2 + next_int_bound(&r, 10);
@@ -191,6 +192,9 @@ int main(int argc, char **argv) {
 
     uint32_t *samples = malloc(MAX_SAMPLES * sizeof *samples);
     zc_request *reqs = malloc(REQUESTS * sizeof *reqs);
+    for (int i = 0; reqs && i < REQUESTS; i++) {
+        zc_request_init(&reqs[i]);
+    }
     zc_result out;
     if (!samples || !reqs || zc_result_init(&out, cat->max_per_destination)) {
         return 2;

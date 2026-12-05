@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::snapshot::HotelSnapshot;
 
-pub const FORMAT_VERSION: i32 = 1;
+pub const FORMAT_VERSION: i32 = 2;
 const SNAPSHOT_MAGIC: i32 = 0x5342_435A; // "ZCBS" little-endian
 const INVENTORY_MAGIC: i32 = 0x4942_435A; // "ZCBI"
 

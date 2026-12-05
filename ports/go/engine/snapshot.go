@@ -12,7 +12,7 @@ const (
 	rmMaxOcc     = 5
 	rmIncluded   = 6
 
-	planStride     = 31
+	planStride     = 46
 	plMode         = 0
 	plCommercial   = 1
 	plSellFrom     = 2
@@ -30,6 +30,23 @@ const (
 	plBlockMin     = 28
 	plRoomOrder    = 29
 	plBoardOrder   = 30
+	plClient       = 31 // 0 = any client
+	plClientGroup  = 32 // 0 = any client group
+	plPool         = 33 // inventory pool the plan consumes (0 = house)
+	plShare        = 34 // share of the pool's units the plan may sell, bp (BP = all)
+	plPosFlags     = 35 // positional plans: posPerUnit, posSingleUse
+	plOwnBands     = 36 // number of the plan's own child bands, 0 = the hotel's
+	plInfantMax    = 37 // the plan's infant max age when it has own bands
+	plBandTo       = 38 // + band: last age of each own band
+	plMarkupMin    = 42 // markup per stay, cents (0 = none)
+	plMarkupMax    = 43
+	plFxPpm        = 44 // plan currency -> hotel currency, ppm
+	plVatBp        = 45 // VAT on top of the selling price, bp
+
+	posPerUnit   = 1
+	posSingleUse = 2
+
+	poolBoundToHouse = 1
 
 	rsStride        = 8
 	rsFlags         = 0
@@ -73,7 +90,9 @@ type Snapshot struct {
 	boundBlocks        int
 	restrictionSets    int
 	maskPlanChannels   int
-	maskPlanMarkets    int
+	maskPlanMarkets    int // MarketWords words per plan
+	maskPlanAgentTypes int
+	maskPlanSaleScopes int
 	maskClosedChannels int
 	markupBp           []int16
 	markupFixed        []int32
@@ -124,12 +143,51 @@ type Snapshot struct {
 	taxCents     int
 	taxMinAge    int
 	taxMaxNights int
+
+	// pools and uses (model v3): a line is a (pool, room, use); lines [0, Rooms) are the house
+	lines         int
+	pools         int
+	lineRoom      []int16
+	lineUse       []int16
+	lineFallback  []int16
+	poolRoomStart []int32
+	lineOrder     []int16
+	useMasks      []uint64
+	poolFlags     []int8
+
+	// offers v3, one entry per benefit; markets: MarketWords per offer
+	offGroup       []int16
+	offWeekdays    []int8
+	offClient      []int32
+	offClientGroup []int32
+	offAgentTypes  []uint64
+	offSaleScopes  []uint64
+	offMarkets     []uint64
+	offPromo       []int32
+	offLoyalty     []uint64
+	offMinRooms    []int8
+	offMaxRooms    []int8
+	offMinGuests   []int8
+	offMaxGuests   []int8
+	offGuestType   []int8
+	offOccupancy   []uint64
+	offTarget      []int8
+
+	// packages v3 and penalty tiers
+	pkgPerBand      []int32
+	pkgPerInfant    []int32
+	pkgFlatPerGuest []int32
+	pkgOccupancy    []uint64
+	pkgExtra        []int32
+	cxType          []int8
+	cxPayment       []uint64
 }
 
 // OfferTypeNames and OfferEffectNames are the Java enum names, by ordinal.
 var (
 	OfferTypeNames   = [...]string{"EARLY_BOOKING", "LONG_STAY", "LAST_MINUTE", "FREE_NIGHTS", "OTHER"}
-	OfferEffectNames = [...]string{"PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY"}
+	OfferEffectNames = [...]string{"PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY",
+		"ROOM_UPGRADE", "BOARD_UPGRADE", "POINTS"}
 )
 
 // Offers is the number of offers of the hotel.
@@ -139,6 +197,9 @@ func (h *Snapshot) Offers() int { return len(h.offType) }
 func (h *Snapshot) OfferType(o int) string   { return OfferTypeNames[h.offType[o]] }
 func (h *Snapshot) OfferEffect(o int) string { return OfferEffectNames[h.offEffect[o]] }
 func (h *Snapshot) OfferValue(o int) int     { return int(h.offValue[o]) }
+
+// Lines is the number of inventory lines (the first Rooms are the house).
+func (h *Snapshot) Lines() int { return h.lines }
 
 // WithInventory returns a snapshot with another inventory, sharing every contract slice: the
 // copy-on-write path for inventory events (ZCBI).

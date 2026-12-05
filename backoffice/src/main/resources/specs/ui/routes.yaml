@@ -8,3 +8,7 @@ routes:
     viewModel: io.mateu.zcbe.backoffice.ui.InventoryCalendarPage
   - route: bookings/:id
     viewModel: io.mateu.zcbe.backoffice.ui.BookingDetail
+  - route: simulator/:id
+    viewModel: io.mateu.zcbe.backoffice.ui.PriceSimulator
+  - route: terms/:id
+    viewModel: io.mateu.zcbe.backoffice.ui.ContractTerms

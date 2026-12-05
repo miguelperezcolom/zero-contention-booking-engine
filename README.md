@@ -52,6 +52,12 @@ per-room, per-person and occupancy-table pricing; child bands; full restrictions
 min/max stay on arrival and through, advance); allotment, free sale and on request; stop sales;
 mandatory supplements; offers (percent, free nights, fixed, combinable or not); markups for net
 rates; commissions; cancellation tiers; tourist tax. See [docs/design/model-v2.md](docs/design/model-v2.md).
+Model v3 ([docs/design/model-v3.md](docs/design/model-v3.md), branch `model-v3`) adds who can buy
+(clients, groups, agent types, sale scopes, 256 markets, sell windows with time), contract
+allotments and room uses with fallbacks, positional prices and per-tariff child bands, offers with
+conditions and several benefits (upgrades, points, promo codes, loyalty), optional extras, markup
+limits, tariff currency and VAT, penalty types, and bookings with rooms of different occupancies;
+the Go, Rust and C ports match it byte for byte.
 
 ## Modules
 

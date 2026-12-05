@@ -1,4 +1,4 @@
-//! Rust port of the search engine of `engine-core` (model v2, docs/design/model-v2.md).
+//! Rust port of the search engine of `engine-core` (model v3, docs/design/model-v3.md).
 //!
 //! - [`codec`]: `ZCBS` snapshots and `ZCBI` inventory events (SnapshotCodec.java);
 //! - [`snapshot`]: the packed, immutable read model of one hotel (HotelSnapshot.java);

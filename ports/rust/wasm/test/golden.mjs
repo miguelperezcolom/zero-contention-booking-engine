@@ -26,14 +26,18 @@ let total = 0;
 let equal = 0;
 const diffs = [];
 for (const line of readFileSync(join(golden, 'requests.csv'), 'utf8').trim().split('\n').slice(1)) {
-  const [id, destination, checkIn, nights, bookingDay, adults, ages, rooms, channel, market] = line.split(',');
+  const [id, destination, checkIn, nights, bookingDay, adults, ages, rooms, channel, market, bookingMinute, client,
+    clientGroup, agentType, saleScope, promo, loyalty, extras, extraRooms] = line.split(',');
   if (Number(destination) !== loaded.destination) continue;
   total++;
   const occupancy = [adults, ...ages.split(';').filter((a) => a !== '')].join('-');
-  const csv = engine.searchCsv({
+  const params = {
     destination, checkin: iso(+checkIn), checkout: iso(+checkIn + +nights), occupancy,
-    rooms, channel, market, bookingDate: iso(+bookingDay),
-  });
+    channel, market, bookingDate: iso(+bookingDay), bookingMinute, client, clientGroup, agentType, saleScope,
+    promo, loyalty, extras,
+  };
+  if (extraRooms) params.extraRooms = extraRooms; else params.rooms = rooms;
+  const csv = engine.searchCsv(params);
   const actual = csv.replace(/^0,/gm, `${id},`);
   if (actual === (expected.get(id) ?? '')) equal++;
   else if (diffs.length < 5) diffs.push(`request ${id}:\n got  ${actual.split('\n')[0]}\n want ${(expected.get(id) ?? '').split('\n')[0]}`);

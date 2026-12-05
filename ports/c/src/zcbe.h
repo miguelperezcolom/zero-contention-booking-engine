@@ -1,5 +1,5 @@
 /*
- * C11 port of the availability search engine (engine-core, model v2).
+ * C11 port of the availability search engine (engine-core, model v3).
  *
  * Read model: an immutable catalog of immutable hotel snapshots, published through one atomic
  * pointer (zc_ref). Searches never lock and never allocate; writers build a new catalog and swap
@@ -23,13 +23,23 @@
 #define ZC_MAX_CHILDREN 8
 #define ZC_MAX_ROOMS 9
 #define ZC_MAX_ROOM_TYPES 64
-#define ZC_MAX_PLANS 16
+#define ZC_MAX_PLANS 64
 #define ZC_MAX_BOARDS 8
 #define ZC_MAX_CHANNELS 16
+#define ZC_MAX_MARKETS 256
+#define ZC_MARKET_WORDS (ZC_MAX_MARKETS / 64)
+#define ZC_MINUTES_PER_DAY 1440
+#define ZC_MAX_POOLS 64
+#define ZC_MAX_USES 64
+#define ZC_MAX_LINES 4096
+#define ZC_MAX_FALLBACK_HOPS 4
 #define ZC_MAX_BANDS 4
-#define ZC_MAX_SLOTS (6 + ZC_MAX_BANDS)
-#define ZC_MAX_OFFERS 32
+#define ZC_POS_ADULTS 4
+#define ZC_POS_CHILDREN 3
+#define ZC_MAX_SLOTS (2 + ZC_POS_ADULTS + ZC_MAX_BANDS * ZC_POS_CHILDREN + 1)
+#define ZC_MAX_OFFERS 64
 #define ZC_MAX_PACKAGES 32
+#define ZC_MAX_REQUESTED_EXTRAS 4
 #define ZC_MAX_DESTINATION_ID (1 << 20)
 #define ZC_BP 10000LL
 #define ZC_BOUND_BLOCK 28
@@ -40,11 +50,21 @@ enum {
     ROOM_STRIDE = 7,
     RM_MIN_ADULTS = 0, RM_MAX_ADULTS, RM_MAX_CHILDREN, RM_MAX_INFANTS, RM_MIN_OCC, RM_MAX_OCC, RM_INCLUDED,
 
-    PLAN_STRIDE = 31,
+    PLAN_STRIDE = 46,
     PL_MODE = 0, PL_COMMERCIAL = 1, PL_SELL_FROM = 2, PL_SELL_TO = 3, PL_SLOTS = 4, PL_TARIFFS = 5,
     PL_COMMISSION = 6, PL_REFUNDABLE = 7, PL_INFANT_PCT = 8, PL_INFANT_FACTOR = 9, PL_CHILD_PCT = 10,
     PL_ADULT_FACTOR = 14, PL_CHILD_FACTOR = 19, PL_TARIFF_COUNT = 27, PL_BLOCK_MIN = 28,
     PL_ROOM_ORDER = 29, PL_BOARD_ORDER = 30,
+    PL_CLIENT = 31, PL_CLIENT_GROUP = 32,     /* 0 = any */
+    PL_POOL = 33, PL_SHARE = 34,              /* inventory pool (0 = house), share of its units in bp */
+    PL_POS_FLAGS = 35,                        /* positional plans: POS_PER_UNIT | POS_SINGLE_USE */
+    PL_OWN_BANDS = 36, PL_INFANT_MAX = 37, PL_BAND_TO = 38,   /* the plan's own child bands (0 = the hotel's) */
+    PL_MARKUP_MIN = 42, PL_MARKUP_MAX = 43,   /* markup per stay, cents (0 = none) */
+    PL_FX_PPM = 44,                           /* plan currency -> hotel currency, parts per million */
+    PL_VAT_BP = 45,                           /* VAT on top of the selling price (0 = taxes included) */
+
+    POS_PER_UNIT = 1, POS_SINGLE_USE = 2,
+    POOL_BOUND_TO_HOUSE = 1,
 
     RS_STRIDE = 8,
     RS_FLAGS = 0, RS_MIN_LOS_ARRIVAL, RS_MAX_LOS_ARRIVAL, RS_LOS_MASK, RS_MIN_THROUGH, RS_MAX_THROUGH,
@@ -68,7 +88,7 @@ typedef struct zc_hotel {
     ZC_ARRAY(int16_t, cal);
     ZC_ARRAY(uint64_t, masks);
     int32_t plan_base, rs_base, plan_order_base, bound_blocks, restriction_sets;
-    int32_t mask_plan_channels, mask_plan_markets, mask_closed_channels;
+    int32_t mask_plan_channels, mask_plan_markets, mask_plan_agent_types, mask_plan_sale_scopes, mask_closed_channels;
     ZC_ARRAY(int16_t, markup_bp);
     ZC_ARRAY(int32_t, markup_fixed);
 
@@ -114,6 +134,41 @@ typedef struct zc_hotel {
     ZC_ARRAY(int8_t, cx_basis);
     ZC_ARRAY(int32_t, cx_value);
     int32_t tax_cents, tax_min_age, tax_max_nights;
+
+    /* pools and uses (model v3): a line is a (pool, room, use); lines [0, rooms) are the house */
+    int32_t lines, pools;
+    ZC_ARRAY(int16_t, line_room);
+    ZC_ARRAY(int16_t, line_use);
+    ZC_ARRAY(int16_t, line_fallback);
+    ZC_ARRAY(int32_t, pool_room_start);
+    ZC_ARRAY(int16_t, line_order);
+    ZC_ARRAY(uint64_t, use_masks);
+    ZC_ARRAY(int8_t, pool_flags);
+    /* offers v3: one entry per benefit */
+    ZC_ARRAY(int16_t, off_group);
+    ZC_ARRAY(int8_t, off_weekdays);
+    ZC_ARRAY(int32_t, off_client);
+    ZC_ARRAY(int32_t, off_client_group);
+    ZC_ARRAY(uint64_t, off_agent_types);
+    ZC_ARRAY(uint64_t, off_sale_scopes);
+    ZC_ARRAY(uint64_t, off_markets);
+    ZC_ARRAY(int32_t, off_promo);
+    ZC_ARRAY(uint64_t, off_loyalty);
+    ZC_ARRAY(int8_t, off_min_rooms);
+    ZC_ARRAY(int8_t, off_max_rooms);
+    ZC_ARRAY(int8_t, off_min_guests);
+    ZC_ARRAY(int8_t, off_max_guests);
+    ZC_ARRAY(int8_t, off_guest_type);
+    ZC_ARRAY(uint64_t, off_occupancy);
+    ZC_ARRAY(int8_t, off_target);
+    /* packages and penalties v3 */
+    ZC_ARRAY(int32_t, pkg_per_band);
+    ZC_ARRAY(int32_t, pkg_per_infant);
+    ZC_ARRAY(int32_t, pkg_flat_per_guest);
+    ZC_ARRAY(uint64_t, pkg_occupancy);
+    ZC_ARRAY(int32_t, pkg_extra);
+    ZC_ARRAY(int8_t, cx_type);
+    ZC_ARRAY(uint64_t, cx_payment);
 
     /* ownership (writer side only, never touched by searches) */
     int refs;                               /* catalogs referencing this snapshot */
@@ -208,23 +263,42 @@ int zc_ref_reclaim(zc_ref *ref);
 void zc_ref_destroy(zc_ref *ref);
 
 /* ------------------------------------------------------------------ search (SearchEngine.java, Rules.java) */
+struct zc_mixed;                            /* scratch of mixed-occupancy searches (search.c) */
+
 typedef struct zc_request {
-    int32_t destination_id, check_in, nights, booking_day, adults;
+    int32_t destination_id, check_in, nights, booking_day, booking_minute, adults;
     int32_t child_ages[ZC_MAX_CHILDREN];
-    int32_t child_count, rooms, channel, market;
+    int32_t child_count, rooms, rooms_in_request, channel, market;
+    int32_t client, client_group, agent_type, sale_scope, promo, loyalty_tier;
+    int32_t extra_codes[ZC_MAX_REQUESTED_EXTRAS], extra_quantities[ZC_MAX_REQUESTED_EXTRAS], extra_count;
+    /* mixed occupancies: the rooms after the first (zc_request_room) */
+    int32_t extra_room_count;
+    int32_t extra_room_adults[ZC_MAX_ROOMS - 1], extra_room_children[ZC_MAX_ROOMS - 1];
+    int32_t extra_room_ages[(ZC_MAX_ROOMS - 1) * ZC_MAX_CHILDREN];
+    struct zc_mixed *mixed;                 /* allocated by zc_request_room, freed by zc_request_free */
 
     /* working state, per hotel (the engine itself is stateless) */
     int32_t eff_adults, eff_children, eff_infants, tax_payers;
     int32_t child_bands[ZC_MAX_CHILDREN];
+    int32_t price_adults, price_children, price_infants, price_class_of;
+    int32_t price_bands[ZC_MAX_CHILDREN];
     int64_t weights[ZC_MAX_SLOTS];
     int32_t non_zero_slots[ZC_MAX_SLOTS];
     int32_t non_zero_count;
+    int32_t line_status;
+    uint32_t hotel_stamp;
+    uint32_t pool_stamp[ZC_MAX_POOLS];
+    uint64_t pool_ok[ZC_MAX_POOLS], pool_on_request[ZC_MAX_POOLS];
+    int16_t pool_line[ZC_MAX_POOLS * ZC_MAX_ROOM_TYPES];
+    int16_t share_line[ZC_MAX_ROOM_TYPES];
     int32_t eligible_offers[ZC_MAX_OFFERS];
-    int32_t offer_first_night[ZC_MAX_OFFERS];
-    int32_t offer_end_night[ZC_MAX_OFFERS];
+    uint64_t offer_nights[ZC_MAX_OFFERS];
     int32_t eligible_count;
+    uint64_t offer_rooms_ok;
+    int32_t upgrade_room, upgrade_board;
     int64_t bound_bp, bound_fixed;
-    int32_t package_nights[ZC_MAX_PACKAGES];
+    int32_t package_nights[ZC_MAX_PACKAGES], package_qty[ZC_MAX_PACKAGES];
+    int64_t package_per_night[ZC_MAX_PACKAGES], package_per_stay[ZC_MAX_PACKAGES];
     int32_t night_offsets[ZC_MAX_NIGHTS];
     int32_t block_nights[ZC_MAX_NIGHTS / ZC_BOUND_BLOCK + 2];
     int64_t night_units[ZC_MAX_NIGHTS];
@@ -233,12 +307,22 @@ typedef struct zc_request {
     int64_t stay_discount;
 } zc_request;
 
+/* zc_request_init once before use (zeroes it), zc_request_free when done (mixed-occupancy scratch). */
+void zc_request_init(zc_request *r);
+void zc_request_free(zc_request *r);
 /* Same validation as SearchRequest: returns 0, or -1 if a value is out of range. */
 int zc_request_set(zc_request *r, int32_t destination, int32_t check_in, int32_t nights, int32_t booking_day,
                    int32_t adults);
 int zc_request_add_child(zc_request *r, int32_t age);
 int zc_request_rooms(zc_request *r, int32_t rooms);
 int zc_request_channel(zc_request *r, int32_t channel, int32_t market);
+int zc_request_booking_time(zc_request *r, int32_t epoch_minute);
+int zc_request_buyer(zc_request *r, int32_t client, int32_t client_group, int32_t agent_type, int32_t sale_scope);
+int zc_request_promo(zc_request *r, int32_t code);
+int zc_request_loyalty(zc_request *r, int32_t tier);
+int zc_request_extra(zc_request *r, int32_t code, int32_t quantity);
+/* Another room with its own occupancy (mixed occupancies). Allocates the scratch on first use: -1 if out of memory. */
+int zc_request_room(zc_request *r, int32_t adults, const int32_t *child_ages, int32_t children);
 
 #define ZC_ON_REQUEST 1
 #define ZC_REFUNDABLE 2
@@ -246,15 +330,20 @@ int zc_request_channel(zc_request *r, int32_t channel, int32_t market);
 typedef struct zc_result {
     int32_t capacity, size;
     int32_t *hotel_index, *hotel_id;
-    int8_t *plan, *room, *board, *flags;
+    int8_t *plan, *room, *board, *flags;    /* room, board: sold (after upgrades) */
+    int8_t *priced_room, *priced_board;
+    int16_t *line;                          /* inventory line sold from */
     uint64_t *offers;
     int64_t *net_cents, *selling_cents, *tax_cents;
+    /* mixed occupancies: rooms of the option (0 = identical rooms); per room [i * ZC_MAX_ROOMS + k] */
+    int8_t *room_count, *rooms_sold, *rooms_priced, *rooms_board;
+    int16_t *rooms_line;
 } zc_result;
 
 int zc_result_init(zc_result *r, int32_t capacity);
 void zc_result_free(zc_result *r);
 
-/* Cheapest option of every available hotel of the destination, in catalog order. Returns the count.
+/* Cheapest option (selling + VAT) of every available hotel of the destination, in catalog order. Returns the count.
  * out must have capacity >= cat->max_per_destination. No allocation, no locks. */
 int32_t zc_search(const zc_catalog *cat, zc_request *req, zc_result *out);
 

@@ -183,6 +183,13 @@ func (nd *node) search(wk *worker, raw string) error {
 	if err := req.SetChannel(channel, market); err != nil {
 		return bad(err.Error())
 	}
+	if err := req.SetBuyer(q.intOr("client", 0), q.intOr("clientGroup", 0), q.intOr("agentType", 0),
+		q.intOr("saleScope", 0)); err != nil {
+		return bad(err.Error())
+	}
+	if err := req.SetPromo(q.intOr("promo", 0), q.intOr("loyalty", 0)); err != nil {
+		return bad(err.Error())
+	}
 	limit := max(1, min(1000, q.intOr("limit", 50)))
 	offset := max(0, q.intOr("offset", 0))
 
