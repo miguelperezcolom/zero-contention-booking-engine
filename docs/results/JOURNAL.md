@@ -1399,3 +1399,43 @@ against the Raspberry Pi, stays on the list). Nothing here is started.
 5. **Use this project for an EventConductor workshop.**
 6. **Add a JMeter chart.** To settle: the HTTP figures so far come from vegeta and the in-process
    ones from JMH, so this is either a new JMeter run or a chart of one of those.
+
+## 2026-12-05 · Model v3 · cost of v3 on v2-style requests · local-m3max (noisy)
+
+Question: does the v3 engine (branch `model-v3`, `3b2cd2c`, all six phases) answer v2-style
+requests (no client, promo, extras or mixed rooms) as fast as v2 (`main`, `4d7e2c3`)? Design target
+(model-v3.md §17): stay within the v2 per-hotel cost.
+
+Both `benchmarks.jar` built with `mvn clean install` (v2 in a worktree of `origin/main`), checked
+(the v3 jar holds `mixed`/`extraRooms` symbols, the v2 jar none). Same catalog
+(`DatasetSpec.benchmark`, the data generator did not change), `BenchMain article latency`,
+1 thread, Corretto 26.0.2, 2 forks × 5 × 2 s. **Laptop noisy**: load average 9–14 on 16 cores (other
+Maven builds and headless Chrome running), so runs were interleaved v2, v3, v2, v3 and the table
+uses the median (p50), which the noise moves least; absolute values are ~40 % above the quiet
+2026-11-29 figures (v2 100 hotels: 49 µs here vs 34 µs quiet). Raw: `docs/results/v3/latency-*`.
+
+| hotels | nights | occupancy | p50 v2 (run 1, 2) µs | p50 v3 (run 1, 2) µs | v3 vs v2 |
+|---:|---:|:--|---:|---:|---:|
+| 10 | 3 | A2 | 3.66, 3.75 | 4.58, 4.66 | +25 % |
+| 10 | 7 | A2 | 3.87, 3.92 | 5.00, 5.25 | +32 % |
+| 10 | 14 | A2 | 4.21, 4.37 | 5.58, 5.91 | +34 % |
+| 100 | 3 | A2 | 43.8, 49.0 | 54.2, 54.8 | +17 % |
+| 100 | 7 | A2 | 48.1, 49.6 | 58.8, 60.1 | +22 % |
+| 100 | 7 | A2C2 | 62.3, 67.7 | 71.2, 70.3 | +9 % |
+| 100 | 7 | A3 | 54.7, 57.4 | 64.9, 64.5 | +15 % |
+| 100 | 14 | A2 | 51.8, 52.6 | 61.4, 61.1 | +17 % |
+| 1000 | 3 | A2 | 730, 829 | 710, 924 | +5 % |
+| 1000 | 7 | A2 | 702, 678 | 907, 743 | +20 % |
+| 1000 | 14 | A2 | 939, 642 | 783, 724 | −5 % |
+
+**Reading.** v3 costs ~100–130 ns more per hotel in cache (10–100 hotels: +15–34 %); at 1000 hotels
+(memory-bound) the difference is inside the noise. The target "within the v2 per-hotel cost" is
+**not met** yet.
+
+**Where** (async-profiler, cpu, 100 hotels, 7 nights, A2; `docs/results/v3/profile-*`): new frames
+in v3 are `offerConditions` (4.5 %: ~20 v3 conditions per offer, checked for every offer even when
+the hotel's offers use none), `matchingLine` (3.6 %: the use lookup per (pool, room), where v2 read
+the room's line directly) and `lineInventory` (shares, fallbacks); `restrictionsOk` and
+`occupancyFits` also weigh more. Next: fast paths that keep v2-shaped data on v2 cost (a per-offer
+"has v3 conditions" flag, a direct line when a room has one line and no use mask), measured the
+same way.
