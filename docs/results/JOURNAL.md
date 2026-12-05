@@ -1677,3 +1677,42 @@ Reading:
   size (+2 %). No single culprit.
 - The laptop is too loaded for sub-10 % comparisons right now. Next: data compactness for the
   1000-hotel case (memory bound on cloud CPUs), measured with req/CPU-s on Hetzner.
+
+## 2026-12-05 · Engine · data layout for 1000-hotel destinations · hetzner-cx23 (Skylake, dedicated pod)
+
+Measured where it matters: JMH on the bench pod (`SearchBenchmark.search`, 7 nights A2, golden-sized
+catalog) and requests per CPU-second over HTTP with the full load mix (zcbe-load, 1000 hotels,
+150 req/s for 30 s, loopback), alternating builds, three rounds. Every variant golden-identical.
+
+Where a hotel's bytes are (golden catalog, 1000-hotel destination, 62.6 KB per hotel): `cal` 52 %
+(plan × room × day: tariff and restriction indexes), `hdr` 35 % (tariff tables, headers, bounds),
+`allotment` 9 %, `bits` 2 %.
+
+Per hotel the Skylake is ~4.3× the M3 at 10 and 100 hotels (CPU), but at 1000 hotels it costs
+3.8–4.3 µs per hotel against 1.6 (M3: 0.63 against 0.37): memory. JFR under HTTP load: `searchHotel`
+46 %, `restrictionsOk` 11 %, `classify` 7.7 % (0.2 % on the M3: it is the first touch of each
+hotel and takes its misses), `lineInventory` 7.4 %.
+
+| variant (derived arrays, wire format unchanged) | JMH 1000 h p50 ms (3 rounds) | HTTP req/CPU-s |
+|---|---|---|
+| base | 3.83 / 4.25 / 4.24 · 4.32 / 4.22 / 4.10 · 4.15 / 5.28 / 4.30 | 140 / 133 / 134 |
+| `cal` day-major (a stay's nights for every plan×room contiguous) | 4.33 / 4.48 / 4.26 (worse) | — |
+| + price bounds block-major (one block of a plan in 2–4 lines, not one per room×board) | 3.60 / 3.97 / 3.90 | — |
+| bounds only | 5.01 / 3.91 / 4.16 | — |
+| bounds + `allotment` day-major | 4.15 / 3.88 / 3.84 (≈ −10 %) | 143 / 135 / 132 (= base) |
+
+Discarded: the JMH gain (7-night A2 only) does not show in the full mix over HTTP, and the copies
+cost +11 KB per hotel. Lesson: the misses are not in the big arrays' layout but in the number of
+distinct objects a hotel search touches (the snapshot object, ~80 separate arrays: bands, masks,
+bits, offers, packages, markups…), each a cold line on a 1000-hotel destination.
+
+**Warm-ahead reads** (while hotel k is searched, read the snapshot object of hotel k+2 and one word
+of each array hotel k+1 starts with: independent misses that overlap; a software prefetch, Java has
+none). HTTP req/CPU-s, 1000 hotels: base 125 / 132 / 135, warm 137 / 137 / 128 (+2.5 % on average,
+inside the ±5 % of a shared vCPU). Golden-identical; reverted for lack of evidence.
+
+Where this leaves the 1000-hotel case: ~7 ms of CPU per request of the full mix on a cx23 Skylake
+(~130–140 req/CPU-s), ~1.6 ms on the M3. A real gain needs fewer distinct objects per hotel (one
+contiguous block with the hot data of a hotel: header, bands, masks, bits, offers, packages,
+markups), which touches every reader in the engine and the four ports' snapshot layout: a project,
+not a tweak. Not started.
