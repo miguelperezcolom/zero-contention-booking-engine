@@ -200,8 +200,8 @@ fn money(out: &mut Vec<u8>, field: &str, cents: i64) {
     write!(out, "\"{field}\":{{\"cents\":{cents},\"amount\":{sign}{}.{:02},\"currency\":\"EUR\"}}", c / 100, c % 100).unwrap();
 }
 
-fn rate_id(out: &mut Vec<u8>, hi: u32, p: u8, r: u8, b: u8, q: &SearchRequest) {
-    write!(out, "\"h{hi}.p{p}.r{r}.b{b}.{}.{}.{}.{}.{}.{}.{}", q.check_in, q.nights, q.booking_day, q.rooms, q.channel,
+fn rate_id(out: &mut Vec<u8>, hotel_id: i32, p: u8, r: u8, b: u8, q: &SearchRequest) {
+    write!(out, "\"h{hotel_id}.p{p}.r{r}.b{b}.{}.{}.{}.{}.{}.{}.{}", q.check_in, q.nights, q.booking_day, q.rooms, q.channel,
            q.market, q.adults).unwrap();
     for a in q.children() {
         write!(out, ".{a}").unwrap();
@@ -236,7 +236,7 @@ pub fn render_available(cat: &Catalog, q: &SearchRequest, r: &SearchResult, page
         let (room_id, room_name) = ROOM_NAMES[room as usize % ROOM_NAMES.len()];
         let (board_id, board_name) = BOARD_NAMES[board as usize % BOARD_NAMES.len()];
         write!(out, "{{\"hotelId\":{},\"hotelName\":\"Hotel {}\",\"bestDeal\":{{\"rateId\":", r.hotel_id[i], r.hotel_id[i]).unwrap();
-        rate_id(out, hi, plan, room, board, q);
+        rate_id(out, r.hotel_id[i], plan, room, board, q); // the hotel id, as the Java node does
         write!(out, ",\"planId\":{plan},\"planName\":\"Plan {plan}\",\"roomId\":\"{room_id}\",\"roomName\":\"{room_name}\",\
                      \"boardId\":\"{board_id}\",\"boardName\":\"{board_name}\",").unwrap();
         money(out, "net", r.net_cents[i]);

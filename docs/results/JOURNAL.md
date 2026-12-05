@@ -1817,3 +1817,26 @@ reached the case (expected.csv unchanged by the fix), so:
 Also: `search-node` builds for Java 11 (the Pi), see the Pi entry. `RouterTest.valuationsFollowTheHotel`
 failed once in a full build with a non-HTTP answer from another local service on the port it uses
 (a database driver's version message): pre-existing flakiness, passed 3/3 when rerun.
+
+## 2026-12-05 · Public demo · switched to model v3 (backoffice 0.2.0, search node 0.2.0, wasm v3)
+
+At the user's request the public demo now runs model v3 (it was `main` = v2 plus TCP_NODELAY), which
+also brings the offer-bound fix of the entry above. Images built from `model-v3` (`e5f9baa`, full
+suite green), multi-arch: `miguelperezcolom/zcbe-backoffice:0.2.0`, `miguelperezcolom/zcbe-search-node:0.2.0`.
+
+- **Write side**: backoffice 0.2.0 applied migration V6 (contract v3) on start. Then `demo-reset` by
+  hand (`job demo-reset-v3`): 1660 hotels re-seeded in 474 s (v2: ~2 min; the v3 seed writes the new
+  terms) and republished in 192 s, every snapshot with a newer version in the v3 wire format.
+  The startup republish thread (`republish-on-startup`) was still running when the reset deleted the
+  contracts and died with `unknown hotel 105`: a race of the manual reset with the startup bootstrap,
+  harmless here (the reset republishes everything), but the startup thread should not run into a reset.
+- **Search node** 0.2.0: bootstrapped 1660 hotels from 3441 records in 8.9 s, **1676 rejected**: the
+  v2 snapshots still in the compacted topics (not yet compacted away), which the v3 codec refuses;
+  each has a newer v3 record. Warm-up 2176 searches in 5.3 s.
+- **Checks through the Netlify proxy**: destinations, availability on 10/100/1000-hotel destinations
+  (100 hotels: 0.48 ms compute), valuation, a TEST prebook + release; the site's search page in a
+  browser (100 hotels in 5.15 ms of compute on the first visit, cold).
+- **Browser demo** (`/try-in-your-browser`): the wasm package rebuilt from the v3 Rust port and the v3
+  golden bundle of destination 1 (wasm golden 300/300), site redeployed. Fixed on the way: the Rust
+  API wrote the hotel's *position* in the catalog in `rateId` (`h24` for hotel 34; also in v2), the Java
+  node writes the hotel id; nothing parses it in Rust, so it was only visible. Rust golden 3169/3169.
