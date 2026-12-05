@@ -1439,3 +1439,29 @@ the room's line directly) and `lineInventory` (shares, fallbacks); `restrictions
 `occupancyFits` also weigh more. Next: fast paths that keep v2-shaped data on v2 cost (a per-offer
 "has v3 conditions" flag, a direct line when a room has one line and no use mask), measured the
 same way.
+
+### Same day · first fast paths for v2-shaped data
+
+Two arrays derived when a snapshot is built or decoded (not serialized: the wire format and the
+ports' golden data do not change; `expected.csv` regenerated and byte-identical):
+- `offPlain[o]`: the offer has no v3 condition; `offerConditions` checks the v2 conditions first and
+  stops there for plain offers;
+- `poolRoomDirect[pool·rooms + room]`: the first line in matching order takes any occupancy, so
+  `matchingLine` returns it with one load instead of walking the uses.
+
+Interleaved v2 / v3 / v3+fast, ×2, JMH SampleTime 1 fork 5 × 2 s, 7 nights A2, load average up to
+23 (the three port agents were compiling): p50 µs
+
+| hotels | v2 | v3 | v3 + fast paths |
+|---:|---:|---:|---:|
+| 10 | 3.96, 4.00 | 5.12, 5.50 | 5.08, 5.33 |
+| 100 | 47.2, 50.7 | 60.5, 61.1 | 54.5, 54.7 |
+
+At 100 hotels the gap goes from +24 % to +11 %. At 10 hotels nothing changes (+30 %): a profile
+there (`docs/results/v3/profile-*-10h-*`) shows the inventory checks (`poolRoomLine`,
+`lineInventory`, `Bits.anySet`: ~18 % of samples vs ~8 % for v2's `inventory` + `anySet`) and
+`planSellable` (audience: 4.5 % vs 1.9 %). Part of it may be inlining: `searchHotel` grew and its
+callees are no longer inlined. Next suspects, not tried yet: per-line "has any free sale / on
+request" flags kept with the inventory (they change with inventory events), and a per-plan
+"audience is any" flag. Maintainability cost so far: two derived arrays (≈60 lines) and two early
+returns; the rules themselves are unchanged.

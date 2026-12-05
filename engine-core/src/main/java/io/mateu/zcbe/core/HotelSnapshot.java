@@ -173,6 +173,9 @@ public final class HotelSnapshot {
     final int[] pkgExtra;
     final byte[] cxType;
     final long[] cxPayment;
+    // derived on construction, not serialized: fast paths that keep v2-shaped data at v2 cost
+    final boolean[] offPlain;        // the offer has no v3 condition: only the v2 checks apply
+    final short[] poolRoomDirect;    // [pool * rooms + room] -> its first line if that line takes any occupancy, else -1
 
     // ---------------------------------------------------------------- packages
     final long[] pkgPlans;
@@ -413,6 +416,8 @@ public final class HotelSnapshot {
         taxCents = a.taxCents;
         taxMinAge = a.taxMinAge;
         taxMaxNights = a.taxMaxNights;
+        offPlain = plainOffers();
+        poolRoomDirect = directLines();
     }
 
     /** Copy-on-write of the inventory only: every contract array is shared with {@code base}. */
@@ -478,6 +483,8 @@ public final class HotelSnapshot {
         pkgPerInfant = base.pkgPerInfant;
         pkgFlatPerGuest = base.pkgFlatPerGuest;
         pkgOccupancy = base.pkgOccupancy;
+        offPlain = base.offPlain;
+        poolRoomDirect = base.poolRoomDirect;
         pkgExtra = base.pkgExtra;
         cxType = base.cxType;
         cxPayment = base.cxPayment;
@@ -811,6 +818,55 @@ public final class HotelSnapshot {
         pkgExtra = in.readInts();
         cxType = in.readBytes();
         cxPayment = in.readLongs();
+        offPlain = plainOffers();
+        poolRoomDirect = directLines();
+    }
+
+    /** Offers whose v3 conditions are all at their defaults (any client, audience, guests, promo, loyalty). */
+    private boolean[] plainOffers() {
+        int n = offClient.length;
+        boolean[] plain = new boolean[n];
+        if (offClientGroup.length != n || offAgentTypes.length != n || offSaleScopes.length != n || offPromo.length != n
+                || offLoyalty.length != n || offMinRooms.length != n || offMaxRooms.length != n || offMinGuests.length != n
+                || offMaxGuests.length != n || offGuestType.length != n || offOccupancy.length != n) {
+            return plain;                               // malformed: validate() rejects it
+        }
+        for (int o = 0; o < n; o++) {
+            boolean markets = true;
+            for (int k = 0; k < Limits.MARKET_WORDS && markets; k++) {
+                int at = o * Limits.MARKET_WORDS + k;
+                markets = at < offMarkets.length && offMarkets[at] == -1L;
+            }
+            plain[o] = markets && offClient[o] == 0 && offClientGroup[o] == 0 && offAgentTypes[o] == -1L
+                    && offSaleScopes[o] == -1L && offPromo[o] == 0 && offLoyalty[o] == -1L
+                    && offMinRooms[o] == 0 && offMaxRooms[o] == 0 && offMinGuests[o] == 0 && offMaxGuests[o] == 0
+                    && offGuestType[o] == 0 && offOccupancy[o] == 0;
+        }
+        return plain;
+    }
+
+    /**
+     * Per (pool, room), the line {@code Rules.matchingLine} returns for every occupancy when the first
+     * line in matching order takes any occupancy; -1 when the use must be looked up. Defensive on
+     * malformed input: {@link #validate} rejects it afterwards.
+     */
+    private short[] directLines() {
+        int n = Math.max(0, poolRoomStart.length - 1);
+        short[] direct = new short[n];
+        for (int at = 0; at < n; at++) {
+            direct[at] = -1;
+            int k = poolRoomStart[at];
+            if (k >= 0 && k < poolRoomStart[at + 1] && k < lineOrder.length) {
+                int line = lineOrder[k];
+                if (line >= 0 && line < lineUse.length) {
+                    int use = lineUse[line];
+                    if (use >= 0 && use < useMasks.length && useMasks[use] == 0) {
+                        direct[at] = (short) line;
+                    }
+                }
+            }
+        }
+        return direct;
     }
 
     // ---------------------------------------------------------------- index helpers (package)

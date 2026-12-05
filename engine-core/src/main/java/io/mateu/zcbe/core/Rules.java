@@ -236,6 +236,10 @@ final class Rules {
 
     /** First line of (pool, room) whose use allows the occupancy, or -1. */
     static int matchingLine(HotelSnapshot h, int pool, int r, int adults, int children) {
+        int direct = h.poolRoomDirect[pool * h.rooms + r];
+        if (direct >= 0) {
+            return direct;                              // the first line takes any occupancy (always, in v2-shaped data)
+        }
         long bit = adults < 8 && children < 8 ? 1L << (8 * adults + children) : 0;
         int at = pool * h.rooms + r;
         for (int k = h.poolRoomStart[at], end = h.poolRoomStart[at + 1]; k < end; k++) {
@@ -627,14 +631,19 @@ final class Rules {
      */
     static boolean offerConditions(HotelSnapshot h, int o, SearchRequest req, int lead) {
         int n = req.nights;
+        if ((h.offChannels[o] & (1L << req.channel)) == 0
+                || req.bookingDay < h.offBookFrom[o] || req.bookingDay >= h.offBookTo[o]
+                || n < h.offMinNights[o] || (h.offMaxNights[o] != 0 && n > h.offMaxNights[o])
+                || lead < h.offMinAdvance[o] || (h.offMaxAdvance[o] >= 0 && lead > h.offMaxAdvance[o])) {
+            return false;                               // the v2 conditions
+        }
+        if (h.offPlain[o]) {
+            return true;                                // no v3 condition: nothing else to check
+        }
         int guests = req.effAdults + req.effChildren;
         boolean kids = req.effChildren + req.effInfants > 0;
         long occupancyBit = req.effAdults < 8 && req.effChildren < 8 ? 1L << (8 * req.effAdults + req.effChildren) : 0;
-        return (h.offChannels[o] & (1L << req.channel)) != 0
-                && req.bookingDay >= h.offBookFrom[o] && req.bookingDay < h.offBookTo[o]
-                && n >= h.offMinNights[o] && (h.offMaxNights[o] == 0 || n <= h.offMaxNights[o])
-                && lead >= h.offMinAdvance[o] && (h.offMaxAdvance[o] < 0 || lead <= h.offMaxAdvance[o])
-                && req.roomsInRequest >= h.offMinRooms[o] && (h.offMaxRooms[o] == 0 || req.roomsInRequest <= h.offMaxRooms[o])
+        return req.roomsInRequest >= h.offMinRooms[o] && (h.offMaxRooms[o] == 0 || req.roomsInRequest <= h.offMaxRooms[o])
                 && guests >= h.offMinGuests[o] && (h.offMaxGuests[o] == 0 || guests <= h.offMaxGuests[o])
                 && !(h.offGuestType[o] == 1 && !kids) && !(h.offGuestType[o] == 2 && kids)
                 && (h.offOccupancy[o] == 0 || (h.offOccupancy[o] & occupancyBit) != 0)
