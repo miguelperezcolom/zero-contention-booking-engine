@@ -1716,3 +1716,24 @@ Where this leaves the 1000-hotel case: ~7 ms of CPU per request of the full mix 
 contiguous block with the hot data of a hotel: header, bands, masks, bits, offers, packages,
 markups), which touches every reader in the engine and the four ports' snapshot layout: a project,
 not a tweak. Not started.
+
+## 2026-12-05 · Engine · where a 1000-hotel search spends its misses (before a "contiguous block per hotel") · hetzner-cx23 EPYC-Rome
+
+Before packing each hotel's ~80 small arrays into one block, a diagnostic: `searchHotel` cut after each
+phase (temporary `-Dzcbe.phase`), JMH 7 nights A2, two rounds, per hotel of the destination:
+
+| phase reached | 100 hotels | 1000 hotels |
+|---|---|---|
+| open days + age classes | 0.01 µs | 0.014 µs |
+| + occupancy and house inventory (lines, allotment, bits) | 0.15 | 0.33–0.39 |
+| + offers and packages prepared | 0.20 | 0.51–0.55 |
+| full search (pricing loop) | 1.03 | 3.37–3.60 |
+
+Work per hotel that reaches pricing (golden-sized catalog, counted locally, 7 nights A2, 1000 hotels):
+1.9 plans, 8.0 room checks, 6.2 (room, board) bounds, 4.25 (room, board) priced, all to the end.
+
+Reading: the small arrays a block would merge cost at most ~0.3 µs of the ~2.5 µs that the 1000-hotel
+destination adds per hotel (≈13 %), an upper bound. The rest is the pricing loop, whose data is
+already in two arrays (`hdr`: plan headers, rooms, bounds, tariff tables; `cal`): what costs is the
+number of distinct lines read inside them (bounds [room][board][block] put each (room, board) on its
+own line; one `cal` line per (plan, room); tariff rows). The block per hotel was not started.
