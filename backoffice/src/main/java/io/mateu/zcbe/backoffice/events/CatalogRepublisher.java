@@ -23,7 +23,7 @@ import java.util.function.Supplier;
  * background, after the seed), or on demand: {@code POST /api/events/republish-all}.
  *
  * <p>One full republish at a time. A hotel deleted while the loop runs is skipped, not fatal. Work
- * that rewrites the hotels (the demo reset) runs {@link #exclusively}: it stops a running republish
+ * that rewrites the hotels (the startup seed, the demo reset) runs {@link #exclusively}: it stops a running republish
  * after its current hotel and keeps any other from starting until it is done.
  */
 @Component

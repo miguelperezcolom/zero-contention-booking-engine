@@ -36,6 +36,31 @@ class DemoResetTest extends BookingTestBase {
     }
 
     @Test
+    void aResetWaitsForTheStartupSeed() throws Exception {
+        // the startup seed runs after "Started" (runners do), with the reset endpoint already up
+        java.util.concurrent.CountDownLatch seeding = new java.util.concurrent.CountDownLatch(1);
+        long[] seedEnd = new long[1];
+        CompletableFuture<Object> seed = CompletableFuture.supplyAsync(() -> republisher.exclusively(() -> {
+            seeding.countDown();
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            seedEnd[0] = System.nanoTime();
+            return null;
+        }));
+        assertTrue(seeding.await(10, TimeUnit.SECONDS));
+
+        reset.reset();
+        long resetEnd = System.nanoTime();
+
+        seed.get(10, TimeUnit.SECONDS);
+        assertTrue(seedEnd[0] > 0 && seedEnd[0] < resetEnd, "the reset ran after the seed, not under it");
+        outbox.drain(rows -> { }, 1_000_000);
+    }
+
+    @Test
     void aResetStopsTheRunningRepublishAndRepublishesItself() throws Exception {
         // a long startup republish (the same hotel many times) still running when the reset comes
         List<Long> many = Collections.nCopies(100_000, HOTEL);
