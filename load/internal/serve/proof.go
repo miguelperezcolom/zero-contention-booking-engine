@@ -79,14 +79,17 @@ func (p *prover) token(origin string) string {
 
 func (p *prover) challenge(target, origin string) Challenge {
 	u, _ := url.Parse(origin)
-	return Challenge{
+	c := Challenge{
 		Target: target, Origin: origin, Token: p.token(origin),
 		HTTPURL: origin + ChallengePath,
-		DNSName: ChallengeDNSPrefix + u.Hostname(),
 		Note: "Publish the token, either as the whole body of a 200 response at http_url (no redirects) or as " +
 			"a TXT record at dns_name. It is checked before every test; remove it to revoke. All load is test traffic: " +
 			"searches only (GET /v2/hotel/available), no bookings.",
 	}
+	if net.ParseIP(u.Hostname()) == nil { // an IP address has no DNS name to hold a TXT record
+		c.DNSName = ChallengeDNSPrefix + u.Hostname()
+	}
+	return c
 }
 
 // verify checks the HTTP proof, then the DNS one. It returns the method that passed.

@@ -330,7 +330,7 @@ func TestResultsArePersistedAndShared(t *testing.T) {
 	json.NewDecoder(r.Body).Decode(&rec)
 	r.Body.Close()
 	if r.StatusCode != 200 || rec.ID != id || rec.Proof != "allow-list" || rec.Result == nil ||
-		len(rec.Result.Steps) != 2 || rec.Result.MaxSustainedRate != 40 || !strings.Contains(rec.Note, "no bookings") {
+		len(rec.Result.Steps) != 2 || rec.Result.MaxSustainedRate != 40 || len(rec.Ticks) < 1 || !strings.Contains(rec.Note, "no bookings") {
 		t.Fatalf("record: %d %+v", r.StatusCode, rec)
 	}
 	for _, bad := range []string{"../secret", "0123", "ZZZZZZZZZZZZZZZZ", "0123456789abcdef"} {

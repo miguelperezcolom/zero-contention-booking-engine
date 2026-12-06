@@ -179,7 +179,7 @@ restart or from another replica sharing the directory. Without the flag, results
 latency includes the network from the generator (see `rtt` and `machine.label`).
 
 **CORS** (`--cors-origin`): browser origins allowed to call the API directly, for the web panel
-(`web/src/pages/load-test.astro`). In `npm run dev` the site proxies `/api/load` to the service
+(`web/src/pages/load-test.astro`). In `npm run dev` the site proxies `/load-api` to the service
 instead (`ZCBE_LOAD`, default `http://localhost:8091`), so no CORS is needed there.
 
 **No login yet: expose `serve` only inside the cluster** (ClusterIP service, no ingress, or a

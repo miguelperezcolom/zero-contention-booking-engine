@@ -233,8 +233,9 @@ type TestRequest struct {
 	Target      string `json:"target"`
 	Rates       []int  `json:"rates"`
 	StepS       int    `json:"step_s"`
-	Destination int    `json:"destination"` // request set: the benchmark mix of this destination
-	Requests    int    `json:"requests"`    // how many distinct requests (default 5000)
+	Destination int    `json:"destination"`      // request set: the benchmark mix of this destination
+	Requests    int    `json:"requests"`         // how many distinct requests (default 5000)
+	Hotels      int    `json:"hotels,omitempty"` // hotels in that destination, as stated by the requester (the id alone says nothing)
 }
 
 // validate checks the caps and normalizes the target. It does not decide whether the target may be
@@ -270,6 +271,9 @@ func (s *Server) validate(tr *TestRequest) (string, error) {
 	}
 	if tr.Requests == 0 {
 		tr.Requests = 5000
+	}
+	if tr.Hotels < 0 || tr.Hotels > 1_000_000 {
+		return "", errors.New("hotels out of range 0..1000000")
 	}
 	if tr.Requests < 1 || tr.Requests > 50_000 {
 		return "", errors.New("requests out of range 1..50000")
@@ -368,14 +372,23 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	} else {
 		client = guardedClient(client, s.cfg.AllowPrivate)
 	}
+	set := fmt.Sprintf("destination %d, benchmark mix", tr.Destination)
+	if tr.Hotels > 0 {
+		set = fmt.Sprintf("destination %d (%d hotels, as stated by the requester), benchmark mix", tr.Destination, tr.Hotels)
+	}
 	cfg := runner.Config{
 		Target: target, Requests: reqs, Rates: tr.Rates, Step: time.Duration(tr.StepS) * time.Second,
-		RequestSet: fmt.Sprintf("destination %d, benchmark mix", tr.Destination),
+		RequestSet: set,
 		Timeout:    s.cfg.Timeout, MaxInFlight: s.cfg.MaxInFlight, RTTURL: target + "/health", CPUURL: cpuURL,
 		Label: s.cfg.Label, Client: client,
 		Criteria: runner.Criteria{MinAchieved: 0.95, MaxErrorsPct: 1},
-		OnTick:   func(tk runner.Tick) { t.publish("tick", tk) },
-		OnStep:   func(st runner.Step) { t.publish("step", st) },
+		OnTick: func(tk runner.Tick) {
+			t.mu.Lock()
+			t.ticks = append(t.ticks, tk)
+			t.mu.Unlock()
+			t.publish("tick", tk)
+		},
+		OnStep: func(st runner.Step) { t.publish("step", st) },
 	}
 	s.audit.Log(r, AuditEntry{Event: "started", Test: t.id, Target: target, Origin: origin, Proof: proof,
 		Rates: tr.Rates, StepS: tr.StepS, Destination: &tr.Destination})
@@ -391,6 +404,9 @@ func (s *Server) run(t *test, cfg runner.Config) {
 	res, err := runner.Run(s.ctx, cfg)
 	rec := &Record{ID: t.id, Target: t.target, Origin: t.origin, Proof: t.proof, Request: t.req,
 		Created: t.created, Finished: time.Now().UTC(), Note: recordNote, Result: res}
+	t.mu.Lock()
+	rec.Ticks = slices.Clone(t.ticks)
+	t.mu.Unlock()
 	entry := AuditEntry{Test: t.id, Target: t.target, Origin: t.origin, Proof: t.proof}
 	if err != nil {
 		rec.Error = err.Error()
@@ -546,6 +562,7 @@ type test struct {
 	events  []event
 	done    bool
 	record  *Record
+	ticks   []runner.Tick // the per-second series, kept in the record for the shared view
 	changed chan struct{} // closed and replaced on every new event
 }
 

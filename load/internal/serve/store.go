@@ -24,6 +24,7 @@ type Record struct {
 	Note     string         `json:"note"`
 	Error    string         `json:"error,omitempty"`
 	Result   *runner.Result `json:"result,omitempty"`
+	Ticks    []runner.Tick  `json:"ticks,omitempty"` // one per second, as streamed: the live chart, replayable
 }
 
 const recordNote = "zcbe-load result: searches only (GET /v2/hotel/available), synthetic test traffic, no bookings. " +
