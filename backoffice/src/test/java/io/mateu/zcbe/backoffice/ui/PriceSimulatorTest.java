@@ -72,12 +72,13 @@ class PriceSimulatorTest {
         assertEquals("1,391.60", rows.get(2).cells().get(3).value(), "the booking's net");
         assertEquals("42.00", rows.get(2).cells().get(5).value());
         assertEquals("1,433.60", rows.get(2).cells().get(6).value());
-        assertEquals(PriceSimulator.MIXED_NOTE, rows.get(3).cells().get(7).value());
+        assertEquals(3, rows.size(), "the rooms and the booking");
+        assertTrue(rows.get(1).cells().get(7).value().contains("2 adults + ages 5, 9"));
 
         MatrixGrid nights = (MatrixGrid) screen(mixed()).nightGrid();
         assertEquals(2, nights.sections().size(), "one group per room");
         MatrixSection family = nights.sections().get(1);
-        assertTrue(family.title().contains("2 adults + ages 5, 9") && family.title().contains("FAM SA"), family.title());
+        assertEquals("Room 2 · FAM SA", family.title());
         assertFalse(family.collapsed());
         assertEquals("129.80", family.rows().get(0).cells().get(5).value());
     }

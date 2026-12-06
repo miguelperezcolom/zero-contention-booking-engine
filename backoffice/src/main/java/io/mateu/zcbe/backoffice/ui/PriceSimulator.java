@@ -6,6 +6,7 @@ import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.Hidden;
 import io.mateu.uidl.annotations.KPI;
 import io.mateu.uidl.annotations.Label;
+import io.mateu.uidl.annotations.Notice;
 import io.mateu.uidl.annotations.ReadOnly;
 import io.mateu.uidl.annotations.Section;
 import io.mateu.uidl.annotations.Style;
@@ -131,7 +132,11 @@ public class PriceSimulator implements PostHydrationHandler, TitleSupplier {
     @Hidden
     transient PriceSimulation.Result result;
 
-    @Section("Every option")
+    @Section(value = "Every option", columns = 1)
+    @Notice(fullWidth = true)   // blank: hidden; set for a mixed booking
+    @Label("")
+    String optionsNote = "";
+
     @Label("")
     Callable<Component> optionGrid = this::optionGrid;
 
@@ -174,11 +179,13 @@ public class PriceSimulator implements PostHydrationHandler, TitleSupplier {
                             agentType, saleScope, promo, loyalty, extras));
         } catch (RuntimeException e) {
             result = null;
+            optionsNote = "";
             return List.of(this, Message.error(e.getMessage() == null ? e.toString() : e.getMessage()));
         }
         Option c = result.cheapest();
         availableCount = result.availableOptions() + (result.mixed() ? " (mixed rooms)" : "");
         penalties = String.join(" · ", result.penalties());
+        optionsNote = result.mixed() ? MIXED_NOTE : "";
         if (c == null) {
             total = "not available";
             answerPlan = answerRoom = "—";
@@ -241,11 +248,11 @@ public class PriceSimulator implements PostHydrationHandler, TitleSupplier {
     }
 
     static final String MIXED_NOTE = "Rooms of different occupancies: the list of every option is not available"
-            + " (it is per tariff, room and board); shown: the engine's answer, room by room";
+            + " (it is per tariff, room and board). Shown: the engine's answer, room by room, then the booking.";
 
     /**
      * A mixed booking: the engine's answer room by room (each valued alone), then the booking (markup
-     * and taxes apply to it, not to each room), then why there is no option list.
+     * and taxes apply to it, not to each room). Why there is no option list: {@link #optionsNote}.
      */
     private void mixedRows(List<MatrixRow> rows) {
         Option c = result.cheapest();
@@ -263,8 +270,6 @@ public class PriceSimulator implements PostHydrationHandler, TitleSupplier {
                 new MatrixCell(PriceSimulation.money(c.totalCents()), "success", true),
                 MatrixCell.of("the answer: " + result.rooms().size() + " rooms · "
                         + (c.refundable() ? "refundable" : "non-refundable"))), false, true));
-        rows.add(new MatrixRow("mixed", "", List.of(MatrixCell.of(""), MatrixCell.of(""), MatrixCell.of(""), MatrixCell.of(""),
-                MatrixCell.of(""), MatrixCell.of(""), MatrixCell.of(""), MatrixCell.of(MIXED_NOTE)), false, false));
     }
 
     Component nightGrid() {
@@ -277,8 +282,8 @@ public class PriceSimulator implements PostHydrationHandler, TitleSupplier {
             int k = 0;
             for (PriceSimulation.RoomPart p : result.rooms()) {
                 k++;
-                sections.add(new MatrixSection("room" + k, "Room " + k + " · " + p.guests() + " → " + p.room() + " "
-                        + p.board() + " · net " + PriceSimulation.money(p.netCents()), false,
+                // short: the title sits in the row-header column and widens it
+                sections.add(new MatrixSection("room" + k, "Room " + k + " · " + p.room() + " " + p.board(), false,
                         nightRows("r" + k + ":", p.nights(), p.stayPackages(), p.stayOffers())));
             }
         } else {
