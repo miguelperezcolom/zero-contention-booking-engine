@@ -108,6 +108,8 @@ async fn serve(jobs: SyncSender<Job>, req: Request<Incoming>) -> Result<Response
     let route = match req.uri().path() {
         "/v2/hotel/available" => Route::Available,
         "/v2/destinations" => Route::Destinations,
+        // cheap, on the IO thread: never queued behind searches (the generator reads it per step)
+        "/v2/admin/cpu" => return Ok(json(StatusCode::OK, Bytes::from(cpu_json()))),
         _ => return Ok(json(StatusCode::NOT_FOUND, Bytes::from_static(b"{\"error\":\"not found\"}"))),
     };
     if req.method() != Method::GET {
@@ -127,6 +129,29 @@ async fn serve(jobs: SyncSender<Job>, req: Request<Incoming>) -> Result<Response
     }
     let (status, body) = rx.await.expect("worker dropped the reply");
     Ok(json(status, body))
+}
+
+/// CPU time of the process and the CPU model, for the load generator's requests per CPU-second
+/// (load/README.md). Linux: utime + stime of /proc/self/stat in clock ticks (USER_HZ = 100, so 10 ms
+/// resolution; a step lasts seconds). Elsewhere cpuNanos is -1 and the generator leaves it out.
+fn cpu_json() -> String {
+    let nanos = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|st| {
+            let rest = &st[st.rfind(')')? + 2..]; // after "pid (comm) ": field 3 onwards
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            Some((f.get(11)?.parse::<i64>().ok()? + f.get(12)?.parse::<i64>().ok()?) * 10_000_000)
+        })
+        .unwrap_or(-1);
+    let model = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|c| c.lines().find(|l| l.starts_with("model name") || l.starts_with("Model")).map(|l| {
+            l.split_once(':').map_or("", |(_, v)| v.trim()).chars().filter(|c| c.is_ascii_graphic() || *c == ' ')
+                .filter(|c| *c != '"' && *c != '\\').take(80).collect::<String>()
+        }))
+        .unwrap_or_else(|| format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    format!("{{\"cpuNanos\":{nanos},\"cpus\":{cpus},\"cpuModel\":\"{model}\",\"engine\":\"rust\"}}")
 }
 
 fn main() {

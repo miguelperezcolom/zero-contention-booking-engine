@@ -23,6 +23,11 @@ public final class ValuationGrid {
     int plan;
     int room;
     int board;
+    int pricedRoom;
+    int pricedBoard;
+    long points;
+    long vatCents;
+    int line;
     long offers;
     int extraAdultCount;
     long stayOffer;
@@ -57,6 +62,31 @@ public final class ValuationGrid {
 
     public int board() {
         return board;
+    }
+
+    /** Room the option is priced as ({@link #room()} is the room sold, after a room upgrade). */
+    public int pricedRoom() {
+        return pricedRoom;
+    }
+
+    /** Board the option is priced as ({@link #board()} is the board sold, after a board upgrade). */
+    public int pricedBoard() {
+        return pricedBoard;
+    }
+
+    /** VAT on top of the selling price (plans priced without taxes); included in {@link #taxCents()}. */
+    public long vatCents() {
+        return vatCents;
+    }
+
+    /** Informative price in loyalty points (0 = none). */
+    public long points() {
+        return points;
+    }
+
+    /** Inventory line the option sells from. */
+    public int line() {
+        return line;
     }
 
     /** Applied offers: bit {@code o} = offer index {@code o} of the hotel. */

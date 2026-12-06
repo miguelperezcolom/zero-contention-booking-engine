@@ -98,7 +98,7 @@ public final class ContractExtractor {
             int sellFrom = s.planSellFrom(p);
             int sellTo = s.planSellTo(p);
             return new HotelContract.RatePlan(n.planCodes()[p], n.planNames()[p], s.pricingMode(p), s.commercialModel(p),
-                    numbers(s.planChannels(p)), numbers(s.planMarkets(p)),
+                    numbers(s.planChannels(p)), numbers(s.planMarkets(p, 0)),
                     sellFrom == HotelSnapshotBuilder.OPEN_START ? null : LocalDate.ofEpochDay(sellFrom),
                     sellTo == HotelSnapshotBuilder.OPEN_END ? null : LocalDate.ofEpochDay(sellTo - 1L),
                     s.commissionBp(p), childPct, s.infantPct(p),

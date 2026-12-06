@@ -8,6 +8,7 @@ import io.mateu.zcbe.core.HotelSnapshot;
 import io.mateu.zcbe.core.HotelSnapshotBuilder;
 import io.mateu.zcbe.core.Limits;
 import io.mateu.zcbe.core.SearchEngine;
+import io.mateu.zcbe.core.RateConditions;
 import io.mateu.zcbe.core.SearchRequest;
 import io.mateu.zcbe.core.SearchResult;
 import io.mateu.zcbe.core.ValuationGrid;
@@ -117,6 +118,9 @@ public final class SearchNode {
     }
 
     public static void main(String[] args) throws IOException {
+        // TCP_NODELAY on accepted connections (the JDK server leaves Nagle on): on Linux a response written
+        // in two segments otherwise waits for the client's delayed ACK, ~40 ms per request (JOURNAL 2026-12-05)
+        System.setProperty("sun.net.httpserver.nodelay", System.getProperty("sun.net.httpserver.nodelay", "true"));
         int port = Integer.getInteger("zcbe.port", 8080);
         int threads = Integer.getInteger("zcbe.threads", Runtime.getRuntime().availableProcessors());
         String sizes = System.getProperty("zcbe.hotels");
@@ -203,12 +207,13 @@ public final class SearchNode {
         server.createContext("/v2/hotel/valuation", ex -> handle(ex, Route.VALUATION));
         server.createContext("/v2/destinations", ex -> handle(ex, Route.DESTINATIONS));
         server.createContext("/v2/admin/status", ex -> handle(ex, Route.STATUS));
+        server.createContext("/v2/admin/cpu", ex -> handle(ex, Route.CPU));
         server.createContext("/v2/admin/hotel", ex -> handle(ex, Route.HOTEL));
         server.start();
         return server;
     }
 
-    enum Route { AVAILABLE, VALUATION, DESTINATIONS, STATUS, HOTEL }
+    enum Route { AVAILABLE, VALUATION, DESTINATIONS, STATUS, HOTEL, CPU }
 
     private static final byte[] RATE_LIMITED = "{\"error\":\"too many requests, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -249,11 +254,24 @@ public final class SearchNode {
             }
             w.query.parse(ex.getRequestURI().getRawQuery());
             switch (route) {
-                case AVAILABLE -> available(w);
-                case VALUATION -> valuation(w);
-                case DESTINATIONS -> destinations(w);
-                case STATUS -> status(w);
-                case HOTEL -> hotel(w);
+                case AVAILABLE:
+                    available(w);
+                    break;
+                case VALUATION:
+                    valuation(w);
+                    break;
+                case DESTINATIONS:
+                    destinations(w);
+                    break;
+                case STATUS:
+                    status(w);
+                    break;
+                case HOTEL:
+                    hotel(w);
+                    break;
+                case CPU:
+                    cpu(w);
+                    break;
             }
         } catch (ApiException e) {
             status = e.status;
@@ -292,8 +310,7 @@ public final class SearchNode {
             throw new ApiException(400, "checkout must be 1.." + Limits.MAX_NIGHTS + " nights after checkin");
         }
         occupancy(q, req.set(destination, checkIn, nights, bookingDay, q.occupancyAdults()));
-        req.rooms(q.has("rooms") ? q.intParam("rooms") : 1);
-        req.channel(q.has("channel") ? q.intParam("channel") : 0, q.has("market") ? q.intParam("market") : 0);
+        roomsAndConditions(q, req);
 
         w.ensureCapacity(catalog.get().hotelsIn(destination));
         long t0 = System.nanoTime();
@@ -340,15 +357,34 @@ public final class SearchNode {
                     .name(F_HOTEL_ID).value(r.hotelId(i))
                     .name(F_HOTEL_NAME).rawValue(info.hotelName(hi))
                     .name(F_STARS).value(info.stars(hi))
-                    .name(F_BEST_DEAL).beginObject()
-                    .name(F_RATE_ID);
-            rateId(j, w, r.hotelId(i), r.plan(i), r.room(i), r.board(i), req);
+                    .name(F_BEST_DEAL).beginObject();
+            boolean mixed = r.mixedRooms(i) > 0;
+            if (!mixed) {                               // a mixed booking is not re-valuated by rate id (yet)
+                j.name(F_RATE_ID);
+                rateId(j, w, r.hotelId(i), r.plan(i), r.pricedRoom(i), r.pricedBoard(i), req);
+            }
             j.name(F_PLAN_ID).value(r.plan(i))
                     .name(F_PLAN_NAME).rawValue(info.planName(hi, r.plan(i)))
                     .name(F_ROOM_ID).rawValue(info.roomCode[r.room(i) % info.roomCode.length])
                     .name(F_ROOM_NAME).rawValue(info.roomName[r.room(i) % info.roomName.length])
                     .name(F_BOARD_ID).rawValue(info.boardCode[r.board(i)])
                     .name(F_BOARD_NAME).rawValue(info.boardName[r.board(i)]);
+            if (r.pricedRoom(i) != r.room(i) || r.pricedBoard(i) != r.board(i)) {   // an upgrade offer
+                j.name(F_PRICED_ROOM_ID).rawValue(info.roomCode[r.pricedRoom(i) % info.roomCode.length])
+                        .name(F_PRICED_BOARD_ID).rawValue(info.boardCode[r.pricedBoard(i)]);
+            }
+            if (mixed) {
+                j.name(F_ROOMS).beginArray();
+                for (int m = 0; m < r.mixedRooms(i); m++) {
+                    j.beginObject()
+                            .name(F_ROOM_ID).rawValue(info.roomCode[r.room(i, m) % info.roomCode.length])
+                            .name(F_ROOM_NAME).rawValue(info.roomName[r.room(i, m) % info.roomName.length])
+                            .name(F_BOARD_ID).rawValue(info.boardCode[r.board(i, m)])
+                            .name(F_PRICED_ROOM_ID).rawValue(info.roomCode[r.pricedRoom(i, m) % info.roomCode.length])
+                            .endObject();
+                }
+                j.endArray();
+            }
             money(j, F_NET, r.netCents(i));
             money(j, F_SELLING, r.sellingCents(i));
             money(j, F_TAX, r.taxCents(i));
@@ -382,7 +418,7 @@ public final class SearchNode {
         if (id == null) {
             throw new ApiException(400, "rateId required");
         }
-        String[] p = id.split("\\.");
+        String[] p = RateConditions.base(id).split("\\.");
         if (p.length < 11 || p[0].charAt(0) != 'h' || p[1].charAt(0) != 'p' || p[2].charAt(0) != 'r' || p[3].charAt(0) != 'b') {
             throw new ApiException(400, "malformed rateId");
         }
@@ -401,6 +437,7 @@ public final class SearchNode {
         for (int k = 11; k < p.length; k++) {
             req.addChild(Integer.parseInt(p[k]));
         }
+        RateConditions.apply(id, req);
         ValuationGrid g = w.grid;
         if (!Valuator.valuate(cat, hotelIndex, plan, room, board, req, g)) {
             throw new ApiException(409, "option no longer available");
@@ -412,10 +449,10 @@ public final class SearchNode {
                 .name(F_HOTEL_NAME).rawValue(info.hotelName(hotelIndex))
                 .name(F_PLAN_ID).value(plan)
                 .name(F_PLAN_NAME).rawValue(info.planName(hotelIndex, plan))
-                .name(F_ROOM_ID).rawValue(info.roomCode[room % info.roomCode.length])
-                .name(F_ROOM_NAME).rawValue(info.roomName[room % info.roomName.length])
-                .name(F_BOARD_ID).rawValue(info.boardCode[board])
-                .name(F_BOARD_NAME).rawValue(info.boardName[board])
+                .name(F_ROOM_ID).rawValue(info.roomCode[g.room() % info.roomCode.length])
+                .name(F_ROOM_NAME).rawValue(info.roomName[g.room() % info.roomName.length])
+                .name(F_BOARD_ID).rawValue(info.boardCode[g.board()])
+                .name(F_BOARD_NAME).rawValue(info.boardName[g.board()])
                 .name(F_ROOMS).value(g.rooms())
                 .name(F_EXTRA_ADULTS).value(g.extraAdultCount())
                 .name(F_REFUNDABLE).value(g.refundable())
@@ -474,6 +511,19 @@ public final class SearchNode {
     }
 
     /** Readiness, catalog size and, when fed by events, feed counters and visibility latency (µs). */
+    /**
+     * CPU time used by this process so far (every thread: search, HTTP, GC, JIT), for the load
+     * generator's requests per CPU-second (load/README.md). Cheap: no search, no catalog.
+     */
+    private void cpu(Worker w) {
+        w.json.reset().beginObject()
+                .name(F_CPU_NANOS).value(CpuInfo.processCpuNanos())
+                .name(F_CPUS).value(Runtime.getRuntime().availableProcessors())
+                .name(F_CPU_MODEL).asciiValue(CpuInfo.MODEL)
+                .name(F_ENGINE).asciiValue("java " + Runtime.version().feature())
+                .endObject();
+    }
+
     private void status(Worker w) {
         Catalog cat = catalog.get();
         JsonWriter j = w.json.reset().beginObject()
@@ -523,6 +573,48 @@ public final class SearchNode {
         }
     }
 
+    /**
+     * Rooms (identical: {@code rooms=n}; different: {@code extraRooms=2-5;1}, the rooms after the first,
+     * each {@code adults[-childAge]*}), channel and market, and the model v3 conditions: buyer
+     * ({@code client}, {@code clientGroup}, {@code agentType}, {@code saleScope}), {@code promo},
+     * {@code loyalty}, {@code extras=code:qty,...}.
+     */
+    private static void roomsAndConditions(Query q, SearchRequest req) {
+        String extraRooms = q.get("extraRooms");
+        if (extraRooms == null || extraRooms.isEmpty()) {
+            req.rooms(q.has("rooms") ? q.intParam("rooms") : 1);
+        } else {
+            for (String room : extraRooms.split(";")) {
+                String[] a = room.trim().split("-");
+                int[] ages = new int[a.length - 1];
+                for (int c = 1; c < a.length; c++) {
+                    ages[c - 1] = Integer.parseInt(a[c].trim());
+                }
+                req.room(Integer.parseInt(a[0].trim()), ages);
+            }
+            if (q.has("rooms") && q.intParam("rooms") != req.roomCount()) {
+                throw new ApiException(400, "rooms must count every room: the first one and extraRooms");
+            }
+        }
+        req.channel(q.has("channel") ? q.intParam("channel") : 0, q.has("market") ? q.intParam("market") : 0);
+        req.buyer(q.has("client") ? q.intParam("client") : 0, q.has("clientGroup") ? q.intParam("clientGroup") : 0,
+                q.has("agentType") ? q.intParam("agentType") : 0, q.has("saleScope") ? q.intParam("saleScope") : 0);
+        if (q.has("promo")) {
+            req.promo(q.intParam("promo"));
+        }
+        if (q.has("loyalty")) {
+            req.loyalty(q.intParam("loyalty"));
+        }
+        String extras = q.get("extras");
+        if (extras != null && !extras.isEmpty()) {
+            for (String e : extras.split(",")) {
+                int colon = e.indexOf(':');
+                req.extra(Integer.parseInt((colon < 0 ? e : e.substring(0, colon)).trim()),
+                        colon < 0 ? 1 : Integer.parseInt(e.substring(colon + 1).trim()));
+            }
+        }
+    }
+
     private static void rateId(JsonWriter j, Worker w, int hotelId, int plan, int room, int board, SearchRequest req) {
         StringBuilder sb = w.text;
         sb.setLength(0);
@@ -534,6 +626,7 @@ public final class SearchNode {
         for (int c = 0; c < req.childCount(); c++) {
             sb.append('.').append(req.childAge(c));
         }
+        RateConditions.append(sb, req);
         j.asciiValue(sb);
     }
 
@@ -669,6 +762,8 @@ public final class SearchNode {
     private static final byte[] F_MARKUP = JsonWriter.field("markup");
     private static final byte[] F_REFUNDABLE = JsonWriter.field("refundable");
     private static final byte[] F_ON_REQUEST = JsonWriter.field("onRequest");
+    private static final byte[] F_PRICED_ROOM_ID = JsonWriter.field("pricedRoomId");
+    private static final byte[] F_PRICED_BOARD_ID = JsonWriter.field("pricedBoardId");
     private static final byte[] F_OFFERS = JsonWriter.field("offers");
     private static final byte[] F_EFFECT = JsonWriter.field("effect");
     private static final byte[] F_VALUE = JsonWriter.field("value");
@@ -681,6 +776,10 @@ public final class SearchNode {
     private static final byte[] F_DAYS = JsonWriter.field("days");
     private static final byte[] F_BASIS = JsonWriter.field("basis");
     private static final byte[] F_READY = JsonWriter.field("ready");
+    private static final byte[] F_CPU_NANOS = JsonWriter.field("cpuNanos");
+    private static final byte[] F_CPUS = JsonWriter.field("cpus");
+    private static final byte[] F_CPU_MODEL = JsonWriter.field("cpuModel");
+    private static final byte[] F_ENGINE = JsonWriter.field("engine");
     private static final byte[] F_FEED = JsonWriter.field("feed");
     private static final byte[] F_SNAPSHOTS = JsonWriter.field("snapshots");
     private static final byte[] F_INVENTORIES = JsonWriter.field("inventories");

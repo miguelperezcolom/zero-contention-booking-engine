@@ -66,6 +66,9 @@ public final class Router {
     }
 
     public static void main(String[] args) throws IOException {
+        // TCP_NODELAY on accepted connections (the JDK server leaves Nagle on): on Linux a response written
+        // in two segments otherwise waits for the client's delayed ACK, ~40 ms per request (JOURNAL 2026-12-05)
+        System.setProperty("sun.net.httpserver.nodelay", System.getProperty("sun.net.httpserver.nodelay", "true"));
         String file = System.getProperty("zcbe.shards");
         if (file == null) {
             throw new IllegalArgumentException("-Dzcbe.shards=<shard map file> required");
@@ -87,9 +90,21 @@ public final class Router {
         }
     }
 
+    /**
+     * One virtual thread per task (Java 21). Looked up by reflection so the module also compiles for
+     * Java 11 (the Raspberry Pi build); there, a cached pool of platform threads.
+     */
+    static ExecutorService virtualThreads() {
+        try {
+            return (ExecutorService) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null);
+        } catch (ReflectiveOperationException e) {
+            return Executors.newCachedThreadPool();
+        }
+    }
+
     HttpServer start(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 4096);
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        ExecutorService pool = virtualThreads();
         server.setExecutor(pool);
         server.createContext("/v2/hotel/available", ex -> admitted(ex, this::available));
         server.createContext("/v2/hotel/valuation", ex -> admitted(ex, this::valuation));

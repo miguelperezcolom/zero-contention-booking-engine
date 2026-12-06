@@ -108,12 +108,12 @@ public class BookingService {
     }
 
     /** Units still free per allotment night after the hold, or a 409. Free sale / on request nights are not checked. */
-    private static void checkCapacity(HotelSnapshot h, RateId r, int d0, InventoryUsage.Nights locked) {
+    private static void checkCapacity(HotelSnapshot h, RateId r, int room, int d0, InventoryUsage.Nights locked) {
         for (int i = 0; i < r.nights(); i++) {
-            if (h.inventoryMode(r.room(), d0 + i) != InventoryMode.ALLOTMENT) {
+            if (h.inventoryMode(room, d0 + i) != InventoryMode.ALLOTMENT) {
                 continue;
             }
-            int allotment = h.allotment(r.room(), d0 + i);
+            int allotment = h.allotment(room, d0 + i);
             if (locked.sold()[i] + locked.held()[i] + r.rooms() > allotment) {
                 throw new BookingException(409, "sold out: no units left on " + LocalDate.ofEpochDay(r.checkIn() + i));
             }
@@ -133,17 +133,21 @@ public class BookingService {
         Instant now = clock.instant();
         Instant expires = now.plus(holdTtl);
         Checked done = tx.execute(s -> {
-            String room = base.roomCodes().get(r.room());
+            int sold = first.grid().room();             // the room the guest gets (an upgrade offer may change it)
+            String room = base.roomCodes().get(sold);
             LocalDate from = LocalDate.ofEpochDay(r.checkIn());
             InventoryUsage.Nights locked = usage.lockNights(r.hotelId(), room, from, r.nights());
-            checkCapacity(base.snapshot(), r, first.d0(), locked);
+            checkCapacity(base.snapshot(), r, sold, first.d0(), locked);
             usage.add(r.hotelId(), room, from, r.nights(), 0, r.rooms());
             SnapshotCache.Base current = events.usageChanged(r.hotelId());   // hotel row locked from here to commit
             Checked c = first;
             if (current.writeRev() != base.writeRev()) {
                 // the contract or the inventory changed since the check: check again against what commits
                 c = check(current, r);
-                checkCapacity(current.snapshot(), r, c.d0(), locked);
+                if (c.grid().room() != sold) {
+                    throw new BookingException(409, "the option changed while booking: search again");
+                }
+                checkCapacity(current.snapshot(), r, sold, c.d0(), locked);
             }
             insertHold(holdId, reference, rateId, r, c, now, expires);
             return c;
@@ -162,7 +166,7 @@ public class BookingService {
         if (changed) {
             rs.put("previousTotal", money(expectedTotalCents));
         }
-        option(rs, done.base(), r.plan(), r.room(), r.board(), r.checkIn(), r.nights(), r.rooms(), r.adults(),
+        option(rs, done.base(), r.plan(), g.room(), g.board(), r.checkIn(), r.nights(), r.rooms(), r.adults(),
                 r.childAgesCsv(), g.onRequest(), tiers(done.base().snapshot(), r.plan()));
         rs.put("refundable", g.refundable());
         rs.put("net", money(g.netCents()));
@@ -202,8 +206,8 @@ public class BookingService {
                         + " night_units, cancellation, created_at, expires_at)"
                         + " values (?, ?, 'HELD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 holdId, reference, rateId, r.hotelId(), b.hotelName(), b.contractVersion(), r.plan(), b.planCodes().get(r.plan()),
-                b.planNames().get(r.plan()), r.room(), b.roomCodes().get(r.room()), b.roomNames().get(r.room()),
-                Board.values()[r.board()].name(), Date.valueOf(LocalDate.ofEpochDay(r.checkIn())), r.nights(),
+                b.planNames().get(r.plan()), g.room(), b.roomCodes().get(g.room()), b.roomNames().get(g.room()),
+                Board.values()[g.board()].name(), Date.valueOf(LocalDate.ofEpochDay(r.checkIn())), r.nights(),
                 Date.valueOf(LocalDate.ofEpochDay(c.bookingDay())), r.rooms(), r.channel(), r.market(), r.adults(),
                 r.childAgesCsv(), g.onRequest(), g.netCents(), g.sellingCents(), g.taxCents(), g.totalCents(),
                 b.snapshot().currency(), nightUnits.toString(), encodeTiers(tiers(b.snapshot(), r.plan())),

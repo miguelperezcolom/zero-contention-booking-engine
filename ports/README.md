@@ -42,6 +42,23 @@ so the rule moves the total by at least one cent.
 | 108 | offers: early booking / last minute at the boundary days, long stay min/max nights, booking window, channel and board scopes, best single vs combinable cascade, per-stay amount above the stay (clamped to 0), arrival in the past |
 | 109 | stays of 28-60 nights across the 28-day price-bound blocks, rooms not for sale on some nights, last night of the horizon |
 
+### Random section (oracle-certified)
+
+Last come 110 random hotels (`engine-core/.../RandomHotels.java`, ids 900001-900110, destinations
+900 and 901) and 2,000 random requests (a quarter with mixed occupancies, some for the other
+destination): every feature of the model mixed, horizons past 64 days, stays across the horizon
+edges, same-day and late bookings, hotels with identical prices everywhere (ties), one unit per
+line (rooms of a booking that collide). These are the scenarios on which
+`FastPathAgainstOracleTest` checks the Java engine against a slow, plain oracle, so a port that
+matches them matches the oracle too. The lines before stay byte-identical (3,169 requests,
+235,076 expected lines in all).
+
+It caught a real bug (2026-12-05), in Java and in the three ports: the lower bound that prunes
+options with offers could end above the true price (per-night percent discounts round half up;
+free nights truncated their share), so a tied or slightly cheaper option was skipped. With the
+fix reverted, 81 lines of the random section change (e.g. board 2 instead of 0 at the same
+price) and `go test ./golden/` fails on them.
+
 Each of the three rules no port caught before was checked by mutating the Java engine and
 regenerating (the 900 synthetic requests never change):
 

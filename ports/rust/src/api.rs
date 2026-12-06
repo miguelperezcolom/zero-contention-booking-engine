@@ -38,7 +38,7 @@ pub struct Query<'a> {
 
 impl<'a> Query<'a> {
     pub fn parse(raw: &'a str) -> Query<'a> {
-        let pairs = raw.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| !k.is_empty()).take(16).collect();
+        let pairs = raw.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| !k.is_empty()).take(32).collect();
         Query { pairs }
     }
 
@@ -129,7 +129,9 @@ pub struct Page {
 }
 
 /// Fills `req` from `destination, checkin, checkout, occupancy=adults[-age]*, rooms, channel,
-/// market, bookingDate` (default `today`), and returns the page (`limit` 1..1000, default 50).
+/// market, bookingDate` (default `today`) and the optional model-v3 fields `extraRooms, bookingMinute,
+/// client, clientGroup, agentType, saleScope, promo, loyalty, extras`; returns the page (`limit`
+/// 1..1000, default 50).
 pub fn parse_available(q: &Query<'_>, today: i32, req: &mut SearchRequest) -> Result<Page, ApiError> {
     let destination = q.int("destination")?;
     let check_in = q.date("checkin")?;
@@ -152,8 +154,39 @@ pub fn parse_available(q: &Query<'_>, today: i32, req: &mut SearchRequest) -> Re
     for age in parts {
         req.add_child(age?).map_err(|_| bad("bad request"))?;
     }
-    req.set_rooms(q.int_or("rooms", 1)?).map_err(|_| bad("bad request"))?;
+    // model v3 (optional): mixed rooms "adults/age.age;adults/" after the first room, else `rooms`
+    // identical rooms; buyer, promo code index, loyalty tier, extras "code:qty;...", booking minute
+    match q.get("extraRooms") {
+        Some(extra_rooms) => {
+            let mut ages = Vec::new();
+            for room in extra_rooms.split(';') {
+                let (adults, children) = room.split_once('/').ok_or_else(|| bad("extraRooms must be adults/age.age;..."))?;
+                ages.clear();
+                for age in children.split('.').filter(|a| !a.is_empty()) {
+                    ages.push(age.parse().map_err(|_| bad("bad request"))?);
+                }
+                req.room(adults.parse().map_err(|_| bad("bad request"))?, &ages).map_err(|_| bad("bad request"))?;
+            }
+        }
+        None => {
+            req.set_rooms(q.int_or("rooms", 1)?).map_err(|_| bad("bad request"))?;
+        }
+    }
     req.set_channel(q.int_or("channel", 0)?, q.int_or("market", 0)?).map_err(|_| bad("bad request"))?;
+    if q.get("bookingMinute").is_some() {
+        req.booking_time(q.int("bookingMinute")?);
+    }
+    req.buyer(q.int_or("client", 0)?, q.int_or("clientGroup", 0)?, q.int_or("agentType", 0)?, q.int_or("saleScope", 0)?)
+        .map_err(|_| bad("bad request"))?;
+    req.set_promo(q.int_or("promo", 0)?).map_err(|_| bad("bad request"))?;
+    req.set_loyalty(q.int_or("loyalty", 0)?).map_err(|_| bad("bad request"))?;
+    if let Some(extras) = q.get("extras") {
+        for extra in extras.split(';').filter(|e| !e.is_empty()) {
+            let (code, qty) = extra.split_once(':').ok_or_else(|| bad("extras must be code:quantity;..."))?;
+            let num = |v: &str| v.parse::<i32>().map_err(|_| bad("bad request"));
+            req.extra(num(code)?, num(qty)?).map_err(|_| bad("bad request"))?;
+        }
+    }
     let limit = q.int_or("limit", 50)?.clamp(1, 1000) as usize;
     let offset = q.int_or("offset", 0)?.max(0) as usize;
     Ok(Page { limit, offset })
@@ -167,8 +200,8 @@ fn money(out: &mut Vec<u8>, field: &str, cents: i64) {
     write!(out, "\"{field}\":{{\"cents\":{cents},\"amount\":{sign}{}.{:02},\"currency\":\"EUR\"}}", c / 100, c % 100).unwrap();
 }
 
-fn rate_id(out: &mut Vec<u8>, hi: u32, p: u8, r: u8, b: u8, q: &SearchRequest) {
-    write!(out, "\"h{hi}.p{p}.r{r}.b{b}.{}.{}.{}.{}.{}.{}.{}", q.check_in, q.nights, q.booking_day, q.rooms, q.channel,
+fn rate_id(out: &mut Vec<u8>, hotel_id: i32, p: u8, r: u8, b: u8, q: &SearchRequest) {
+    write!(out, "\"h{hotel_id}.p{p}.r{r}.b{b}.{}.{}.{}.{}.{}.{}.{}", q.check_in, q.nights, q.booking_day, q.rooms, q.channel,
            q.market, q.adults).unwrap();
     for a in q.children() {
         write!(out, ".{a}").unwrap();
@@ -203,7 +236,7 @@ pub fn render_available(cat: &Catalog, q: &SearchRequest, r: &SearchResult, page
         let (room_id, room_name) = ROOM_NAMES[room as usize % ROOM_NAMES.len()];
         let (board_id, board_name) = BOARD_NAMES[board as usize % BOARD_NAMES.len()];
         write!(out, "{{\"hotelId\":{},\"hotelName\":\"Hotel {}\",\"bestDeal\":{{\"rateId\":", r.hotel_id[i], r.hotel_id[i]).unwrap();
-        rate_id(out, hi, plan, room, board, q);
+        rate_id(out, r.hotel_id[i], plan, room, board, q); // the hotel id, as the Java node does
         write!(out, ",\"planId\":{plan},\"planName\":\"Plan {plan}\",\"roomId\":\"{room_id}\",\"roomName\":\"{room_name}\",\
                      \"boardId\":\"{board_id}\",\"boardName\":\"{board_name}\",").unwrap();
         money(out, "net", r.net_cents[i]);

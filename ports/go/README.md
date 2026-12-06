@@ -1,13 +1,17 @@
 # Go port of the search engine
 
 Go 1.23, standard library only. Same packed snapshot, same rules, same integer money, same pruning
-and tie-breaks as `engine-core`: **900/900 golden requests equal** (212,107 result lines).
+and tie-breaks as `engine-core` (model v3, snapshot format 2: audience, inventory pools and lines,
+positional prices and per-plan bands, offers v3 with upgrades, optional extras, markup limits,
+exchange rate, VAT, mixed occupancies): **1169/1169 golden requests equal** (212,348 result lines,
+269 of them hand-built edge cases).
 
 | path | what |
 |---|---|
 | `engine/codec.go` | `ZCBS` snapshot and `ZCBI` inventory decoder (+ `EncodeInventory` for tests) |
 | `engine/snapshot.go` | `Snapshot`: the packed layout of `HotelSnapshot` (`hdr []int32`, `cal []int16`, `masks`/`bits []uint64`, ...), `WithInventory` copy-on-write |
-| `engine/rules.go`, `engine/search.go` | the hot path: `Rules` and `SearchEngine`, line by line |
+| `engine/rules.go`, `engine/search.go` | the hot path: `Rules` and `SearchEngine`, line by line (mixed occupancies included) |
+| `engine/valuator.go` | the part of `Valuator.valuate` the mixed-occupancy search needs (no per-night grid) |
 | `engine/catalog.go` | immutable `Catalog` + `CatalogRef` (`atomic.Pointer[Catalog]`) |
 | `engine/request.go`, `engine/result.go` | caller-owned `Request` (working state in fixed arrays) and `Result` |
 | `mix/` | `java.util.SplittableRandom` + `RequestMix` ported bit for bit: the benchmark uses the Java requests |
@@ -64,7 +68,8 @@ curl 'http://localhost:18190/v2/hotel/available?destination=1&checkin=2027-03-01
 ```
 
 Same query parameters as `search-node` (`destination, checkin, checkout, occupancy=adults[-age]*,
-rooms, channel, market, bookingDate, limit (default 50, max 1000), offset`), every hotel evaluated,
+rooms, channel, market, bookingDate, limit (default 50, max 1000), offset`; plus `client, clientGroup,
+agentType, saleScope, promo, loyalty`), every hotel evaluated,
 the page sorted cheapest first (total, then catalog position), money as integer cents plus a
 decimal. Admission control: `workers` concurrent searches with reusable state, at most `queue`
 requests waiting; past that the handler answers 503 with `Retry-After: 1` without searching.

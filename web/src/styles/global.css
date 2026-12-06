@@ -111,7 +111,8 @@ footer { border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 1
 .bench { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .bench th, .bench td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .bench th:first-child, .bench td:first-child { text-align: left; }
-.bench td.bar-cell { width: 34%; }
+.bench td.bar-cell { width: 14%; min-width: 90px; }
+.bench th.bar-head { text-align: left; }
 .bar { height: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--brand), #5fa8d3); min-width: 2px; }
 .scroll-x { overflow-x: auto; }
 .prose { max-width: 760px; line-height: 1.6; color: var(--ink); }

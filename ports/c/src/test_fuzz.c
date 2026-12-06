@@ -63,6 +63,7 @@ static int search_some(zc_hotel *h, const golden_request *reqs, int nreqs, zc_re
         return 0;
     }
     zc_request req;
+    zc_request_init(&req);
     int found = 0;
     for (int k = 0; k < 4; k++) {
         golden_request g = reqs[below((size_t) nreqs)];
@@ -70,11 +71,13 @@ static int search_some(zc_hotel *h, const golden_request *reqs, int nreqs, zc_re
         if (k == 0) {                            /* also aim at the horizon of the mutated hotel */
             g.check_in = h->first_day + (int32_t) below((size_t) h->days);
             g.booking_day = g.check_in - (int32_t) below(200);
+            g.booking_minute = g.booking_day * ZC_MINUTES_PER_DAY + (int32_t) below(ZC_MINUTES_PER_DAY);
         }
         if (golden_to_request(&g, &req) == 0) {
             found += zc_search(cat, &req, out);
         }
     }
+    zc_request_free(&req);
     zc_catalog_free(cat);
     return found;
 }

@@ -27,6 +27,7 @@ static void *reader(void *arg) {
     zc_reader *me = zc_ref_register(&ref);
     zc_result out;
     zc_request req;
+    zc_request_init(&req);
     const zc_catalog *c = zc_read_begin(&ref, me);
     zc_result_init(&out, c->max_per_destination);
     zc_read_end(me);
@@ -49,6 +50,7 @@ static void *reader(void *arg) {
         st->results += found;
     }
     zc_result_free(&out);
+    zc_request_free(&req);
     return NULL;
 }
 

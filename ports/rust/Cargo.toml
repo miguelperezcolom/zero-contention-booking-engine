@@ -2,7 +2,7 @@
 name = "zcbe"
 version = "0.1.0"
 edition = "2021"
-description = "Rust port of the zero-contention booking engine search (model v2)"
+description = "Rust port of the zero-contention booking engine search (model v3)"
 publish = false
 
 [features]
