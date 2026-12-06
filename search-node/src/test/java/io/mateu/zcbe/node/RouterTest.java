@@ -29,6 +29,7 @@ class RouterTest {
     private static HttpServer b0;
     private static HttpServer router;
     private static HttpServer routerNoHotels;
+    private static HttpServer routerTwoEngines;
 
     @BeforeAll
     static void start() throws Exception {
@@ -40,11 +41,13 @@ class RouterTest {
                 + "group b 2,3 " + url(b0) + "   # second group\n";
         router = new Router(ShardMap.parse("# test map\n" + groups + "synthetic 10,20,15,5\n")).start(0);
         routerNoHotels = new Router(ShardMap.parse(groups)).start(0);
+        // a second engine map: here one Java node with the whole catalog stands in for the Rust nodes
+        routerTwoEngines = new Router(ShardMap.parse(groups), ShardMap.parse("group rust 0-3 " + url(full) + "\n")).start(0);
     }
 
     @AfterAll
     static void stop() {
-        for (HttpServer s : new HttpServer[]{full, a0, a1, b0, router, routerNoHotels}) {
+        for (HttpServer s : new HttpServer[]{full, a0, a1, b0, router, routerNoHotels, routerTwoEngines}) {
             s.stop(0);
         }
     }
@@ -147,6 +150,27 @@ class RouterTest {
             assertEquals(404, get(r, "/v2/hotel/valuation?rateId=h999.p0.r0.b0.20600.3.20500.1.0.0.2").statusCode());
             assertEquals(400, get(r, "/v2/hotel/valuation?rateId=x1").statusCode());
         }
+    }
+
+    @Test
+    void engineParameterPicksTheShardMap() throws Exception {
+        String q = "/v2/hotel/available?destination=2&checkin=2027-07-10&checkout=2027-07-17&occupancy=2&bookingDate=2027-03-01";
+        String direct = withoutTimings(get(full, q).body());
+        for (String engine : new String[]{"", "&engine=java", "&engine=rust"}) {
+            HttpResponse<String> routed = get(routerTwoEngines, q + engine);
+            assertEquals(200, routed.statusCode(), routed.body());
+            assertEquals(direct, withoutTimings(routed.body()), engine);
+        }
+        assertEquals(404, get(router, q + "&engine=rust").statusCode(), "no Rust map");
+        assertEquals(404, get(routerTwoEngines, q + "&engine=go").statusCode());
+        assertEquals(get(full, "/v2/destinations").body(), get(routerTwoEngines, "/v2/destinations?engine=rust").body());
+        assertTrue(get(routerTwoEngines, "/v2/admin/status").body().contains("\"rustGroups\":[{\"name\":\"rust\""));
+        Router r = new Router(ShardMap.parse("group x 0 http://h:1\n"), ShardMap.parse("group y 0 http://h:2\n"));
+        assertSame(r.map, r.mapOf(null));
+        assertSame(r.map, r.mapOf("engine=java&destination=1"));
+        assertSame(r.rustMap, r.mapOf("destination=1&engine=rust"));
+        assertSame(r.map, r.mapOf("xengine=rust"));
+        assertNull(r.mapOf("engine=c"));
     }
 
     @Test

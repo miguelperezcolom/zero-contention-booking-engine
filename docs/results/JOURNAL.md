@@ -1863,3 +1863,59 @@ Review of `docs/article/devto.md` against this journal. Found and fixed:
   (~730 KB: 67 KB wasm + 666 KB destination, gzipped) added. Under Node the v3 wasm takes 41.8–47.6 µs
   per search (2,000 searches, 100 hotels), like v2's 42.5.
 - Stray bold markers in two image captions removed.
+
+## 2026-12-06 · Rust node ready to replace search-node (events from Kafka, same contract)
+
+Branch `rust-node-events` (from `v3-laptop`), following docs/design/load-suite.md, "Engine behind
+the public demo". Laptop (M-series, Docker Desktop); nothing deployed, Hetzner untouched.
+
+- **Events** (`ports/rust/src/feed.rs`, `src/kafka.rs`): port of `CatalogFeed` + `KafkaFeed`. Same
+  versions, parking of inventories that overtake their snapshot, tombstones, shard filtering,
+  labels from the headers (now in the Rust `Catalog`, by hotel index, so one atomic load gives the
+  hotels and their names); one `Catalog::with_changes` + one `ArcSwap` store per fetched batch,
+  bootstrap before listening. Kafka client **rskafka** (pure Rust; the only C is lz4 via `cc`) behind
+  the default feature `kafka`, not used by the wasm build. Decoder now as strict as Java on trailing
+  bytes and negative allotments; the model v2 wire format (format 1) is rejected and counted.
+  rskafka does not expose a batch's last offset: a batch emptied by compaction is stepped over
+  offset by offset (otherwise a fetch loop could spin on it).
+- **Contract** compared endpoint by endpoint with `SearchNode.java`; fixed in the Rust API: hotel
+  names, stars and plan names (from labels; Java's placeholders otherwise, `Plan <p+1>` instead of
+  `Plan <p>`), destination names (engine-datagen's), `rateId` built on the **priced** room/board (it
+  used the sold one: wrong after an upgrade offer) plus the v3 `~` conditions suffix, `pricedRoomId` /
+  `pricedBoardId`, `rooms[]` and no `rateId` for mixed occupancies, `extraRooms` / `extras` in Java's
+  syntax (`2-5;1`, `code:qty,...`; the golden syntax still accepted), `rooms` must count every room,
+  Java's error messages (`<name> must be an integer`, `<name> required` also for an empty value,
+  occupancy rules), `repeat` / `warmComputeNanos`, `maxLimit`, 421 for foreign destinations, 429 per
+  client (`rateLimit`), `/v2/admin/status`, `/v2/admin/hotel`; **valuation ported** (`valuation.rs`,
+  Valuator + grid, `apply_offers` keeps the best nights only in a const-generic copy, so the search
+  path is unchanged). New `GET /health` (no search, no queue). Remaining differences listed in
+  ports/rust/README.md (JSON 404 for unknown paths, admin on the IO thread, no `warmup`, ...).
+- **Router**: `-Dzcbe.shards.rust=<file>` adds a second shard map; `?engine=rust` uses it,
+  `engine=java` / none the default one, 404 for an unknown engine (RouterTest +1 test).
+- `SyntheticChange` (search-node, test tool): one live change of a published synthetic hotel: a
+  hotel-wide stop sale as an inventory event, a re-priced snapshot (other seed), or a v2-format record.
+
+**Verified**
+- `cargo test --release`: golden 3169/3169, zero allocations, 13 unit tests, `tests/feed.rs` (the six
+  `CatalogFeedTest` scenarios on golden snapshots + the whole golden catalog fed through the feed
+  searches like the file catalog). Wasm rebuilt: wasm golden 300/300 (package not committed).
+- `mvn -q verify -pl search-node`: 30 tests green.
+- `ports/rust/kafka-it.py` (own `apache/kafka:4.1.1` container, removed at the end; Java
+  SyntheticPublisher, lz4): Java node and Rust node fed by the same Kafka.
+  - 160 hotels (10,50,100): **1254 requests equal byte for byte** (timings aside): availability ×
+    dates × occupancies × rooms / mixed rooms / channels / buyer / pages / repeat, ~400 valuations,
+    destinations, 24 error cases, feed counters (1 v2 record rejected by both).
+  - 1660 hotels (demo catalog, 100 MB of snapshots): **1604 requests equal**. Bootstrap from Kafka:
+    Rust 4.5 s, Java 10.5 s in the same run (9.3 s feed + JVM); Rust alone on a quiet run 2.4 s
+    (32 partitions + offsets 120 ms; the 1000-hotel partition is the tail).
+  - Live: stop sale (inventory) and new price snapshot visible in the Rust search 2–5 ms after the
+    publisher returned (hotel 23: 313.00 → 788.20 EUR); both nodes equal afterwards, both serve v2/v3.
+    Created→swap ~0.6 s on both nodes: the stamp is taken before the producer's first send
+    (idempotent producer init), so it measures the publisher, not the nodes.
+- First bootstrap attempt took 4.9 s for 160 hotels: the 32 partition clients and offsets were
+  set up one after another; done concurrently: 0.69 s.
+
+**Left**: port `HotelSnapshot.validate` (a snapshot with out-of-range indexes would decode and then
+panic inside a search; the worker now survives, 500 for that request); multi-arch image built only
+for the local arch; demo Deployment for the Rust image not written (env vars and `/health` probes
+documented); `firstDate`/`lastDate` come from the catalog, not a `DatasetSpec`.
