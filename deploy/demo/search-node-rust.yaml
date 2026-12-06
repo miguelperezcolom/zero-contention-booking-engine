@@ -1,0 +1,112 @@
+# Public demo, Rust search node (ports/rust, bin `node`): same catalog as the Java node (it bootstraps
+# from the same compacted topics on kafka.zcbe-write and follows them), same HTTP contract, same
+# protection. The website reaches it through Netlify: /api/rust/* → https://zcbe-rust.ec1.mateu.io
+# (the search page's "try it on Rust", ?engine=rust). The Java node (search-node.yaml) stays the default.
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 -t miguelperezcolom/zcbe-search-node-rust:<tag> --push ports/rust
+#   kubectl --context cloudfleet-hetzner apply -f deploy/demo/search-node-rust.yaml
+#   curl https://zcbe-rust.ec1.mateu.io/health
+#
+# Stop it: kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/search-node-rust --replicas=0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-node-rust
+  namespace: zcbe-demo
+  labels:
+    app: zcbe-search-node-rust
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: zcbe-search-node-rust
+  template:
+    metadata:
+      labels:
+        app: zcbe-search-node-rust
+    spec:
+      affinity:
+        podAntiAffinity:
+          # never share a machine with a benchmark / load-test pod
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              namespaceSelector: {}
+              labelSelector:
+                matchLabels:
+                  app: zcbe-bench
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: search-node
+          image: miguelperezcolom/zcbe-search-node-rust:0.3.0
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - { name: ZCBE_KAFKA, value: "kafka.zcbe-write.svc.cluster.local:9092" }
+            - { name: ZCBE_KAFKA_WAIT, value: "300" }
+            - { name: ZCBE_THREADS, value: "2" }
+            - { name: ZCBE_QUEUE, value: "64" }
+            - { name: ZCBE_MAX_LIMIT, value: "100" }
+            - { name: ZCBE_RATE_LIMIT, value: "20" }
+            - { name: ZCBE_MAX_REPEAT, value: "5" }
+          resources:
+            requests: { cpu: "250m", memory: "384Mi" }
+            limits: { cpu: "1", memory: "512Mi" }
+          startupProbe:
+            httpGet: { path: /v2/destinations, port: http }   # answers once the Kafka bootstrap is done
+            periodSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search-node-rust
+  namespace: zcbe-demo
+spec:
+  selector:
+    app: zcbe-search-node-rust
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: search-node-rust
+  namespace: zcbe-demo
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 16k
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "10"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zcbe-rust.ec1.mateu.io
+      http:
+        paths:
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service: { name: search-node-rust, port: { name: http } }
+          - path: /health
+            pathType: Exact
+            backend:
+              service: { name: search-node-rust, port: { name: http } }
+  tls:
+    - hosts: [zcbe-rust.ec1.mateu.io]
+      secretName: zcbe-search-node-rust-tls

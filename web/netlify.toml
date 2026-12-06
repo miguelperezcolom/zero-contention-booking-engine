@@ -15,6 +15,14 @@
   status = 200
   force = true
 
+# ?engine=rust on the search page: the Rust search node (same catalog from the same Kafka topics, same
+# contract). Must come before /api/*.
+[[redirects]]
+  from = "/api/rust/*"
+  to = "https://zcbe-rust.ec1.mateu.io/:splat"
+  status = 200
+  force = true
+
 # The browser only talks HTTPS to this site: /api/* is proxied (status 200 = rewrite, not redirect)
 # to the search node on the Kubernetes cluster. No CORS, no mixed content.
 [[redirects]]

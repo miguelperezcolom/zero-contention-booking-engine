@@ -170,7 +170,17 @@ import TestBanner from '../components/TestBanner.astro';
       speed.replaceChildren(
         '⚡ ', el('strong', undefined, `${rs.meta.hotelsEvaluated} hotels`),
         ' evaluated in ', el('strong', undefined, `${micros.toLocaleString('en-GB', { maximumFractionDigits: 1 })} µs`),
-        ` of compute · ${roundTripMs.toLocaleString('en-GB', { maximumFractionDigits: 0 })} ms round trip from your browser`);
+        ` of compute · ${roundTripMs.toLocaleString('en-GB', { maximumFractionDigits: 0 })} ms round trip from your browser · `,
+        el('strong', undefined, api.engine === 'rust' ? 'Rust' : 'Java'), ' engine · ', engineSwitch());
+    }
+
+    // the same search on the other engine (same catalog, same events, same answers)
+    function engineSwitch() {
+      const q = new URLSearchParams(location.search);
+      if (api.engine === 'rust') q.delete('engine'); else q.set('engine', 'rust');
+      const a = el('a', undefined, api.engine === 'rust' ? 'try it on Java' : 'try it on Rust') as HTMLAnchorElement;
+      a.href = `${location.pathname}?${q.toString()}`;
+      return a;
     }
 
     if (!search.destination || !search.checkin || !search.checkout) {
