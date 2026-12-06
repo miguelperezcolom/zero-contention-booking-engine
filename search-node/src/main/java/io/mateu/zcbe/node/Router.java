@@ -27,7 +27,8 @@ import java.util.concurrent.Executors;
  *       map), or every group in turn until one does not answer 404 when the map has no hotel ids;</li>
  *   <li>{@code /v2/destinations} → one replica of every group, lists concatenated in map order
  *       (cached for {@code zcbe.router.destinationsTtlMs}, 1000 ms);</li>
- *   <li>{@code /v2/admin/status} → the router's own shard map.</li>
+ *   <li>{@code /v2/admin/status} → the router's own shard map;</li>
+ *   <li>{@code /health} → the router's own liveness (200, tiny JSON, nothing forwarded).</li>
  * </ul>
  * One virtual thread per exchange, blocking calls on one shared {@link HttpClient} (HTTP/1.1,
  * keep-alive connection pool). Bodies are passed through as byte arrays, never parsed (only the
@@ -110,6 +111,7 @@ public final class Router {
         server.createContext("/v2/hotel/valuation", ex -> admitted(ex, this::valuation));
         server.createContext("/v2/destinations", this::destinations);
         server.createContext("/v2/admin/status", this::status);
+        server.createContext("/health", this::health);
         server.start();
         return server;
     }
@@ -204,6 +206,18 @@ public final class Router {
         destinationsCache = merged;
         destinationsAt = System.nanoTime();
         reply(ex, 200, merged);
+    }
+
+    private static final byte[] HEALTH_OK = "{\"status\":\"ok\",\"router\":true}".getBytes(StandardCharsets.US_ASCII);
+
+    /** The router's own liveness: constant answer, no upstream call, outside admission control. */
+    private void health(HttpExchange ex) throws IOException {
+        if (!"/health".equals(ex.getRequestURI().getRawPath())) {
+            reply(ex, 404, error("not found"));
+            return;
+        }
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        reply(ex, 200, HEALTH_OK);
     }
 
     private void status(HttpExchange ex) throws IOException {

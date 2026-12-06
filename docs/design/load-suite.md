@@ -1,6 +1,16 @@
 # Load suite: stress any booking engine, chart it live
 
-Status: agreed 2026-12-05, not started. Comes after model v3's ports.
+Status: agreed 2026-12-05. As of 2026-12-06 (branch `load-suite-panel`, local only, nothing deployed):
+- generator `zcbe-load` (`load/`): `run` and `serve` done, used on Hetzner and the Pi (JOURNAL 2026-12-05);
+- `serve`: allow-list, caps, **ownership proof** (HTTP `/.well-known/zcbe-challenge` or DNS TXT, checked
+  before every test; off unless `--accept-proven-targets`), cool-down per target, audit log, persisted
+  results at `GET /results/{id}`. **No login yet**;
+- `GET /health` on the Java search node and router (Rust separately; Go and C not yet);
+- **web panel** `/load-test` (live chart from SSE, our references by hotel count from the journal,
+  shareable result link, published runs), verified locally end to end;
+- not done: login, deploying `serve` on the cluster and pointing the public panel at it (step 3 of
+  "Order" below needs the author's OK), the target's claimed catalog shape in the result.
+Details and what is left: `load/README.md`.
 
 ## Goal
 The article ends with a challenge ("what does your booking engine do?"). The load suite turns it

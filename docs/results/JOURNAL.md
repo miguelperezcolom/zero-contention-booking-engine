@@ -1863,3 +1863,49 @@ Review of `docs/article/devto.md` against this journal. Found and fixed:
   (~730 KB: 67 KB wasm + 666 KB destination, gzipped) added. Under Node the v3 wasm takes 41.8–47.6 µs
   per search (2,000 searches, 100 hotels), like v2's 42.5.
 - Stray bold markers in two image captions removed.
+
+## 2026-12-06 · Load suite · `/health`, ownership proof, persisted results, web panel · local-m3max (functional, not a measurement)
+
+Branch `load-suite-panel` (from `v3-laptop`). What was built, all checked locally, nothing deployed:
+
+- **`GET /health`** on the Java `search-node` (`{"status":"ok","engine":"java"}`, 503 `starting` while a
+  fed node bootstraps) and on the `Router` (its own, nothing forwarded): constant body, no search, no
+  rate limit. zcbe-load's RTT baseline no longer includes a search on Java nodes (checked: `rtt.url`
+  ends in `/health`, no `fallback`). Go and C ports still lack it; Rust is being done separately.
+- **`zcbe-load serve`**, default closed: targets outside `--allow-target` get 403 unless the service runs
+  with `--accept-proven-targets`, and then only after an ACME-like proof checked before every test: a
+  token (HMAC of the origin under `--secret-file`) as the body of `/.well-known/zcbe-challenge` (no
+  redirects) or a TXT record `_zcbe-challenge.<host>`. Proven targets cannot be private, loopback,
+  link-local or CGNAT addresses (checked at dial time, so DNS rebinding does not get in) unless
+  `--allow-private-targets`; redirects are never followed for any target. One test per origin, a
+  cool-down per origin (`--cooldown`, 1 min), an audit log in JSON lines (challenges, refusals with
+  code and reason, tests started and finished). Still no login: keep it inside the cluster.
+- **Persisted results**: `--results-dir` writes `<id>.json` atomically (request, proof, result and the
+  per-second ticks); `GET /results/{id}` serves it from memory or disk. New `GET /config`,
+  `POST /challenges`, optional `--cors-origin`. The request may state the destination's hotel count
+  (`hotels`), which goes into the result.
+- **Web panel** `/load-test` (`web/src/pages/load-test.astro`, hand-written SVG in
+  `web/src/scripts/loadchart.ts`, no new dependency): connects to a serve (`PUBLIC_LOAD_API`, the URL
+  typed in, or `/load-api` proxied by `npm run dev` to `ZCBE_LOAD`), starts a test, draws offered vs
+  served req/s, p50/p99 (log scale) and errors live from the SSE stream, a step table, a shareable link
+  (`?result=<id>`), and published runs (`?json=/load-results/...`: the Pi run and the EPYC Java runs of
+  2026-12-05 copied from `docs/results/load/`). Reference machines by **hotel count** (not destination
+  id), every figure from this journal with its entry named (`web/src/data/load-references.ts`). The
+  Skylake loopback row says 1,000/s sustained by the tool's criteria (2,000 offered → 1,975 served with
+  1.2 % 503), the M3 rows say model v2, one worker thread, vegeta.
+
+Checks: `go test ./...` in `load/` (new tests: default closed, HTTP proof, DNS proof, private addresses
+and redirects refused, cool-down, persisted results read by a second instance, CORS); `SearchNodeTest`,
+`RouterTest`; `npm run build`. End to end on the laptop: Java node (`-Dzcbe.hotels=10,100,1000`,
+2 threads) + `zcbe-load serve` + `astro dev`, in Chrome: a live run streamed and charted, its shared
+link reopened from disk, the published Pi and EPYC runs, and the proof flow against a local static
+server (403 → token shown → token published → test admitted with `proof: http`); audit lines as
+expected. The laptop run's numbers (cold JVM, busy laptop, generator on the same machine: saturated at
+600/s) are a smoke test, not a measurement, and are not recorded anywhere.
+
+Also corrected in `load/README.md` and `zcbe-load run -h`: destination 1/2 are 100/1000 hotels only
+with `-Dzcbe.hotels=10,100,1000` or the golden catalog (50/100 in the default catalog).
+
+Left: login and per-user caps, a daily budget per origin, deploying serve (manifest, PVC for results,
+NetworkPolicy) and pointing the public panel at it (needs the author's OK), `/health` on the Go and C
+ports, the target's claimed catalog shape in the result.

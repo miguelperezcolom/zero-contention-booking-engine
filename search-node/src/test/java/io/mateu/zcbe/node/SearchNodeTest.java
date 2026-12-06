@@ -74,6 +74,26 @@ class SearchNodeTest {
     }
 
     @Test
+    void healthAnswersWithoutSearching() throws Exception {
+        HttpResponse<String> rs = get("/health");
+        assertEquals(200, rs.statusCode(), rs.body());
+        assertEquals("{\"status\":\"ok\",\"engine\":\"java\"}", rs.body());
+        assertEquals("*", rs.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertEquals(404, get("/healthz").statusCode());
+
+        SearchNode fed = SearchNode.fed(DatasetSpec.benchmark(10));
+        HttpServer s = fed.start(0, 1);
+        try {
+            HttpResponse<String> starting = CLIENT.send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + s.getAddress().getPort() + "/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, starting.statusCode(), starting.body());
+        } finally {
+            s.stop(0);
+        }
+    }
+
+    @Test
     void warmUpSearchesEveryDestination() {
         assertTrue(node.warmUp(50_000_000L) > 0);
     }
