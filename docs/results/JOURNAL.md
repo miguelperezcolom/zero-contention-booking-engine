@@ -1912,6 +1912,8 @@ the public demo". Laptop (M-series, Docker Desktop); nothing deployed, Hetzner u
     publisher returned (hotel 23: 313.00 → 788.20 EUR); both nodes equal afterwards, both serve v2/v3.
     Created→swap ~0.6 s on both nodes: the stamp is taken before the producer's first send
     (idempotent producer init), so it measures the publisher, not the nodes.
+- Image: `docker build ports/rust` (arm64, native) builds; 68 MB (distroless cc); with an unreachable
+  broker it logs the connection error and exits after `ZCBE_KAFKA_WAIT`. Image removed afterwards.
 - First bootstrap attempt took 4.9 s for 160 hotels: the 32 partition clients and offsets were
   set up one after another; done concurrently: 0.69 s.
 
