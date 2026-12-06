@@ -13,10 +13,11 @@ Go module with no third-party dependencies (Go 1.23).
 cd load
 go build -o zcbe-load .
 
-# ladder against a node on this machine, 10 s per rate, destination 1 (100 hotels)
+# ladder against a node on this machine, 10 s per rate, destination 1
+# (100 hotels if the node runs with -Dzcbe.hotels=10,100,1000; see "Request set" below)
 ./zcbe-load run --target http://localhost:8080 --rates 2000,4000,6000,8000,12000 --step 10s --out result.json
 
-# destination 2 (1000 hotels), one JSON line per second for a chart, a p99 limit
+# destination 2 (1000 hotels with -Dzcbe.hotels=10,100,1000), one JSON line per second, a p99 limit
 ./zcbe-load run --target http://localhost:8080 --destination 2 --rates 500,1000,1500 --max-p99 50ms --live
 
 # vegeta target files work as the request set ("GET <url>" or bare URLs/paths, one per line)
@@ -58,8 +59,11 @@ It is not a measurement.)
   for bit: `internal/mix` is a copy of `ports/go/mix` (the `RequestMix` port). The paths match
   `zcbe-node -targets N -n 5000`: nights 1/3/7/14 × occupancies A2/A2C2/A3, dates, lead times,
   channels, markets and rooms of the benchmark mix. A test pins this. Requests are sent in order
-  and cycled, like vegeta. In the benchmark catalog destination 1 has 100 hotels ("d100") and
-  destination 2 has 1000 ("d1000").
+  and cycled, like vegeta. **The destination id says nothing about its size; the node's catalog
+  does.** With `-Dzcbe.hotels=10,100,1000` or the golden catalog (`ports/golden`) destination 1
+  has 100 hotels ("d100") and destination 2 has 1000 ("d1000"). The search node's *default*
+  benchmark catalog is 10/50/100/500/1000 hotels, so there destination 1 is 50 hotels and 2 is 100
+  (the mislabelled Hetzner run of 2026-12-05, see the journal). State hotel counts, not ids.
 - **Open model, no coordinated omission.** Request *i* of a step at rate *r* is due at
   `start + i/r`, in integer nanoseconds so there is no drift. The pacer wakes up, sends everything
   that is due, and sleeps until the next one. Latency is measured from the *intended* start, so if
@@ -86,7 +90,9 @@ It is not a measurement.)
   starts.
 - **RTT baseline.** Before the ladder: one unrecorded request to open the connection, then 5
   sequential requests to `--rtt-path` (`/health`). If that endpoint does not answer 2xx, a search
-  is used instead (our nodes have no `/health` yet, so on them this RTT includes one search). The
+  is used instead and the result says so (`rtt.fallback`). The Java `search-node` and `Router`
+  answer `GET /health` with a constant tiny JSON and no search (since 2026-12-06); the Go and C
+  ports do not yet, and the Rust node gets it separately, so on those the RTT includes one search. The
   RTT is reported apart from the steps, together with the machine (hostname, OS/arch, CPUs,
   `--label`).
 - **Requests per CPU-second.** The comparable number across machines, languages and generator
@@ -141,7 +147,8 @@ nodes take up to `--max-rate` req/s.
 - **Login** (GitHub or email), per-user caps, a cool-down per target, an audit log.
 - **Web panel**: a live chart from the SSE stream (offered vs served, p50/p99, errors), our
   reference machines beside it, and shareable results (persisted JSON + link).
-- A real `/health` on the nodes, so the RTT baseline does not include a search.
+- `/health` on the Go and C ports (Java search node and router have it since 2026-12-06; Rust is
+  being done separately), so the RTT baseline does not include a search there.
 - The result should say what the target claims to support (catalog shape, hotels, plans), for
   comparability (load-suite "Comparability").
 - Several generator pods for rates above what one node can send. Per-step CPU usage of the

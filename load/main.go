@@ -68,7 +68,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	maxErr := fs.Float64("max-errors-pct", 1, "a step with more non-2xx responses than this % is saturated")
 	minAch := fs.Float64("min-achieved", 0.95, "a step serving (2xx/s) less than this fraction of the offered rate is saturated")
 	maxP99 := fs.Duration("max-p99", 0, "a step with a p99 above this is saturated (0: no limit)")
-	dest := fs.Int("destination", 1, "request set: the benchmark mix of this destination (1: 100 hotels, 2: 1000 hotels)")
+	dest := fs.Int("destination", 1, "request set: the benchmark mix of this destination id (its size depends on the node's catalog: with -Dzcbe.hotels=10,100,1000, 1 = 100 hotels and 2 = 1000)")
 	n := fs.Int("requests", 5000, "distinct requests generated for --destination")
 	mixFile := fs.String("mix", "", "request file instead of --destination: \"GET <url>\" (vegeta targets) or bare URLs/paths, one per line")
 	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")

@@ -62,6 +62,14 @@ class RouterTest {
     }
 
     @Test
+    void healthIsTheRoutersOwn() throws Exception {
+        HttpResponse<String> rs = get(router, "/health");
+        assertEquals(200, rs.statusCode(), rs.body());
+        assertEquals("{\"status\":\"ok\",\"router\":true}", rs.body());
+        assertEquals(404, get(router, "/health/x").statusCode());
+    }
+
+    @Test
     void shardMapParsing() {
         ShardMap m = ShardMap.parse("group x 0-2 http://h:1\ngroup y 3 http://h:2 http://h:3\nhotels 3 100-149\nhotels 0 0-9\n");
         assertEquals("x", m.groupOf(2).name);
