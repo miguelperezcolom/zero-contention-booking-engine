@@ -1,6 +1,7 @@
 package io.mateu.zcbe.backoffice;
 
 import io.mateu.zcbe.backoffice.booking.BookingRateLimit;
+import io.mateu.zcbe.backoffice.events.CatalogRepublisher;
 import io.mateu.zcbe.backoffice.events.ContractEvents;
 import io.mateu.zcbe.backoffice.events.Outbox;
 import io.mateu.zcbe.backoffice.seed.DemoReset;
@@ -9,8 +10,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,6 +25,35 @@ class DemoResetTest extends BookingTestBase {
 
     @Autowired
     DemoReset reset;
+    @Autowired
+    CatalogRepublisher republisher;
+
+    @Test
+    void aHotelDeletedWhileRepublishingIsSkipped() {
+        // 2026-12-05: the startup republish died with "unknown hotel 105" when a reset deleted it under it
+        assertEquals(1, republisher.republishHotels(List.of(999_999L, HOTEL)));
+        outbox.drain(rows -> { }, 100_000);
+    }
+
+    @Test
+    void aResetStopsTheRunningRepublishAndRepublishesItself() throws Exception {
+        // a long startup republish (the same hotel many times) still running when the reset comes
+        List<Long> many = Collections.nCopies(100_000, HOTEL);
+        CompletableFuture<Integer> startup = CompletableFuture.supplyAsync(() -> republisher.republishHotels(many));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!republisher.busy() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(republisher.busy(), "the startup republish is running");
+
+        Map<String, Object> rs = reset.reset();
+
+        int published = startup.get(10, TimeUnit.SECONDS);   // no exception: it stopped, it did not die
+        assertTrue(published < many.size(), "the running republish stopped when the reset began");
+        assertEquals(10, rs.get("hotelsRepublished"));
+        assertFalse(republisher.busy());
+        outbox.drain(rows -> { }, 1_000_000);
+    }
 
     @Test
     void resetDeletesBookingsReseedsAndRepublishesWithNewerVersions() {
