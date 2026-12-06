@@ -1909,3 +1909,31 @@ with `-Dzcbe.hotels=10,100,1000` or the golden catalog (50/100 in the default ca
 Left: login and per-user caps, a daily budget per origin, deploying serve (manifest, PVC for results,
 NetworkPolicy) and pointing the public panel at it (needs the author's OK), `/health` on the Go and C
 ports, the target's claimed catalog shape in the result.
+## 2026-12-06 · Backoffice UX · price simulator, single-group grids, startup republish vs reset
+
+Branch `backoffice-ux` (from `v3-laptop`). Fixes for the browser review of 2026-12-05
+(`docs/results/v3/LAPTOP-SESSION.md`, "Price simulator") and for the startup race of the demo reset.
+- **Mixed occupancies** (`2; 2+5,9`): "Available options" says `1 (mixed rooms)` (was 0); "Room and
+  board" shows every room (`DBL SA + FAM SA`); "Every option" shows a notice (the per-option list is
+  per tariff, room and board, so it does not exist for rooms of different occupancies) and the answer
+  room by room plus the booking; "Night by night" has one group per room, each valued with
+  `Valuator.valuateRoom` (exact: each room's nights add up to its net; tested).
+- **Simulate** is in the page header (primary) and runs on Enter (`@Action(shortcut = "enter")`).
+- **Single-group matrix grids** (simulator, contract terms, hotel overview): the one section is
+  untitled, so the rows are at the top level instead of inside a group.
+- **Startup race**: `CatalogRepublisher` runs one full republish at a time, skips a hotel deleted
+  meanwhile (was: `unknown hotel 105`, thread dead), and `exclusively(...)` stops a running republish
+  after its current hotel. `DemoReset` runs inside it. Running it locally showed a second race: Spring
+  logs "Started" before the runners, so the reset endpoint is up while the startup **seed** is still
+  inserting (100 s locally); a reset then failed on the destination foreign key. The seed now runs
+  inside `exclusively` too and the reset waits for it. Tests: a deleted hotel is skipped, a reset stops
+  a 100,000-hotel republish after 1 and republishes itself, a reset waits for the seed.
+- **Verified**: `mvn -pl backoffice -am verify` (47 backoffice tests). Locally (own Postgres container,
+  no Kafka) with `republish-on-startup=true`, two resets sent during the startup seed: the first
+  waited for the seed, the startup republish then stopped ("after 0 of 160 hotels"), the second reset
+  ran after; no error. In Chrome, hotel 0, arrival 2027-01-31, 7 nights, booked 2026-12-05: `2+5` →
+  NRF DBL SA, net 533.40 + taxes 21.00 = 554.40 EUR, 56 options, nights 69.00 + 7.20; `2; 2+5,9` →
+  1,433.60 EUR, DBL SA 483.00 + FAM SA 908.60 (nights 69.00 and 107.00 + 22.80), net 1,391.60, taxes
+  42.00. Same prices as the review. Contract terms and hotel overview show their rows without a group.
+- Left: the Notes column of "Every option" is still past the right edge on a laptop-width window
+  (the grid scrolls horizontally; it was so before).

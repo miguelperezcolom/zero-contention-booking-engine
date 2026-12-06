@@ -40,11 +40,18 @@ public class DemoReset {
         this.republisher = republisher;
     }
 
-    /** Resets to the seed and republishes; returns what was done. */
+    /**
+     * Resets to the seed and republishes; returns what was done. A republish already running (the
+     * startup one) is stopped first, so it never sees the hotels deleted under it.
+     */
     public synchronized Map<String, Object> reset() {
         if (seed.sizes().isBlank()) {
             throw new IllegalStateException("zcbe.seed.hotels is empty: nothing to reset to");
         }
+        return republisher.exclusively(this::resetNow);
+    }
+
+    private Map<String, Object> resetNow() {
         long t0 = System.nanoTime();
         Map<String, Object> rs = new LinkedHashMap<>();
         tx.executeWithoutResult(s -> {

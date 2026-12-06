@@ -91,6 +91,24 @@ class PriceSimulationTest {
         assertTrue(r.options().isEmpty(), "a mixed booking is shown as the engine's answer only");
         assertEquals(3 * 9_000, r.rooms().get(0).netCents(), "the rooms add up to the booking");
         assertTrue(r.nights().isEmpty(), "nights are per room: not shown for the booking");
+        assertTrue(r.mixed());
+        assertEquals(1, r.availableOptions(), "a mixed booking has one answer, not 0 options");
+        // each room's night by night, valued alone (valuateRoom): it adds up to the room's net
+        assertEquals(3, r.rooms().get(1).nights().size());
+        assertEquals(10_350, r.rooms().get(1).nights().get(0).total(), 1e-9);
+        assertEquals(1_350, r.rooms().get(1).nights().get(0).children(), 1e-9);
+        for (PriceSimulation.RoomPart p : r.rooms()) {
+            double sum = p.nights().stream().mapToDouble(PriceSimulation.Night::total).sum() + p.stayPackages() + p.stayOffers();
+            assertEquals(p.netCents(), sum, 0.5, p.guests());
+        }
+    }
+
+    @Test
+    void aSingleOccupancyCountsItsAvailableOptions() {
+        Result r = simulate(hotel().build(), 1, "2", 0, "");
+        assertFalse(r.mixed());
+        assertEquals(8, r.availableOptions());
+        assertEquals(0, simulate(hotel().stopSales(F, F + 60, true).build(), 1, "2", 0, "").availableOptions());
     }
 
     @Test

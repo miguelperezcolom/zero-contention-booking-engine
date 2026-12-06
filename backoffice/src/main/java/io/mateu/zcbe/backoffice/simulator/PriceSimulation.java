@@ -48,8 +48,12 @@ public final class PriceSimulation {
                         double total) {
     }
 
-    /** One room of a booking with different occupancies. */
-    public record RoomPart(String guests, String room, String pricedRoom, String board, long netCents) {
+    /**
+     * One room of a booking with different occupancies, valued alone ({@code Valuator.valuateRoom}):
+     * its net, its nights and its stay-level amounts.
+     */
+    public record RoomPart(String guests, String room, String pricedRoom, String board, long netCents,
+                           List<Night> nights, double stayPackages, double stayOffers) {
     }
 
     /**
@@ -59,6 +63,19 @@ public final class PriceSimulation {
      */
     public record Result(Option cheapest, List<Option> options, List<Night> nights, double stayPackages,
                          double stayOffers, List<RoomPart> rooms, List<String> penalties, String hotelReason) {
+
+        /**
+         * A booking with different occupancies per room: the engine's answer only (the option list
+         * is per hotel, plan, room and board, and a mixed booking takes one room per occupancy).
+         */
+        public boolean mixed() {
+            return !rooms.isEmpty();
+        }
+
+        /** Options sold: the listed ones, or the single answer of a mixed booking. */
+        public long availableOptions() {
+            return mixed() ? (cheapest == null ? 0 : 1) : options.stream().filter(Option::available).count();
+        }
     }
 
     // ---------------------------------------------------------------- request
@@ -171,25 +188,34 @@ public final class PriceSimulation {
             cheapest = option(planCodes, roomCodes, found.plan(0), found.pricedRoom(0), found.pricedBoard(0), g, found);
         }
         if (found.size() > 0) {
-            for (int n = 0; !mixed && n < g.nights(); n++) {
-                nights.add(new Night(LocalDate.ofEpochDay(g.day(n)), cents(g.baseUnits(n)), cents(g.extraAdultsUnits(n)),
-                        cents(g.childrenUnits(n)), cents(g.packagesUnits(n)), cents(g.offerUnits(n)), cents(g.nightUnits(n))));
-            }
-            stayPackages = cents(g.stayPackagesUnits());
-            stayOffers = cents(g.stayOfferUnits());
             if (mixed) {
+                // each room valued alone, as the search did (markup and VAT apply to the booking)
                 List<int[]> rooms = rooms(in.rooms());
                 ValuationGrid rg = new ValuationGrid();
                 for (int k = 0; k < found.mixedRooms(0); k++) {
                     Valuator.valuateRoom(req, found, 0, k, rg);
                     parts.add(new RoomPart(guests(rooms.get(k)), roomCodes.get(found.room(0, k)),
-                            roomCodes.get(found.pricedRoom(0, k)), Board.values()[found.board(0, k)].name(), rg.netCents()));
+                            roomCodes.get(found.pricedRoom(0, k)), Board.values()[found.board(0, k)].name(), rg.netCents(),
+                            nights(rg), cents(rg.stayPackagesUnits()), cents(rg.stayOfferUnits())));
                 }
+            } else {
+                nights = nights(g);
+                stayPackages = cents(g.stayPackagesUnits());
+                stayOffers = cents(g.stayOfferUnits());
             }
             penalties = penalties(h, found.plan(0));
         }
         return new Result(cheapest, options, nights, stayPackages, stayOffers, parts, penalties,
                 found.size() == 0 ? reason(hotelReason) : null);
+    }
+
+    private static List<Night> nights(ValuationGrid g) {
+        List<Night> nights = new ArrayList<>();
+        for (int n = 0; n < g.nights(); n++) {
+            nights.add(new Night(LocalDate.ofEpochDay(g.day(n)), cents(g.baseUnits(n)), cents(g.extraAdultsUnits(n)),
+                    cents(g.childrenUnits(n)), cents(g.packagesUnits(n)), cents(g.offerUnits(n)), cents(g.nightUnits(n))));
+        }
+        return nights;
     }
 
     private static Option option(List<String> planCodes, List<String> roomCodes, int p, int r, int b, ValuationGrid g,
