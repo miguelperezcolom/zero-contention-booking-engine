@@ -1535,7 +1535,11 @@ Setup (`deploy/bench/http-cx23.yaml`): search node (`search-node.jar`, v2 = `mai
 vCPU Skylake, nbg1, nothing else but daemonsets), Temurin 25, `-Xms1g -Xmx1g -XX:+AlwaysPreTouch`,
 2 worker threads, queue 128, benchmark catalog (1,660 hotels), 20 s warm-up, no rate limit, no
 Kafka. Generator `zcbe-load` (open model, `load/`), 15 s per rate, 10 s warm-up, benchmark mix of
-destination 1 (100 hotels) and 2 (1000 hotels), in two places:
+destination 1 (100 hotels) and 2 (1000 hotels), in two places. **Correction (2026-12-06):** this node
+had no `-Dzcbe.hotels`, so it held the default benchmark catalog (10/50/100/500/1000 hotels, ids from 0):
+destination 1 is **50 hotels** and 2 is **100 hotels**. Read "100 hotels" / "1000 hotels" below as 50 / 100.
+The later runs (Rust vs Java, requests per CPU-second) used `-Dzcbe.hotels=10,100,1000` or the golden
+catalog, where 1 and 2 are 100 and 1000 as labelled.
 - **cross-node**: another cx23 in nbg1 (idle, but shared with two small pods: the NodePool was at its
   20-CPU limit, so only the node under test got a new node), through the cluster network (Cilium
   VXLAN over Cloudfleet's node mesh; sequential RTT of one search 3–5 ms);
@@ -1840,3 +1844,22 @@ suite green), multi-arch: `miguelperezcolom/zcbe-backoffice:0.2.0`, `miguelperez
   golden bundle of destination 1 (wasm golden 300/300), site redeployed. Fixed on the way: the Rust
   API wrote the hotel's *position* in the catalog in `rateId` (`h24` for hotel 34; also in v2), the Java
   node writes the hotel id; nothing parses it in Rust, so it was only visible. Rust golden 3169/3169.
+
+## 2026-12-06 · Article review · consistency with model v3 and a mislabelled run
+
+Review of `docs/article/devto.md` against this journal. Found and fixed:
+- **Mislabelled Hetzner run** (2026-12-05, v2 vs v3 over HTTP): destinations 1 and 2 of the default
+  benchmark catalog are 50 and 100 hotels, not 100 and 1000 (correction noted in that entry). The
+  article's "€5.50 server" table used them for 100/1000 hotels. Rebuilt from the runs that did use
+  100/1000 (Java v3): Skylake 100 hotels ~2,000/s (1,975 served at 2,000 offered, first 503s), 1000
+  hotels 200/s clean and 321/s at saturation; EPYC 100 hotels ≥ 4,000/s (p50 0.7 ms), 1000 hotels
+  600/s. Cross-node: ~1,000/s on 50 hotels, ~800/s on 100 (network-bound). TL;DR now "2,000 to
+  4,000 a second on a 100-hotel destination" (was "1,000 to 2,000").
+- v3's initial in-process cost given as "22 to 32 %": the first measurement was +15–34 % in cache and
+  noise at 1000 hotels; text now says so. The fast-path list named three of the four.
+- Requests per CPU-second ranges trimmed the low-load points; now the full measured ranges.
+- Sections measured on v2 (model table, cross-language table, wasm screenshot, memory) now say so;
+  v3 memory (~63 KB/hotel with its features), golden size (3,169 requests) and wasm download
+  (~730 KB: 67 KB wasm + 666 KB destination, gzipped) added. Under Node the v3 wasm takes 41.8–47.6 µs
+  per search (2,000 searches, 100 hotels), like v2's 42.5.
+- Stray bold markers in two image captions removed.
