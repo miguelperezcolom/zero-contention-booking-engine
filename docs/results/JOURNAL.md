@@ -1909,6 +1909,7 @@ with `-Dzcbe.hotels=10,100,1000` or the golden catalog (50/100 in the default ca
 Left: login and per-user caps, a daily budget per origin, deploying serve (manifest, PVC for results,
 NetworkPolicy) and pointing the public panel at it (needs the author's OK), `/health` on the Go and C
 ports, the target's claimed catalog shape in the result.
+
 ## 2026-12-06 · Backoffice UX · price simulator, single-group grids, startup republish vs reset
 
 Branch `backoffice-ux` (from `v3-laptop`). Fixes for the browser review of 2026-12-05
