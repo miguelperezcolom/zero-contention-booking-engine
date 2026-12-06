@@ -26,7 +26,7 @@ func NewAudit(w io.Writer) *Audit {
 // AuditEntry is one line of the audit log.
 type AuditEntry struct {
 	Time         time.Time `json:"time"`
-	Event        string    `json:"event"` // challenge, refused, started, finished, failed
+	Event        string    `json:"event"` // challenge, refused, started, stopped, finished, failed
 	Remote       string    `json:"remote,omitempty"`
 	ForwardedFor string    `json:"forwarded_for,omitempty"` // as received; set by our ingress only if there is one
 	Test         string    `json:"test,omitempty"`

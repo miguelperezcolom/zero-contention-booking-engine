@@ -190,7 +190,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: zcbe-load
-          image: miguelperezcolom/zcbe-load:0.1.0
+          image: miguelperezcolom/zcbe-load:0.1.1
           args:
             - serve
             - --listen=:8090
