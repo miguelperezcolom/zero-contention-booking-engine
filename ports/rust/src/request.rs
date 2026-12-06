@@ -74,6 +74,8 @@ pub struct Scratch {
     pub block_nights: [i64; MAX_NIGHTS / 28 + 2],
     pub night_units: [i64; MAX_NIGHTS],
     pub work: [i64; MAX_NIGHTS],
+    /// Nights after the best offer outcome (valuation only: `rules::apply_offers_keeping_nights`).
+    pub best_nights: [i64; MAX_NIGHTS],
     pub offer_mask: i64,
     pub stay_discount: i64,
 }
@@ -117,6 +119,7 @@ impl Default for Scratch {
             block_nights: [0; MAX_NIGHTS / 28 + 2],
             night_units: [0; MAX_NIGHTS],
             work: [0; MAX_NIGHTS],
+            best_nights: [0; MAX_NIGHTS],
             offer_mask: 0,
             stay_discount: 0,
         }

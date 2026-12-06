@@ -55,3 +55,5 @@ Before the switch the Rust node needs:
 Both engines can sit behind the router (`?engine=java|rust`) so a reader sees the difference live;
 the demo README says why Rust (~1.4× Java per core, not an order of magnitude: Java is still not the
 bottleneck).
+Status 2026-12-06 (branch `rust-node-events`): 1–3 done and checked against the Java node on a real
+Kafka (ports/rust/README.md, `kafka-it.py`); the router takes `-Dzcbe.shards.rust` for `?engine=rust`.

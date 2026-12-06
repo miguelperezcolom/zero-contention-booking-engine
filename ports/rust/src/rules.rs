@@ -667,6 +667,24 @@ fn offer_conditions_v3(h: &HotelSnapshot, o: usize, req: &SearchRequest) -> bool
 /// Returns the accommodation units after the best outcome (never below zero).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_offers(h: &HotelSnapshot, s: &mut Scratch, n: usize, p: usize, r: usize, b: usize, base_total: i64) -> i64 {
+    apply_offers_impl::<false>(h, s, n, p, r, b, base_total)
+}
+
+/// [`apply_offers`] that also keeps the nights of the best outcome in `s.best_nights` (the
+/// per-night breakdown of a valuation; Rules.applyOffers with `keepNights`).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_offers_keeping_nights(h: &HotelSnapshot, s: &mut Scratch, n: usize, p: usize, r: usize, b: usize, base_total: i64)
+    -> i64 {
+    apply_offers_impl::<true>(h, s, n, p, r, b, base_total)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn apply_offers_impl<const KEEP: bool>(h: &HotelSnapshot, s: &mut Scratch, n: usize, p: usize, r: usize, b: usize,
+                                       base_total: i64) -> i64 {
+    if KEEP {
+        s.best_nights[..n].copy_from_slice(&s.night_units[..n]);
+    }
     let mut best = base_total;
     let mut best_mask = 0i64;
     let mut best_stay = 0i64;
@@ -736,6 +754,9 @@ pub fn apply_offers(h: &HotelSnapshot, s: &mut Scratch, n: usize, p: usize, r: u
             best_upgrades = upgrades;
             best_room = room;
             best_board = board;
+            if KEEP {
+                s.best_nights[..n].copy_from_slice(&s.work[..n]);
+            }
         }
     }
     if any_combinable {
@@ -777,6 +798,9 @@ pub fn apply_offers(h: &HotelSnapshot, s: &mut Scratch, n: usize, p: usize, r: u
             best_stay = stay;
             best_room = room;
             best_board = board;
+            if KEEP {
+                s.best_nights[..n].copy_from_slice(&s.work[..n]);
+            }
         }
     }
     s.offer_mask = best_mask;
