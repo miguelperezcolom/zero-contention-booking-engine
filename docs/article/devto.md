@@ -10,12 +10,12 @@ cover_image: https://raw.githubusercontent.com/miguelperezcolom/zero-contention-
 
 - **So, what numbers does yours deliver?** Time per hotel and searches per second per core are easy to measure on any booking engine. This article shows exactly how I measured mine, so you can compare.
 - This engine keeps everything a search needs in the memory of the process that answers it. No network, no database, no locks on the hot path. Updates arrive as events and swap immutable snapshots atomically.
-- With a complete contract model (rate plans, three pricing modes, offers, packages, markups, restrictions), one core of an Apple M3 Max evaluates a hotel in **0.4 to 0.6 µs (100 and 1,000 hotels)** and answers **1,664 searches per second** on a 1,000-hotel destination.
+- With a complete contract model (rate plans, three pricing modes, offers, packages, markups, restrictions; the first version, v2), one core of an Apple M3 Max evaluates a hotel in **0.4 to 0.6 µs (100 and 1,000 hotels)** and answers **1,664 searches per second** on a 1,000-hotel destination.
 - Without locks the search scales with cores: one laptop answers **2.5 million searches per second** on a 10-hotel destination using its 10 performance cores (85 % of perfect scaling), and about 15,000 per second on a 1,000-hotel one. Behind a mutex, the same engine on the same 10 cores answers 222,000.
 - A **Raspberry Pi 1 from 2012** (one 700 MHz core, 512 MB) evaluates a hotel in **about 76 µs**: **~130 searches per second** on a 100-hotel destination in process, and **~40 per second over HTTP** across Wi-Fi with the richer v3 contract model, JSON responses and every request shape, on its single core.
 - The search allocates **zero bytes** and keeps answering while it absorbs **100,000 inventory updates per second (a quick run on a 100-hotel destination)**.
 - Over HTTP, with one worker thread, a laptop serves 8,000 searches per second on a 100-hotel destination with p99 under 3 ms (preliminary). Architecture beats hardware. Everything is open source and reproducible.
-- **Updated in December 2026:** a contract model as rich as a large chain's costs 12 to 14 % per search and nothing measurable over HTTP; the Pi now serves real HTTP requests; a €5.50-a-month cloud server serves 1,000 to 2,000 searches a second on a 100-hotel destination; and I gave up maintainability for speed, because the AI maintains the code. What makes that safe is a slow, readable reference engine checked against the fast one, and its first run found a pricing bug the golden tests had missed. See [the December update](#december-update-a-richer-model-the-pi-over-http-and-an-oracle).
+- **Updated in December 2026:** a contract model as rich as a large chain's costs 12 to 14 % per search and nothing measurable over HTTP; the Pi now serves real HTTP requests; a €5.50-a-month cloud server serves 2,000 to 4,000 searches a second on a 100-hotel destination; and I gave up maintainability for speed, because the AI maintains the code. What makes that safe is a slow, readable reference engine checked against the fast one, and its first run found a pricing bug the golden tests had missed. See [the December update](#december-update-a-richer-model-the-pi-over-http-and-an-oracle).
 
 
 {% embed https://youtu.be/I3mZAJbY_do %}
@@ -64,6 +64,8 @@ A first, deliberately small model proved the mechanics in a few hours, and it wa
 | Commercial | Net plans with a markup per plan and channel; commissionable retail plans; tourist tax; cancellation tiers |
 
 How the pieces fit together: a tariff (rate plan, seasons, prices and its conditions) belongs to one hotel and is edited as a unit, while inventory, offers and supplements are shared by every tariff of the hotel.
+
+This is the model of the first version, v2. In December it grew into v3, a superset of it, described in [the December update](#december-update-a-richer-model-the-pi-over-http-and-an-oracle). Unless a section says otherwise, the figures before that update were measured on v2.
 
 ![a tariff is what the backoffice edits and publishes as one unit](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/contract-model.png)
 *the write model, docs/design/model-v2.md · a tariff is what the backoffice edits and publishes as one unit*
@@ -134,7 +136,7 @@ The same engine behind three access disciplines. Without locks, 10 threads deliv
 
 ## Memory, and the cache wall
 
-The complete model is also compact: about **54 KB per hotel** for a year of contracts. Contracts price by season and weekday, not by day, so each plan × room × day stores a 2-byte index into a small table of distinct prices, and restrictions work the same way. A 1,000-hotel destination is about 54 MB; 50,000 hotels fit in 2.7 GB. (Measured on the snapshot model; a running node holds about 64 KB of heap per hotel.)
+The complete model is also compact: about **54 KB per hotel** for a year of contracts. Contracts price by season and weekday, not by day, so each plan × room × day stores a 2-byte index into a small table of distinct prices, and restrictions work the same way. A 1,000-hotel destination is about 54 MB; 50,000 hotels fit in 2.7 GB. (Measured on the snapshot model; a running node holds about 64 KB of heap per hotel. With model v3 and hotels that use its features, about 63 KB per hotel.)
 
 ![optimised engine on both machines](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/cost-per-hotel.png)
 *JMH, docs/results/JOURNAL.md · optimised engine on both machines*
@@ -196,7 +198,7 @@ Contracts are edited in a backoffice built with [Mateu](https://github.com/migue
 
 ![The tariff editor: prices per room, board and occupancy, one column per season](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/tariff-editor.jpg)
 
-*The tariff editor of the demo backoffice**. Prices are typed straight into the matrix**, one column per season**; an empty cell means not for sale.*
+*The tariff editor of the demo backoffice. Prices are typed straight into the matrix, one column per season; an empty cell means not for sale.*
 
 A tariff is saved as a draft until it is published, and the search never sees a draft. **Validating builds exactly the binary snapshot the search nodes will load, then rolls the transaction back**; publishing does the same and commits. So a contract the engine would reject never gets published, and the projection from periods to arrays is tested by every single publication. A test checks the other direction too: republishing an unchanged tariff produces a byte-identical snapshot.
 
@@ -306,9 +308,9 @@ What sharding did **not** do is make each search faster. I expected a node holdi
 
 ## What if it were not Java?
 
-Is Java the secret, or the obstacle? To find out, the search was ported to Go, Rust and C: the same packed arrays, the same pruning, the same integer money and tie-breaks. A golden test makes the comparison honest. Java exports a catalog and 1,043 requests (900 from the benchmark mix plus edge cases written to break the ports), and every port must return exactly the Java results, line by line. All three do, and all three allocate nothing per search.
+Is Java the secret, or the obstacle? To find out, the search was ported to Go, Rust and C: the same packed arrays, the same pruning, the same integer money and tie-breaks. A golden test makes the comparison honest. Java exports a catalog and 1,043 requests (900 from the benchmark mix plus edge cases written to break the ports; since December 3,169, including 2,000 on random hotels certified by a reference engine), and every port must return exactly the Java results, line by line. All three do, and all three allocate nothing per search.
 
-Latency per search on one core of the laptop, on the golden catalog and requests the ports are tested against (not the benchmark mix of the tables above, hence slightly different Java figures), 7 nights, 2 adults:
+Latency per search on one core of the laptop, measured in November on model v2, on the golden catalog and requests the ports are tested against (not the benchmark mix of the tables above, hence slightly different Java figures), 7 nights, 2 adults:
 
 | Destination | Java (JMH) | Go | Rust | C |
 | --- | --- | --- | --- | --- |
@@ -323,10 +325,10 @@ Go matches Java. Rust and C are about 1.4 times faster: no bounds checks they ca
 The interesting part is what each language made easy or hard:
 
 - **Go** was the shortest path from Java: a line-by-line port, standard library only, zero allocations checked by its own test tooling. Integer semantics have to be spelled out, and its inliner gives up sooner than Java's C2.
-- **Rust** gave the best speed with no `unsafe` code at all, and it compiles to WebAssembly: the in-browser demo is this port, about 650 KB gzipped with a 100-hotel destination.
+- **Rust** gave the best speed with no `unsafe` code at all, and it compiles to WebAssembly: the in-browser demo is this port, about 730 KB compressed with a 100-hotel destination.
 - **C** reads about as well as Java in the hot path; the cost is everywhere around it. Memory safety becomes a proof at decode time (every field the search reads needs a check in the decoder, and forgetting one is silent corruption), signed overflow had to be bounded by hand, and the garbage collector's job, knowing when an old catalog is no longer read, became an epoch scheme that needs sanitizers and stress tests.
 
-The language is worth a factor of about 1.4. The architecture is worth orders of magnitude: every port answers in microseconds for the same reason the Java one does.
+The language is worth a factor of about 1.4 (less with model v3: see the December update). The architecture is worth orders of magnitude: every port answers in microseconds for the same reason the Java one does.
 
 ## December update: a richer model, the Pi over HTTP, and an oracle
 
@@ -336,7 +338,7 @@ Everything above was measured on the contract model described at the start (v2).
 
 v3 is a superset of the contracting model a large hotel chain runs in production: buyers (client, client group, agent type, sale scope) with plans restricted by audience, 256 markets, sell windows down to the minute, several rooms with different occupancies in one request, guests priced by position (first adult, second child), shared allotments with shares and fallbacks between room types, extras, and offers with about twenty kinds of condition and several benefits each. Everything v2 could express is a special case of it.
 
-On the same requests as before, in process, v3 started 22 to 32 % slower. Four fast paths that keep v2-shaped data on its v2 cost (an offer with no v3 condition stops after the v2 checks, a room with a single line reads it directly, inventory lines with no free sale, on request or stop sale skip those checks) brought it to **12 to 14 % above v2**. Over HTTP on a 2-vCPU cloud server, v2 and v3 nodes were indistinguishable: a few microseconds per search disappear in a request that costs one to two milliseconds of HTTP, JSON and kernel. The live demo now runs v3.
+On the same requests as before, in process, v3 started 15 to 34 % slower on destinations that fit in the CPU cache (at 1,000 hotels the difference was lost in the noise). Four fast paths that keep v2-shaped data on its v2 cost (an offer with no v3 condition stops after the v2 checks, a room with a single line reads it directly, inventory lines with no free-sale or on-request night skip those checks, and so do rooms with no stop sale) brought it to **12 to 14 % above v2**. Over HTTP on a 2-vCPU cloud server, v2 and v3 nodes were indistinguishable: a few microseconds per search disappear in a request that costs one to two milliseconds of HTTP, JSON and kernel. The live demo now runs v3.
 
 That same run found a trap worth knowing. Over loopback on Linux every response took 42 ms, at any load: the JDK's built-in HTTP server leaves Nagle's algorithm on and writes headers and body separately, so the body waited for the client's delayed ACK. macOS never showed it. One system property (`sun.net.httpserver.nodelay=true`) took p50 from 42 to 1.4 ms; the node now sets it itself.
 
@@ -358,21 +360,23 @@ Saturation tests on shared cloud machines mix too many things: the load generato
 
 | Node | 100 hotels | 1,000 hotels |
 | --- | --- | --- |
-| Java | 1,100 to 1,700 | 150 to 200 |
-| Rust | 1,300 to 1,900 | 170 to 180 |
+| Java | 700 to 1,700 | 140 to 200 |
+| Rust | 1,100 to 1,900 | 120 to 180 |
 
-The figure grows with load as fixed costs spread over more requests, so compare at similar load. On the 1,000-hotel destination both languages are equal: about 6 ms of CPU per request on this cloud CPU against 1.6 ms on the M3, because the search waits on memory, and no language makes memory faster. Rust also lost most of its lead with v3, from 1.4 times Java to about 1.1 in process: the hot function grew, LLVM stopped inlining its rules, and forcing it back only recovered part of it.
+The figure grows with load as fixed costs spread over more requests, so compare at similar load: near saturation, Rust does about 15 % more than Java on the 100-hotel destination. On the 1,000-hotel destination both languages are equal: about 6 ms of CPU per request on this cloud CPU against 1.6 ms on the M3, because the search waits on memory, and no language makes memory faster. Rust also lost most of its lead with v3, from 1.4 times Java to about 1.1 in process: the hot function grew, LLVM stopped inlining its rules, and forcing it back only recovered part of it.
 
 ### What a €5.50-a-month server serves
 
-The cloud numbers come from Hetzner's cx23: 2 shared vCPUs and 4 GB of memory, about €5.50 a month before VAT at Hetzner's prices after June 2026. One Java search node with two worker threads, the v3 model and every request shape:
+The cloud numbers come from Hetzner's cx23: 2 shared vCPUs and 4 GB of memory, about €5.50 a month before VAT at Hetzner's prices after June 2026. One Java search node with two worker threads, the v3 model and every request shape, with the load generator on the same machine, sharing its two vCPUs:
 
-| Load from | 100 hotels | 1,000 hotels |
+| Destination | Intel Skylake | AMD EPYC |
 | --- | --- | --- |
-| The same machine (no network) | 2,000/s on an Intel Skylake, over 4,000/s on an AMD EPYC; p50 about 1.3 ms | 600 to 1,000/s |
-| Another machine in the cluster | About 1,000/s, limited by the cluster's network, not by the engine | About 800/s |
+| 100 hotels | About 2,000/s, where the first requests are refused | Over 4,000/s with p50 0.7 ms, where the test stopped |
+| 1,000 hotels | 200/s comfortably, about 320/s at saturation | 600/s |
 
-Put differently: a thousand searches a second, around the clock, is 2.6 billion searches a month for about €5.50, a fifth of a cent per million searches. Even in the heaviest case measured, a 1,000-hotel destination on the slower Skylake at 150 to 200 requests per CPU-second, the two vCPUs serve about 300 searches a second, some 800 million a month. The server is not where a booking engine's money goes.
+From another machine of the cluster, the cluster's network set the limit before the engine did: about 1,000 requests a second on a 50-hotel destination and 800 on a 100-hotel one.
+
+Put differently: a thousand searches a second, around the clock, is 2.6 billion searches a month for about €5.50, a fifth of a cent per million searches. Even in the heaviest case measured, a 1,000-hotel destination on the slower Skylake, the two vCPUs serve about 300 searches a second, some 800 million a month. The server is not where a booking engine's money goes.
 
 ### What did not work
 
@@ -384,9 +388,9 @@ For 25 years I treated maintainability as a hard constraint: a change that made 
 
 The fast paths, the forced inlining and the packed layout make the engine fast and the code hard. Changing it safely means holding in your head which derived array mirrors which rule, under which condition each shortcut applies, and how four languages must agree to the cent. Honestly, that is no longer code a person can maintain by hand. This level of performance is only reachable by trusting the AI to maintain it, and that trust has a condition: tests strict enough that it cannot break the engine without noticing.
 
-So the engine now has an **oracle**: a frozen, readable copy of the rules with no shortcut arrays, no pruning and no memo, which values every plan, room and board of a hotel, and enumerates every assignment for mixed occupancies. It never changes for speed, only when the model does. A differential test generates random catalogs that exercise every feature (ties between equal prices, a single room left, stays crossing the end of the contract), applies inventory updates, round-trips the snapshots through the wire format, and compares every field of every result and of every price breakdown, fast engine against oracle: 28,800 searches in 0.6 s. Mutation testing (PIT) measures how strict the test is by planting small bugs in the engine: it caught 76 % at first and **91.5 % (1,027 of 1,122)** after the generator was enriched; I checked the survivors one by one, and almost all are changes that cannot alter a result, such as a weaker pruning that only costs speed.
+So the engine now has an **oracle**: a frozen, readable copy of the rules with no shortcut arrays, no pruning and no memo, which values every plan, room and board of a hotel, and enumerates every assignment for mixed occupancies. It never changes for speed, only when the model does. A differential test generates random catalogs that exercise every feature (ties between equal prices, a single room left, stays crossing the end of the contract), applies inventory updates, round-trips the snapshots through the wire format, and compares every field of every result and of every price breakdown, fast engine against oracle: 28,800 searches in 0.6 s. Mutation testing (PIT) measures how strict the test is by planting small bugs in the engine: it caught 76 % at first and **91.5 % (1,027 of 1,122)** after the generator was enriched; the survivors were read one by one, and almost all are changes that cannot alter a result, such as a weaker pruning that only costs speed.
 
-On its first run the oracle found a real bug. Percentage discounts are rounded night by night, half up, while the lower bound used for pruning applied them to the whole stay and truncated. The bound could therefore end up a fraction of a cent *above* the true price, and the search discarded an option that tied with the winner or was up to a cent cheaper: a hotel with three boards at the same price returned the wrong one. The golden data, which the Go, Rust and C ports must match line by line, never contained that case, so all four engines shared the bug. It is fixed in all four, and the golden data now carries a random section certified by the oracle (110 hotels, 2,000 requests) that changes in 81 lines when the fix is removed.
+On its first run the oracle found a real bug. Percentage discounts are rounded night by night, half up, while the lower bound used for pruning applied them to the whole stay and truncated. The bound could therefore end up a fraction of a cent *above* the true price, and the search discarded an option that tied with the winner, or was cheaper by a tiny fraction of a cent, which after rounding could return a price one cent too high: a hotel with three boards at the same price returned the wrong one. The golden data, which the Go, Rust and C ports must match line by line, never contained that case, so all four engines shared the bug. It is fixed in all four, and the golden data now carries a random section certified by the oracle (110 hotels, 2,000 requests) that changes in 81 lines when the fix is removed.
 
 The trade-off is worth stating plainly: the speed comes from code no human should have to maintain by hand, and what makes it acceptable is not the code's readability but a slow, readable twin and tests that compare them relentlessly. Readability did not disappear; it moved from the fast code to the oracle and the tests, which are what a person reads to know what the engine does.
 
@@ -394,7 +398,7 @@ The trade-off is worth stating plainly: the speed comes from code no human shoul
 
 None of this is free, and it is not for every booking problem.
 
-- **Memory.** About 54 KB per hotel for a year of contracts with 2 to 4 rate plans: 54 MB for 1,000 hotels, 2.7 GB for 50,000. Fine for a chain or a bed bank partitioned by destination; a global catalogue needs sharding.
+- **Memory.** About 54 KB per hotel for a year of contracts with 2 to 4 rate plans (about 63 KB with model v3's features in use): 54 MB for 1,000 hotels, 2.7 GB for 50,000. Fine for a chain or a bed bank partitioned by destination; a global catalogue needs sharding.
 - **The search may be slightly stale.** It sees the last snapshot swapped in, usually milliseconds old. Pre-booking and booking must revalidate against the source of truth, which keeps strong consistency.
 - **Your own inventory only.** The model assumes contracts you load. If a search must call third-party suppliers in real time, those calls dominate the latency and this design only removes your share of it.
 - **The write side gets more work.** Projections, versioned events and a binary snapshot format are real code to maintain, and the packed layout is not code everyone can change safely: here an AI maintains it, behind a reference engine and differential tests; without that, keep the simpler code.
@@ -416,7 +420,7 @@ This time the code was written by an AI, Claude, from Anthropic. I set the goal 
 - **Put the locks where correctness needs them, and only there.** Bookings lock rows and take milliseconds; searches lock nothing and take microseconds, and a held room leaves the search results about a millisecond later.
 - **Measure, and distrust your measurements.** A stale benchmark jar, a different CPU behind the same cloud instance type and cold caches on an idle server each told a story that was not true until it was checked.
 - **Shard for capacity, not for latency.** More nodes scaled throughput linearly; they did not make a lone search faster.
-- **The language is a detail.** Go, Rust and C return exactly the Java results; the fastest is about 1.4 times faster than Java (1.1 with the richer model), while removing contention is worth orders of magnitude in any of them.
+- **The language is a detail.** Go, Rust and C return exactly the Java results; the fastest is about 1.4 times faster than Java (Rust, about 1.1 with the richer model), while removing contention is worth orders of magnitude in any of them.
 - **Keep a slow twin of fast code.** Code specialised this far is maintained by an AI, not by a person; a readable reference engine and a differential test are what make that safe, and the first run of mine found a bug that four engines shared.
 
 This article is about hotel availability, but the recipe is not. It fits any business where answers are computed from rules that change slowly, reads vastly outnumber writes, and the data fits in memory or can be split so that it does: airline fares and seats, car rental, event tickets, insurance quotes, freight rates, product prices and stock. Keep the source of truth where it is, project it into immutable snapshots, push changes as events, answer reads in memory without waiting for anyone, and take locks only when something is actually sold.
@@ -429,7 +433,7 @@ So: what numbers does yours deliver?
 
 Every number here can be checked, three ways:
 
-- **In your browser, with no server:** [zcbe-demo.netlify.app/try-in-your-browser](https://zcbe-demo.netlify.app/try-in-your-browser) loads the Rust port compiled to WebAssembly with a 100-hotel destination (about 650 KB) and times searches on your own CPU. Since December it runs the v3 model.
+- **In your browser, with no server:** [zcbe-demo.netlify.app/try-in-your-browser](https://zcbe-demo.netlify.app/try-in-your-browser) loads the Rust port compiled to WebAssembly with a 100-hotel destination (about 730 KB) and times searches on your own CPU. Since December it runs the v3 model.
 - **Against a live node:** [zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) is a demo hotel website searching a Java node with 1,660 hotels (model v3 since December) on one shared cloud core; its performance page shows the server-side time of every search. The site is static (built with Astro): Netlify serves prebuilt pages and only forwards `/api/*` to the node, so there is no application server between the browser and the engine. It is a demo, rate-limited, not a benchmark.
 - **On your machine:** the repository has the engine, the backoffice, the Go, Rust and C ports, the benchmarks, and a journal of every measurement, failed attempts and mistakes included.
 
@@ -439,7 +443,7 @@ Every number here can be checked, three ways:
 
 ![The engine compiled to WebAssembly, benchmarked in the browser](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/demo-wasm.jpg)
 
-*The same engine, compiled from Rust to WebAssembly, running 1,000 searches over 100 hotels inside a browser tab: 34 µs per search on the author's laptop** in this run (**29.7 µs in another; 42.5 µs under Node**)**. Try it on yours.*
+*The same engine, compiled from Rust to WebAssembly, running 1,000 searches over 100 hotels inside a browser tab: 34 µs per search on the author's laptop in this November run on model v2 (29.7 µs in another; 42.5 µs under Node, where the v3 build takes about the same). Try it on yours.*
 
 To reproduce (Java 21, Maven):
 
