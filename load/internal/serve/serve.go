@@ -7,6 +7,7 @@ package serve
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -137,6 +138,7 @@ func NormalizeTarget(raw string) (string, error) {
 //	POST /tests              start a test
 //	GET  /tests/{id}         its status (and result once done)
 //	GET  /tests/{id}/events  SSE: tick, step, then result or error
+//	POST /tests/{id}/stop    stop it (header X-Stop-Key: the stop_key its POST /tests answered)
 //	GET  /results/{id}       the persisted, shareable result
 //	GET  /healthz
 func (s *Server) Handler() http.Handler {
@@ -146,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /tests", s.create)
 	m.HandleFunc("GET /tests/{id}", s.get)
 	m.HandleFunc("GET /tests/{id}/events", s.events)
+	m.HandleFunc("POST /tests/{id}/stop", s.stop)
 	m.HandleFunc("GET /results/{id}", s.result)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	return s.cors(m)
@@ -163,7 +166,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", o)
 			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, X-Stop-Key")
 			h.Set("Access-Control-Expose-Headers", "Location, Retry-After")
 			h.Set("Access-Control-Max-Age", "600")
 			if r.Method == http.MethodOptions {
@@ -181,7 +184,24 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		targets = append(targets, t)
 	}
 	slices.Sort(targets)
+	type running struct {
+		ID      string    `json:"id"`
+		Target  string    `json:"target"`
+		Created time.Time `json:"created"`
+		Rates   []int     `json:"rates"`
+		StepS   int       `json:"step_s"`
+		Events  string    `json:"events"`
+	}
+	run := []running{}
+	s.mu.Lock()
+	for _, id := range s.order {
+		if t := s.tests[id]; !t.isDone() {
+			run = append(run, running{t.id, t.target, t.created, t.req.Rates, t.req.StepS, "/tests/" + t.id + "/events"})
+		}
+	}
+	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
+		"running":         run,
 		"targets":         targets,
 		"accept_proven":   s.cfg.AcceptProven,
 		"max_rate":        s.cfg.MaxRate,
@@ -353,7 +373,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	}
 	s.running++
 	s.busy[origin] = true
-	t := &test{id: newID(), target: target, origin: origin, proof: proof, req: tr, created: time.Now().UTC(), changed: make(chan struct{})}
+	tctx, cancel := context.WithCancel(s.ctx)
+	t := &test{id: newID(), target: target, origin: origin, proof: proof, req: tr, created: time.Now().UTC(),
+		changed: make(chan struct{}), cancel: cancel, stopKey: newID() + newID()}
 	s.tests[t.id] = t
 	s.order = append(s.order, t.id)
 	s.evictLocked()
@@ -393,15 +415,23 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	s.audit.Log(r, AuditEntry{Event: "started", Test: t.id, Target: target, Origin: origin, Proof: proof,
 		Rates: tr.Rates, StepS: tr.StepS, Destination: &tr.Destination})
 	log.Printf("test %s: %s (%s) rates %v step %ds destination %d", t.id, target, proof, tr.Rates, tr.StepS, tr.Destination)
-	go s.run(t, cfg)
+	go s.run(tctx, t, cfg)
 
 	w.Header().Set("Location", "/tests/"+t.id)
 	writeJSON(w, http.StatusCreated, map[string]string{"id": t.id, "events": "/tests/" + t.id + "/events",
-		"status": "/tests/" + t.id, "result": "/tests/" + t.id, "share": "/results/" + t.id, "proof": proof})
+		"status": "/tests/" + t.id, "result": "/tests/" + t.id, "share": "/results/" + t.id, "proof": proof,
+		"stop": "/tests/" + t.id + "/stop", "stop_key": t.stopKey})
 }
 
-func (s *Server) run(t *test, cfg runner.Config) {
-	res, err := runner.Run(s.ctx, cfg)
+func (s *Server) run(ctx context.Context, t *test, cfg runner.Config) {
+	defer t.cancel()
+	res, err := runner.Run(ctx, cfg)
+	t.mu.Lock()
+	stopped := t.stopped
+	t.mu.Unlock()
+	if stopped && res != nil {
+		res.StopReason = "stopped by whoever started it"
+	}
 	rec := &Record{ID: t.id, Target: t.target, Origin: t.origin, Proof: t.proof, Request: t.req,
 		Created: t.created, Finished: time.Now().UTC(), Note: recordNote, Result: res}
 	t.mu.Lock()
@@ -449,6 +479,30 @@ func (s *Server) evictLocked() {
 			return
 		}
 	}
+}
+
+// stop cancels a running test; the ladder ends within a moment and the result keeps what was measured.
+func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
+	t := s.lookup(r)
+	if t == nil {
+		httpError(w, http.StatusNotFound, "no such test")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Stop-Key")), []byte(t.stopKey)) != 1 {
+		httpError(w, http.StatusForbidden, "only whoever started the test can stop it")
+		return
+	}
+	if t.isDone() {
+		writeJSON(w, http.StatusOK, map[string]string{"id": t.id, "status": "already finished"})
+		return
+	}
+	t.mu.Lock()
+	t.stopped = true
+	t.mu.Unlock()
+	t.cancel()
+	s.audit.Log(r, AuditEntry{Event: "stopped", Test: t.id, Target: t.target, Origin: t.origin})
+	log.Printf("test %s: stopped", t.id)
+	writeJSON(w, http.StatusAccepted, map[string]string{"id": t.id, "status": "stopping"})
 }
 
 func (s *Server) lookup(r *http.Request) *test {
@@ -557,6 +611,9 @@ type test struct {
 	proof   string
 	req     TestRequest
 	created time.Time
+	cancel  context.CancelFunc // stops the ladder (POST /tests/{id}/stop)
+	stopKey string             // only whoever started the test may stop it
+	stopped bool
 
 	mu      sync.Mutex
 	events  []event

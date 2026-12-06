@@ -38,7 +38,7 @@ import { REFERENCE_HOTELS } from '../data/load-references';
           <input id="hotels" type="number" min="1" step="1" value="100" style="width: 7em" />
         </label>
         <label>Destination id
-          <input id="dest" type="number" min="0" step="1" value="1" style="width: 5em" />
+          <input id="dest" type="number" min="0" step="1" value="2" style="width: 5em" />
         </label>
         <label>Rates (req/s)
           <input id="rates" type="text" value="250,500,1000,2000" style="width: 13em" spellcheck="false" />
@@ -47,11 +47,12 @@ import { REFERENCE_HOTELS } from '../data/load-references';
           <input id="step" type="number" min="1" step="1" value="10" style="width: 5em" />
         </label>
         <button class="btn" id="start" type="button">Start</button>
+        <button class="btn ghost" id="stop" type="button" hidden>Stop</button>
       </div>
       <p class="note" id="form-note" hidden>
         The destination id depends on the engine's catalog; the hotel count is what makes results comparable. On our
         search node with <code>-Dzcbe.hotels=10,100,1000</code> (or the golden catalog) destination 1 has 100 hotels and
-        2 has 1000; with its default catalog (10/50/100/500/1000) 1 has 50 and 2 has 100.
+        2 has 1000; with its default catalog (10/50/100/500/1000) 1 has 50 and 2 has 100. Our two targets here use the demo catalog, the default one: destination 2 = 100 hotels, 4 = 1000.
       </p>
       <div id="proof" class="proof" hidden></div>
       <div class="status" id="run-status"></div>
@@ -153,7 +154,8 @@ import { REFERENCE_HOTELS } from '../data/load-references';
     apiInput.value = params.get('api') ?? localStorage.getItem('zcbe-load-api') ?? DEFAULT_API;
     const api = () => apiInput.value.trim().replace(/\/+$/, '');
 
-    interface Cfg { targets: string[]; accept_proven: boolean; max_rate: number; max_duration_s: number; max_step_s: number; cooldown_s: number; label: string; results_persist: boolean; }
+    interface Running { id: string; target: string; created: string; rates: number[]; step_s: number; }
+    interface Cfg { running?: Running[]; targets: string[]; accept_proven: boolean; max_rate: number; max_duration_s: number; max_step_s: number; cooldown_s: number; label: string; results_persist: boolean; }
     let cfg: Cfg | null = null;
 
     async function connect() {
@@ -175,6 +177,7 @@ import { REFERENCE_HOTELS } from '../data/load-references';
         $('test-form').hidden = false;
         $('form-note').hidden = false;
         onTarget();
+        watchRunning(cfg.running ?? []);
       } catch (e) {
         svc.textContent = `Cannot reach the load service at ${api()}/config (${(e as Error).message}).`;
       }
@@ -306,17 +309,19 @@ import { REFERENCE_HOTELS } from '../data/load-references';
       const body = { target, rates, step_s: Number($<HTMLInputElement>('step').value) || 10,
         destination: Number($<HTMLInputElement>('dest').value) || 0, hotels };
       if (!target) { status.textContent = 'Enter the engine URL.'; return; }
-      $<HTMLButtonElement>('start').disabled = true;
+      setRunning(true, null);
       status.textContent = 'Starting…';
       try {
         const rs = await fetch(`${api()}/tests`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const js = await rs.json();
         if (rs.status === 403 && !sel.value) { await showChallenge(target, js.error); throw new Error(js.error); }
         if (!rs.ok) throw new Error(js.error ?? `HTTP ${rs.status}`);
+        if (js.stop_key) stopKeys[js.id] = js.stop_key;
+        sessionStorage.setItem('zcbe-load-stop-keys', JSON.stringify(stopKeys));
         follow(js.id, target, js.proof);
       } catch (e) {
         status.textContent = `Not started: ${(e as Error).message}`;
-        $<HTMLButtonElement>('start').disabled = false;
+        setRunning(false, null);
       }
     }
 
@@ -331,6 +336,7 @@ import { REFERENCE_HOTELS } from '../data/load-references';
       renderRefs();
       const status = $('run-status');
       status.textContent = `Test ${id} running…`;
+      setRunning(true, id);
       es?.close();
       es = new EventSource(`${api()}/tests/${id}/events`);
       let done = false;
@@ -353,7 +359,7 @@ import { REFERENCE_HOTELS } from '../data/load-references';
         renderRefs();
         shareLink(id);
         status.textContent = `Done. Max sustained ${fmt(r.max_sustained_rate)} req/s offered.`;
-        $<HTMLButtonElement>('start').disabled = false;
+        setRunning(false, null);
       });
       es.addEventListener('error', (ev) => {
         const data = (ev as MessageEvent).data;
@@ -363,14 +369,67 @@ import { REFERENCE_HOTELS } from '../data/load-references';
           current = { ...current!, error: JSON.parse(data).error };
           renderSummary(current);
           status.textContent = `The test failed: ${current.error}`;
-          $<HTMLButtonElement>('start').disabled = false;
+          setRunning(false, null);
         } else if (!done) { // the connection (EventSource would reconnect and replay; stop instead)
           es?.close();
           status.textContent = `Lost the event stream; the result will be at ${api()}/results/${id} when the test ends.`;
           shareLink(id);
-          $<HTMLButtonElement>('start').disabled = false;
+          setRunning(false, null);
         }
       });
+    }
+
+    // ---------------------------------------------------------------- one test at a time, and Stop
+    // The service runs one test at a time: while one runs (ours or anybody's) Start is off and the panel
+    // follows it. Only the browser that started a test holds its stop key, so only it shows Stop.
+    const stopKeys: Record<string, string> = JSON.parse(sessionStorage.getItem('zcbe-load-stop-keys') ?? '{}');
+    let runningId: string | null = null;
+    let poll: number | undefined;
+    function setRunning(on: boolean, id: string | null) {
+      runningId = on ? id : null;
+      $<HTMLButtonElement>('start').disabled = on;
+      const stop = $<HTMLButtonElement>('stop');
+      stop.hidden = !(on && id && stopKeys[id]);
+      stop.disabled = false;
+      stop.textContent = 'Stop';
+      if (!on) schedulePoll();
+    }
+    async function stopTest() {
+      if (!runningId || !stopKeys[runningId]) return;
+      const stop = $<HTMLButtonElement>('stop');
+      stop.disabled = true;
+      stop.textContent = 'Stopping…';
+      try {
+        const rs = await fetch(`${api()}/tests/${runningId}/stop`, { method: 'POST', headers: { 'X-Stop-Key': stopKeys[runningId] } });
+        if (!rs.ok && rs.status !== 202) throw new Error((await rs.json().catch(() => ({}))).error ?? `HTTP ${rs.status}`);
+        // the event stream ends with the result (what was measured until the stop)
+      } catch (e) {
+        $('run-status').textContent = `Could not stop it: ${(e as Error).message}`;
+        stop.disabled = false;
+        stop.textContent = 'Stop';
+      }
+    }
+    $('stop').addEventListener('click', stopTest);
+    function watchRunning(running: Running[]) {
+      const r = running[0];
+      if (!r || r.id === runningId) return;
+      if (es && runningId) return; // already following one
+      const mine = !!stopKeys[r.id];
+      follow(r.id, r.target);
+      $('run-status').textContent = mine ? `Your test ${r.id} is still running…`
+        : `A test started by someone else is running (${r.target}, since ${new Date(r.created).toLocaleTimeString('en-GB')}): following it. Start is available when it ends.`;
+    }
+    // while idle, look every 5 s for a test someone else started
+    function schedulePoll() {
+      window.clearTimeout(poll);
+      poll = window.setTimeout(async () => {
+        if (runningId || !cfg || !api()) return;
+        try {
+          const rs = await fetch(`${api()}/config`);
+          if (rs.ok) watchRunning(((await rs.json()) as Cfg).running ?? []);
+        } catch { /* the next connect shows the problem */ }
+        if (!runningId) schedulePoll();
+      }, 5000);
     }
 
     async function showChallenge(target: string, why: string) {

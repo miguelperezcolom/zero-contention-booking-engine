@@ -144,3 +144,74 @@ func TestTestStreamsEventsAndResult(t *testing.T) {
 		t.Fatal("not done")
 	}
 }
+
+func TestStopEndsARunningTestOnlyWithItsKey(t *testing.T) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"hotels":[]}`))
+	}))
+	defer node.Close()
+	srv := newServer(t, node.URL)
+
+	resp, m := post(t, srv.URL, `{"target":"`+node.URL+`","rates":[20,40],"step_s":5,"destination":1}`)
+	if resp.StatusCode != http.StatusCreated || m["stop_key"] == "" {
+		t.Fatalf("create: %d %v", resp.StatusCode, m)
+	}
+
+	// /config shows it as running, so a panel can disable Start and follow it
+	var cfg struct {
+		Running []struct {
+			ID     string `json:"id"`
+			Events string `json:"events"`
+		} `json:"running"`
+	}
+	c, _ := http.Get(srv.URL + "/config")
+	json.NewDecoder(c.Body).Decode(&cfg)
+	c.Body.Close()
+	if len(cfg.Running) != 1 || cfg.Running[0].ID != m["id"] {
+		t.Fatalf("running %+v", cfg.Running)
+	}
+
+	stop := func(key string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+m["stop"], nil)
+		if key != "" {
+			req.Header.Set("X-Stop-Key", key)
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if code := stop("wrong"); code != http.StatusForbidden {
+		t.Fatalf("stop with a wrong key: %d", code)
+	}
+	if code := stop(""); code != http.StatusForbidden {
+		t.Fatalf("stop without a key: %d", code)
+	}
+	start := time.Now()
+	if code := stop(m["stop_key"]); code != http.StatusAccepted {
+		t.Fatalf("stop: %d", code)
+	}
+
+	ev, err := http.Get(srv.URL + m["events"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := new(strings.Builder)
+	bufio.NewReader(ev.Body).WriteTo(b)
+	ev.Body.Close()
+	if !strings.Contains(b.String(), "event: result") || !strings.Contains(b.String(), "stopped by whoever started it") {
+		t.Fatalf("no stopped result: %s", b.String())
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("stop took %v (the ladder had 10 s left)", d)
+	}
+	c, _ = http.Get(srv.URL + "/config")
+	cfg.Running = nil
+	json.NewDecoder(c.Body).Decode(&cfg)
+	c.Body.Close()
+	if len(cfg.Running) != 0 {
+		t.Fatalf("still running %+v", cfg.Running)
+	}
+}
