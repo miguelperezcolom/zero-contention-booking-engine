@@ -1,7 +1,8 @@
 # Public load-test panel (https://zcbe-demo.netlify.app/load-test): `zcbe-load serve` plus two
 # dedicated target nodes (Java and Rust). Load tests NEVER hit the public demo nodes: the targets are
-# their own pods, fed by the same Kafka topics (same catalog), on a machine of their own (label
-# app: zcbe-bench, which the demo nodes' anti-affinity keeps away from them).
+# their own pods, fed by the same Kafka topics (same catalog), on a machine of their own: label
+# app: zcbe-bench (the demo nodes' anti-affinity keeps away from them) and a required anti-affinity
+# against every other workload namespace of the cluster (other projects share it).
 #
 # Only these two targets can be loaded: the service runs with an allow-list and without
 # --accept-proven-targets, so engines that are not ours cannot be loaded from here (no login yet).
@@ -29,6 +30,15 @@ spec:
       labels: { app: zcbe-bench, role: load-target-java }
     spec:
       affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
         podAffinity:   # the generator and both targets share one machine (measured over the pod network)
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -80,6 +90,15 @@ spec:
       labels: { app: zcbe-bench, role: load-target-rust }
     spec:
       affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
         podAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -149,6 +168,15 @@ spec:
       labels: { app: zcbe-bench, role: load-generator }
     spec:
       affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
         podAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100

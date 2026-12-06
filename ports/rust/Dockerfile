@@ -3,11 +3,25 @@
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 -t miguelperezcolom/zcbe-search-node-rust:<tag> --push ports/rust
 #
-# Multi-arch: each platform compiles natively in its own builder stage (under QEMU on a single-arch
-# machine: slow, ~10+ min with fat LTO, but no cross linker to set up). The only C in the build is
+# Multi-arch: one native builder cross-compiles for each platform (gcc cross linker from Debian). The only C in the build is
 # lz4 (rskafka's lz4 compression, built by the `cc` crate with the image's gcc): no librdkafka, no
 # cmake, no OpenSSL. No `-C target-cpu=native`: the image must run on any CPU of its architecture.
-FROM rust:1-bookworm AS build
+# The build stage runs natively and cross-compiles to the target architecture: rustc and the Go
+# toolchain crash under QEMU emulation of amd64 on an arm64 host (SIGSEGV in `rustc -vV`).
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS build
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) echo x86_64-unknown-linux-gnu > /rust-target; echo x86-64 > /gcc-arch ;; \
+      arm64) echo aarch64-unknown-linux-gnu > /rust-target; echo aarch64 > /gcc-arch ;; \
+      *) echo "unsupported $TARGETARCH" && exit 1 ;; \
+    esac \
+ && apt-get update && apt-get install -y --no-install-recommends gcc-$(cat /gcc-arch)-linux-gnu libc6-dev-$( [ "$TARGETARCH" = amd64 ] && echo amd64 || echo arm64 )-cross \
+ && rm -rf /var/lib/apt/lists/* \
+ && rustup target add $(cat /rust-target)
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
+    CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY wasm/Cargo.toml wasm/Cargo.toml
@@ -15,8 +29,9 @@ COPY wasm/src wasm/src
 COPY src src
 COPY tests tests
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked --bin node && cp target/release/node /node
+    --mount=type=cache,target=/src/target,id=zcbe-rust-target-$TARGETARCH \
+    T=$(cat /rust-target) && cargo build --release --locked --bin node --target $T \
+ && cp target/$T/release/node /node
 
 # glibc + libgcc, nothing else (no shell); runs as an unprivileged user
 FROM gcr.io/distroless/cc-debian12:nonroot

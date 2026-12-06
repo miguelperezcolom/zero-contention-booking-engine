@@ -1996,3 +1996,25 @@ the public demo". Laptop (M-series, Docker Desktop); nothing deployed, Hetzner u
 panic inside a search; the worker now survives, 500 for that request); multi-arch image built only
 for the local arch; demo Deployment for the Rust image not written (env vars and `/health` probes
 documented); `firstDate`/`lastDate` come from the catalog, not a `DatasetSpec`.
+
+## 2026-12-06 · Public demo · backoffice and search node 0.3.0, Rust node, load-test panel
+
+At the user's request the three merged lines went to the demo (images built from `v3-laptop`, full build
+and `cargo test --release` green):
+- **Backoffice 0.3.0** (simulator fixes, republish/reset guard) and **Java search node 0.3.0** (`/health`):
+  rolled out; Postgres and Kafka untouched.
+- **Rust search node** `miguelperezcolom/zcbe-search-node-rust:0.3.0` (`deploy/demo/search-node-rust.yaml`,
+  https://zcbe-rust.ec1.mateu.io, site `/api/rust/*`): bootstrapped 1660 hotels from the demo's topics,
+  feed `following`; its first answer on the 100-hotel destination (id 2 of the demo catalog) matched the
+  Java node's byte for byte in the first hotel (same `rateId`, 328.00 EUR). The search page shows the engine
+  and a "try it on Rust / Java" link (`?engine=rust`). Java stays the default.
+- **Load-test service** (`deploy/demo/load.yaml`): `zcbe-load serve` 0.1.0 + two dedicated targets
+  (Java 0.3.0, Rust 0.3.0) on a cx23 of their own (Karpenter added it; required anti-affinity against every
+  other workload namespace of the cluster, other projects share it). Allow-list only, ≤ 5,000 req/s,
+  ≤ 20 s/step, ≤ 2 min/test, 1 min cool-down, results on a 10 Gi volume. The panel `/load-test` calls
+  https://zcbe-load.ec1.mateu.io directly (CORS for the site only). Smoke test through the public
+  service on the Rust target, 100 hotels, 5 s steps: 500/1,000/2,000 req/s all served, p50 0.8–1.2 ms
+  (a smoke test, not a measurement).
+- Image builds: rustc and Go crashed (SIGSEGV) compiling amd64 under QEMU on the arm64 laptop; both
+  Dockerfiles now cross-compile from the build platform (`--platform=$BUILDPLATFORM`).
+- Extra cost: one more cx23 while the load stack runs, plus a 10 Gi volume.
