@@ -1,0 +1,6 @@
+target
+wasm/pkg
+wasm/demo
+wasm/test
+*.sh
+*.py

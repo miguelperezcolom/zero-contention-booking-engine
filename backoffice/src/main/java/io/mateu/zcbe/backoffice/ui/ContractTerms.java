@@ -354,7 +354,8 @@ public class ContractTerms implements PostHydrationHandler, TitleSupplier {
         List<MatrixRow> shown = rows.isEmpty()
                 ? List.of(new MatrixRow("none", empty, columns.stream().map(x -> MatrixCell.of("")).toList(), false, false))
                 : rows;
+        // one group: an untitled section puts the rows at the top level (a titled one only adds a click)
         return MatrixGrid.builder().id(gridId).rowHeaderLabel(header).columns(cols)
-                .sections(List.of(new MatrixSection("all", header, false, shown))).build();
+                .sections(List.of(new MatrixSection("all", "", false, shown))).build();
     }
 }

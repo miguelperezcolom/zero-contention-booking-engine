@@ -1,5 +1,6 @@
 package io.mateu.zcbe.backoffice.seed;
 
+import io.mateu.zcbe.backoffice.events.CatalogRepublisher;
 import io.mateu.zcbe.backoffice.persistence.ContractRepository;
 import io.mateu.zcbe.datagen.DatasetSpec;
 import io.mateu.zcbe.datagen.DestinationProfile;
@@ -27,11 +28,14 @@ public class SyntheticSeed implements ApplicationRunner {
     private final ContractRepository contracts;
     private final JdbcTemplate jdbc;
     private final String sizes;
+    private final CatalogRepublisher republisher;
 
-    public SyntheticSeed(ContractRepository contracts, JdbcTemplate jdbc, @Value("${zcbe.seed.hotels:}") String sizes) {
+    public SyntheticSeed(ContractRepository contracts, JdbcTemplate jdbc, @Value("${zcbe.seed.hotels:}") String sizes,
+                         CatalogRepublisher republisher) {
         this.contracts = contracts;
         this.jdbc = jdbc;
         this.sizes = sizes;
+        this.republisher = republisher;
     }
 
     /** The spec the seed uses (also what tests compare against). */
@@ -44,12 +48,22 @@ public class SyntheticSeed implements ApplicationRunner {
         return DatasetSpec.benchmark(n);
     }
 
+    /**
+     * Seeds on startup if the write model is empty. It runs after "Started" is logged (runners do), so
+     * the reset endpoint is already up: it holds the hotels ({@link CatalogRepublisher#exclusively})
+     * and a reset waits for it instead of deleting under it.
+     */
     @Override
     public void run(ApplicationArguments args) {
-        if (sizes.isBlank() || jdbc.queryForObject("select count(*) from hotel", Integer.class) > 0) {
+        if (sizes.isBlank()) {
             return;
         }
-        seed();
+        republisher.exclusively(() -> {
+            if (jdbc.queryForObject("select count(*) from hotel", Integer.class) == 0) {
+                seed();
+            }
+            return null;
+        });
     }
 
     /** The configured sizes ({@code zcbe.seed.hotels}); blank = no seed. */

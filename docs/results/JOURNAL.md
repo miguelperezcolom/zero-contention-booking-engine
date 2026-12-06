@@ -1863,3 +1863,158 @@ Review of `docs/article/devto.md` against this journal. Found and fixed:
   (~730 KB: 67 KB wasm + 666 KB destination, gzipped) added. Under Node the v3 wasm takes 41.8–47.6 µs
   per search (2,000 searches, 100 hotels), like v2's 42.5.
 - Stray bold markers in two image captions removed.
+
+## 2026-12-06 · Load suite · `/health`, ownership proof, persisted results, web panel · local-m3max (functional, not a measurement)
+
+Branch `load-suite-panel` (from `v3-laptop`). What was built, all checked locally, nothing deployed:
+
+- **`GET /health`** on the Java `search-node` (`{"status":"ok","engine":"java"}`, 503 `starting` while a
+  fed node bootstraps) and on the `Router` (its own, nothing forwarded): constant body, no search, no
+  rate limit. zcbe-load's RTT baseline no longer includes a search on Java nodes (checked: `rtt.url`
+  ends in `/health`, no `fallback`). Go and C ports still lack it; Rust is being done separately.
+- **`zcbe-load serve`**, default closed: targets outside `--allow-target` get 403 unless the service runs
+  with `--accept-proven-targets`, and then only after an ACME-like proof checked before every test: a
+  token (HMAC of the origin under `--secret-file`) as the body of `/.well-known/zcbe-challenge` (no
+  redirects) or a TXT record `_zcbe-challenge.<host>`. Proven targets cannot be private, loopback,
+  link-local or CGNAT addresses (checked at dial time, so DNS rebinding does not get in) unless
+  `--allow-private-targets`; redirects are never followed for any target. One test per origin, a
+  cool-down per origin (`--cooldown`, 1 min), an audit log in JSON lines (challenges, refusals with
+  code and reason, tests started and finished). Still no login: keep it inside the cluster.
+- **Persisted results**: `--results-dir` writes `<id>.json` atomically (request, proof, result and the
+  per-second ticks); `GET /results/{id}` serves it from memory or disk. New `GET /config`,
+  `POST /challenges`, optional `--cors-origin`. The request may state the destination's hotel count
+  (`hotels`), which goes into the result.
+- **Web panel** `/load-test` (`web/src/pages/load-test.astro`, hand-written SVG in
+  `web/src/scripts/loadchart.ts`, no new dependency): connects to a serve (`PUBLIC_LOAD_API`, the URL
+  typed in, or `/load-api` proxied by `npm run dev` to `ZCBE_LOAD`), starts a test, draws offered vs
+  served req/s, p50/p99 (log scale) and errors live from the SSE stream, a step table, a shareable link
+  (`?result=<id>`), and published runs (`?json=/load-results/...`: the Pi run and the EPYC Java runs of
+  2026-12-05 copied from `docs/results/load/`). Reference machines by **hotel count** (not destination
+  id), every figure from this journal with its entry named (`web/src/data/load-references.ts`). The
+  Skylake loopback row says 1,000/s sustained by the tool's criteria (2,000 offered → 1,975 served with
+  1.2 % 503), the M3 rows say model v2, one worker thread, vegeta.
+
+Checks: `go test ./...` in `load/` (new tests: default closed, HTTP proof, DNS proof, private addresses
+and redirects refused, cool-down, persisted results read by a second instance, CORS); `SearchNodeTest`,
+`RouterTest`; `npm run build`. End to end on the laptop: Java node (`-Dzcbe.hotels=10,100,1000`,
+2 threads) + `zcbe-load serve` + `astro dev`, in Chrome: a live run streamed and charted, its shared
+link reopened from disk, the published Pi and EPYC runs, and the proof flow against a local static
+server (403 → token shown → token published → test admitted with `proof: http`); audit lines as
+expected. The laptop run's numbers (cold JVM, busy laptop, generator on the same machine: saturated at
+600/s) are a smoke test, not a measurement, and are not recorded anywhere.
+
+Also corrected in `load/README.md` and `zcbe-load run -h`: destination 1/2 are 100/1000 hotels only
+with `-Dzcbe.hotels=10,100,1000` or the golden catalog (50/100 in the default catalog).
+
+Left: login and per-user caps, a daily budget per origin, deploying serve (manifest, PVC for results,
+NetworkPolicy) and pointing the public panel at it (needs the author's OK), `/health` on the Go and C
+ports, the target's claimed catalog shape in the result.
+
+## 2026-12-06 · Backoffice UX · price simulator, single-group grids, startup republish vs reset
+
+Branch `backoffice-ux` (from `v3-laptop`). Fixes for the browser review of 2026-12-05
+(`docs/results/v3/LAPTOP-SESSION.md`, "Price simulator") and for the startup race of the demo reset.
+- **Mixed occupancies** (`2; 2+5,9`): "Available options" says `1 (mixed rooms)` (was 0); "Room and
+  board" shows every room (`DBL SA + FAM SA`); "Every option" shows a notice (the per-option list is
+  per tariff, room and board, so it does not exist for rooms of different occupancies) and the answer
+  room by room plus the booking; "Night by night" has one group per room, each valued with
+  `Valuator.valuateRoom` (exact: each room's nights add up to its net; tested).
+- **Simulate** is in the page header (primary) and runs on Enter (`@Action(shortcut = "enter")`).
+- **Single-group matrix grids** (simulator, contract terms, hotel overview): the one section is
+  untitled, so the rows are at the top level instead of inside a group.
+- **Startup race**: `CatalogRepublisher` runs one full republish at a time, skips a hotel deleted
+  meanwhile (was: `unknown hotel 105`, thread dead), and `exclusively(...)` stops a running republish
+  after its current hotel. `DemoReset` runs inside it. Running it locally showed a second race: Spring
+  logs "Started" before the runners, so the reset endpoint is up while the startup **seed** is still
+  inserting (100 s locally); a reset then failed on the destination foreign key. The seed now runs
+  inside `exclusively` too and the reset waits for it. Tests: a deleted hotel is skipped, a reset stops
+  a 100,000-hotel republish after 1 and republishes itself, a reset waits for the seed.
+- **Verified**: `mvn -pl backoffice -am verify` (47 backoffice tests). Locally (own Postgres container,
+  no Kafka) with `republish-on-startup=true`, two resets sent during the startup seed: the first
+  waited for the seed, the startup republish then stopped ("after 0 of 160 hotels"), the second reset
+  ran after; no error. In Chrome, hotel 0, arrival 2027-01-31, 7 nights, booked 2026-12-05: `2+5` →
+  NRF DBL SA, net 533.40 + taxes 21.00 = 554.40 EUR, 56 options, nights 69.00 + 7.20; `2; 2+5,9` →
+  1,433.60 EUR, DBL SA 483.00 + FAM SA 908.60 (nights 69.00 and 107.00 + 22.80), net 1,391.60, taxes
+  42.00. Same prices as the review. Contract terms and hotel overview show their rows without a group.
+- Left: the Notes column of "Every option" is still past the right edge on a laptop-width window
+  (the grid scrolls horizontally; it was so before).
+
+## 2026-12-06 · Rust node ready to replace search-node (events from Kafka, same contract)
+
+Branch `rust-node-events` (from `v3-laptop`), following docs/design/load-suite.md, "Engine behind
+the public demo". Laptop (M-series, Docker Desktop); nothing deployed, Hetzner untouched.
+
+- **Events** (`ports/rust/src/feed.rs`, `src/kafka.rs`): port of `CatalogFeed` + `KafkaFeed`. Same
+  versions, parking of inventories that overtake their snapshot, tombstones, shard filtering,
+  labels from the headers (now in the Rust `Catalog`, by hotel index, so one atomic load gives the
+  hotels and their names); one `Catalog::with_changes` + one `ArcSwap` store per fetched batch,
+  bootstrap before listening. Kafka client **rskafka** (pure Rust; the only C is lz4 via `cc`) behind
+  the default feature `kafka`, not used by the wasm build. Decoder now as strict as Java on trailing
+  bytes and negative allotments; the model v2 wire format (format 1) is rejected and counted.
+  rskafka does not expose a batch's last offset: a batch emptied by compaction is stepped over
+  offset by offset (otherwise a fetch loop could spin on it).
+- **Contract** compared endpoint by endpoint with `SearchNode.java`; fixed in the Rust API: hotel
+  names, stars and plan names (from labels; Java's placeholders otherwise, `Plan <p+1>` instead of
+  `Plan <p>`), destination names (engine-datagen's), `rateId` built on the **priced** room/board (it
+  used the sold one: wrong after an upgrade offer) plus the v3 `~` conditions suffix, `pricedRoomId` /
+  `pricedBoardId`, `rooms[]` and no `rateId` for mixed occupancies, `extraRooms` / `extras` in Java's
+  syntax (`2-5;1`, `code:qty,...`; the golden syntax still accepted), `rooms` must count every room,
+  Java's error messages (`<name> must be an integer`, `<name> required` also for an empty value,
+  occupancy rules), `repeat` / `warmComputeNanos`, `maxLimit`, 421 for foreign destinations, 429 per
+  client (`rateLimit`), `/v2/admin/status`, `/v2/admin/hotel`; **valuation ported** (`valuation.rs`,
+  Valuator + grid, `apply_offers` keeps the best nights only in a const-generic copy, so the search
+  path is unchanged). New `GET /health` (no search, no queue). Remaining differences listed in
+  ports/rust/README.md (JSON 404 for unknown paths, admin on the IO thread, no `warmup`, ...).
+- **Router**: `-Dzcbe.shards.rust=<file>` adds a second shard map; `?engine=rust` uses it,
+  `engine=java` / none the default one, 404 for an unknown engine (RouterTest +1 test).
+- `SyntheticChange` (search-node, test tool): one live change of a published synthetic hotel: a
+  hotel-wide stop sale as an inventory event, a re-priced snapshot (other seed), or a v2-format record.
+
+**Verified**
+- `cargo test --release`: golden 3169/3169, zero allocations, 13 unit tests, `tests/feed.rs` (the six
+  `CatalogFeedTest` scenarios on golden snapshots + the whole golden catalog fed through the feed
+  searches like the file catalog). Wasm rebuilt: wasm golden 300/300 (package not committed).
+- `mvn -q verify -pl search-node`: 30 tests green.
+- `ports/rust/kafka-it.py` (own `apache/kafka:4.1.1` container, removed at the end; Java
+  SyntheticPublisher, lz4): Java node and Rust node fed by the same Kafka.
+  - 160 hotels (10,50,100): **1254 requests equal byte for byte** (timings aside): availability ×
+    dates × occupancies × rooms / mixed rooms / channels / buyer / pages / repeat, ~400 valuations,
+    destinations, 24 error cases, feed counters (1 v2 record rejected by both).
+  - 1660 hotels (demo catalog, 100 MB of snapshots): **1604 requests equal**. Bootstrap from Kafka:
+    Rust 4.5 s, Java 10.5 s in the same run (9.3 s feed + JVM); Rust alone on a quiet run 2.4 s
+    (32 partitions + offsets 120 ms; the 1000-hotel partition is the tail).
+  - Live: stop sale (inventory) and new price snapshot visible in the Rust search 2–5 ms after the
+    publisher returned (hotel 23: 313.00 → 788.20 EUR); both nodes equal afterwards, both serve v2/v3.
+    Created→swap ~0.6 s on both nodes: the stamp is taken before the producer's first send
+    (idempotent producer init), so it measures the publisher, not the nodes.
+- Image: `docker build ports/rust` (arm64, native) builds; 68 MB (distroless cc); with an unreachable
+  broker it logs the connection error and exits after `ZCBE_KAFKA_WAIT`. Image removed afterwards.
+- First bootstrap attempt took 4.9 s for 160 hotels: the 32 partition clients and offsets were
+  set up one after another; done concurrently: 0.69 s.
+
+**Left**: port `HotelSnapshot.validate` (a snapshot with out-of-range indexes would decode and then
+panic inside a search; the worker now survives, 500 for that request); multi-arch image built only
+for the local arch; demo Deployment for the Rust image not written (env vars and `/health` probes
+documented); `firstDate`/`lastDate` come from the catalog, not a `DatasetSpec`.
+
+## 2026-12-06 · Public demo · backoffice and search node 0.3.0, Rust node, load-test panel
+
+At the user's request the three merged lines went to the demo (images built from `v3-laptop`, full build
+and `cargo test --release` green):
+- **Backoffice 0.3.0** (simulator fixes, republish/reset guard) and **Java search node 0.3.0** (`/health`):
+  rolled out; Postgres and Kafka untouched.
+- **Rust search node** `miguelperezcolom/zcbe-search-node-rust:0.3.0` (`deploy/demo/search-node-rust.yaml`,
+  https://zcbe-rust.ec1.mateu.io, site `/api/rust/*`): bootstrapped 1660 hotels from the demo's topics,
+  feed `following`; its first answer on the 100-hotel destination (id 2 of the demo catalog) matched the
+  Java node's byte for byte in the first hotel (same `rateId`, 328.00 EUR). The search page shows the engine
+  and a "try it on Rust / Java" link (`?engine=rust`). Java stays the default.
+- **Load-test service** (`deploy/demo/load.yaml`): `zcbe-load serve` 0.1.0 + two dedicated targets
+  (Java 0.3.0, Rust 0.3.0) on a cx23 of their own (Karpenter added it; required anti-affinity against every
+  other workload namespace of the cluster, other projects share it). Allow-list only, ≤ 5,000 req/s,
+  ≤ 20 s/step, ≤ 2 min/test, 1 min cool-down, results on a 10 Gi volume. The panel `/load-test` calls
+  https://zcbe-load.ec1.mateu.io directly (CORS for the site only). Smoke test through the public
+  service on the Rust target, 100 hotels, 5 s steps: 500/1,000/2,000 req/s all served, p50 0.8–1.2 ms
+  (a smoke test, not a measurement).
+- Image builds: rustc and Go crashed (SIGSEGV) compiling amd64 under QEMU on the arm64 laptop; both
+  Dockerfiles now cross-compile from the build platform (`--platform=$BUILDPLATFORM`).
+- Extra cost: one more cx23 while the load stack runs, plus a 10 Gi volume.

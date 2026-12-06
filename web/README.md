@@ -9,6 +9,7 @@ Static Astro, no UI framework: plain TypeScript islands and CSS.
 |---|---|
 | `/` , `/search` | Availability search, results with the cheapest option per hotel, per-night breakdown (valuation) |
 | `/performance` | Runs N searches with random dates against destinations of 10 / 100 / 1000 hotels and compares the server-side compute time (`meta.computeNanos`) and the browser round trip |
+| `/load-test` | Load-test panel for `zcbe-load serve` (`load/README.md`): starts a ladder, charts offered vs served req/s, p50/p99 and errors live from its SSE stream, compares with our reference machines (by hotel count, figures from `docs/results/JOURNAL.md`), shares a result (`?result=<id>`) or opens a published run (`?json=/load-results/…`). Service: `PUBLIC_LOAD_API`, the URL typed in the page, or in `npm run dev` `/load-api` proxied to `ZCBE_LOAD` (default `http://localhost:8091`). Searches only, test traffic |
 | `/book`, `/booking` | **TEST** booking (phase 5): "Book (test)" on a result prebooks it on the write side (15-minute hold, countdown, price-changed notice), a fictional guest name, then the confirmation with its `TEST-` reference, cancellation conditions and "Cancel booking". A banner on every booking page says it: fictional hotels, nothing is reserved, nothing is charged; there are no payment fields and no email is sent |
 | `/try-in-your-browser` | The engine compiled to WebAssembly, running in the tab. Shows "coming soon" until the wasm package is dropped in (see below) |
 

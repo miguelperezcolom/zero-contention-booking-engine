@@ -51,6 +51,8 @@ import java.util.concurrent.TimeUnit;
  * topics before it listens, and then follows them on one feed thread ({@link KafkaFeed}); searches
  * stay lock-free. {@code zcbe.kafka.wait} (seconds, 60): how long to wait for the topics.
  * Admin: {@code GET /v2/admin/status}, {@code GET /v2/admin/hotel?hotelId=N} (version served).
+ * {@code GET /health}: liveness without a search (200 {@code {"status":"ok"}}, 503 while a fed node
+ * bootstraps); load generators use it for their RTT baseline.
  *
  * <p>Sharding by destination: {@code zcbe.destinations} (e.g. {@code 0-17} or {@code 3,7,20-29};
  * default every destination, see {@link DestinationFilter}) makes the node generate, or keep from
@@ -209,6 +211,7 @@ public final class SearchNode {
         server.createContext("/v2/admin/status", ex -> handle(ex, Route.STATUS));
         server.createContext("/v2/admin/cpu", ex -> handle(ex, Route.CPU));
         server.createContext("/v2/admin/hotel", ex -> handle(ex, Route.HOTEL));
+        server.createContext("/health", this::health);
         server.start();
         return server;
     }
@@ -285,6 +288,34 @@ public final class SearchNode {
         ex.sendResponseHeaders(status, w.json.length());
         try (OutputStream out = ex.getResponseBody()) {
             out.write(w.json.buffer(), 0, w.json.length());
+        }
+    }
+
+    private static final byte[] HEALTH_OK = "{\"status\":\"ok\",\"engine\":\"java\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static final byte[] HEALTH_STARTING = "{\"status\":\"starting\",\"engine\":\"java\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static final byte[] NOT_FOUND = "{\"error\":\"not found\"}".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+    /**
+     * {@code GET /health}: a constant answer, no search and no rate limit, so an RTT measured on it is
+     * the network plus the HTTP stack. Under overload it may run on the dispatcher thread
+     * ({@code CallerRunsPolicy}); it is cheaper than the 503 it would otherwise get.
+     */
+    private void health(HttpExchange ex) throws IOException {
+        int status;
+        byte[] body;
+        if (!"/health".equals(ex.getRequestURI().getRawPath())) {
+            status = 404;
+            body = NOT_FOUND;
+        } else {
+            status = ready ? 200 : 503;
+            body = ready ? HEALTH_OK : HEALTH_STARTING;
+        }
+        cors(ex);
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(status, body.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(body);
         }
     }
 

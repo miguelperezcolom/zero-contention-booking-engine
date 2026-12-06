@@ -1,0 +1,249 @@
+# Public load-test panel (https://zcbe-demo.netlify.app/load-test): `zcbe-load serve` plus two
+# dedicated target nodes (Java and Rust). Load tests NEVER hit the public demo nodes: the targets are
+# their own pods, fed by the same Kafka topics (same catalog), on a machine of their own: label
+# app: zcbe-bench (the demo nodes' anti-affinity keeps away from them) and a required anti-affinity
+# against every other workload namespace of the cluster (other projects share it).
+#
+# Only these two targets can be loaded: the service runs with an allow-list and without
+# --accept-proven-targets, so engines that are not ours cannot be loaded from here (no login yet).
+# Caps: one test at a time, ≤ 5,000 req/s, ≤ 20 s per step, ≤ 2 min per test, 1 min cool-down per target.
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 -t miguelperezcolom/zcbe-load:<tag> --push load
+#   kubectl --context cloudfleet-hetzner apply -f deploy/demo/load.yaml
+#   curl https://zcbe-load.ec1.mateu.io/config
+#
+# Stop it (the autoscaler reclaims the machine):
+#   kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/load-target-java deploy/load-target-rust deploy/zcbe-load --replicas=0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-target-java
+  namespace: zcbe-demo
+  labels: { app: zcbe-bench, role: load-target-java }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: zcbe-bench, role: load-target-java }
+  template:
+    metadata:
+      labels: { app: zcbe-bench, role: load-target-java }
+    spec:
+      affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
+        podAffinity:   # the generator and both targets share one machine (measured over the pod network)
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: zcbe-bench }
+      nodeSelector:
+        node.kubernetes.io/instance-type: cx23
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: node
+          image: miguelperezcolom/zcbe-search-node:0.3.0
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - name: JAVA_OPTS
+              value: >-
+                -Xms512m -Xmx512m -XX:+AlwaysPreTouch -XX:+UseTransparentHugePages
+                -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
+                -Dzcbe.threads=2 -Dzcbe.queue=64 -Dzcbe.maxLimit=100 -Dzcbe.warmup=5
+                -Dzcbe.kafka=kafka.zcbe-write.svc.cluster.local:9092 -Dzcbe.kafka.wait=300
+          resources:
+            requests: { cpu: "500m", memory: "1Gi" }
+            limits: { cpu: "1", memory: "1Gi" }
+          startupProbe:
+            httpGet: { path: /v2/destinations, port: http }
+            periodSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-target-rust
+  namespace: zcbe-demo
+  labels: { app: zcbe-bench, role: load-target-rust }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: zcbe-bench, role: load-target-rust }
+  template:
+    metadata:
+      labels: { app: zcbe-bench, role: load-target-rust }
+    spec:
+      affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: zcbe-bench }
+      nodeSelector:
+        node.kubernetes.io/instance-type: cx23
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: node
+          image: miguelperezcolom/zcbe-search-node-rust:0.3.0
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: ZCBE_KAFKA, value: "kafka.zcbe-write.svc.cluster.local:9092" }
+            - { name: ZCBE_KAFKA_WAIT, value: "300" }
+            - { name: ZCBE_THREADS, value: "2" }
+            - { name: ZCBE_QUEUE, value: "64" }
+            - { name: ZCBE_MAX_LIMIT, value: "100" }
+          resources:
+            requests: { cpu: "250m", memory: "384Mi" }
+            limits: { cpu: "1", memory: "512Mi" }
+          startupProbe:
+            httpGet: { path: /v2/destinations, port: http }
+            periodSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: load-target-java, namespace: zcbe-demo }
+spec:
+  selector: { app: zcbe-bench, role: load-target-java }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: load-target-rust, namespace: zcbe-demo }
+spec:
+  selector: { app: zcbe-bench, role: load-target-rust }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: zcbe-load-results, namespace: zcbe-demo }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zcbe-load
+  namespace: zcbe-demo
+  labels: { app: zcbe-bench, role: load-generator }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: zcbe-bench, role: load-generator }
+  template:
+    metadata:
+      labels: { app: zcbe-bench, role: load-generator }
+    spec:
+      affinity:
+        podAntiAffinity:   # never on a machine that runs anything else of ours (load must not hurt it)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {}
+              namespaceSelector:
+                matchExpressions:
+                  - key: kubernetes.io/metadata.name
+                    operator: In
+                    values: [estec-ng, estec-panel, ec-demo1, mateu-demos, zcbe-write, cert-manager, ingress-nginx]
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: zcbe-bench }
+      nodeSelector:
+        node.kubernetes.io/instance-type: cx23
+      securityContext: { fsGroup: 65532 }
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: zcbe-load
+          image: miguelperezcolom/zcbe-load:0.1.0
+          args:
+            - serve
+            - --listen=:8090
+            - --allow-target=http://load-target-java.zcbe-demo.svc.cluster.local,http://load-target-rust.zcbe-demo.svc.cluster.local
+            - --max-rate=5000
+            - --max-step=20s
+            - --max-duration=2m
+            - --max-concurrent=1
+            - --cooldown=1m
+            - --results-dir=/data/results
+            - --audit-log=/data/audit.jsonl
+            - --cors-origin=https://zcbe-demo.netlify.app
+            - --label=Hetzner cx23 (Cloudfleet), same machine as the target
+          ports: [{ name: http, containerPort: 8090 }]
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits: { cpu: "1", memory: "512Mi" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: zcbe-load-results }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: zcbe-load, namespace: zcbe-demo }
+spec:
+  selector: { app: zcbe-bench, role: load-generator }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zcbe-load
+  namespace: zcbe-demo
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 4k
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"          # SSE
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: zcbe-load.ec1.mateu.io
+      http:
+        paths:
+          - { path: /config, pathType: Exact, backend: { service: { name: zcbe-load, port: { name: http } } } }
+          - { path: /tests, pathType: Prefix, backend: { service: { name: zcbe-load, port: { name: http } } } }
+          - { path: /results, pathType: Prefix, backend: { service: { name: zcbe-load, port: { name: http } } } }
+  tls:
+    - hosts: [zcbe-load.ec1.mateu.io]
+      secretName: zcbe-load-tls

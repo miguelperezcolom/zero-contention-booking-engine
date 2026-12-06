@@ -29,7 +29,7 @@ import (
 const usage = `zcbe-load: constant-rate load ladder for GET /v2/hotel/available
 
   zcbe-load run   --target URL [flags]   run a ladder from this machine, print a table, write JSON
-  zcbe-load serve --allow-target URL     hosted mode: POST /tests, GET /tests/{id}/events (SSE)
+  zcbe-load serve --allow-target URL     hosted mode: POST /tests, GET /tests/{id}/events (SSE), GET /results/{id}
 
 Run "zcbe-load run -h" or "zcbe-load serve -h" for the flags.
 `
@@ -68,7 +68,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	maxErr := fs.Float64("max-errors-pct", 1, "a step with more non-2xx responses than this % is saturated")
 	minAch := fs.Float64("min-achieved", 0.95, "a step serving (2xx/s) less than this fraction of the offered rate is saturated")
 	maxP99 := fs.Duration("max-p99", 0, "a step with a p99 above this is saturated (0: no limit)")
-	dest := fs.Int("destination", 1, "request set: the benchmark mix of this destination (1: 100 hotels, 2: 1000 hotels)")
+	dest := fs.Int("destination", 1, "request set: the benchmark mix of this destination id (its size depends on the node's catalog: with -Dzcbe.hotels=10,100,1000, 1 = 100 hotels and 2 = 1000)")
 	n := fs.Int("requests", 5000, "distinct requests generated for --destination")
 	mixFile := fs.String("mix", "", "request file instead of --destination: \"GET <url>\" (vegeta targets) or bare URLs/paths, one per line")
 	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")
@@ -183,7 +183,7 @@ func parseRates(s string) ([]int, error) {
 func cmdServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", ":8090", "listen address")
-	allow := fs.String("allow-target", "", "comma-separated base URLs that may be loaded (our own nodes; required)")
+	allow := fs.String("allow-target", "", "comma-separated base URLs that may be loaded without a proof (our own nodes)")
 	maxRate := fs.Int("max-rate", 20000, "highest rate a test may offer (req/s)")
 	maxDur := fs.Duration("max-duration", 3*time.Minute, "longest ladder (steps × step)")
 	maxStep := fs.Duration("max-step", 30*time.Second, "longest step")
@@ -191,16 +191,37 @@ func cmdServe(ctx context.Context, args []string) error {
 	timeout := fs.Duration("timeout", 5*time.Second, "per-request timeout")
 	inflight := fs.Int("max-inflight", 10000, "concurrent requests per test at most")
 	label := fs.String("label", "", "where the service runs, stored in each result (e.g. \"Hetzner fsn1 (Cloudfleet)\")")
+	acceptProven := fs.Bool("accept-proven-targets", false, "also load targets outside the allow-list that prove ownership (token at /.well-known/zcbe-challenge or DNS TXT _zcbe-challenge.<host>); off: allow-list only")
+	allowPrivate := fs.Bool("allow-private-targets", false, "let proven targets be private/loopback addresses (local testing only; never on a public service)")
+	secretFile := fs.String("secret-file", "", "key of the challenge tokens, created if missing (\"\": random, tokens change on restart)")
+	cooldown := fs.Duration("cooldown", time.Minute, "after a test ends, its target's origin cannot be loaded again for this long")
+	resultsDir := fs.String("results-dir", "", "persist finished results as <id>.json here, served at GET /results/{id} (\"\": memory only)")
+	auditLog := fs.String("audit-log", "-", "audit log, JSON lines (\"-\": stderr, \"\": off)")
+	corsOrigins := fs.String("cors-origin", "", "comma-separated browser origins allowed to call the API (e.g. http://localhost:4321; \"*\": any)")
 	fs.Parse(args)
 
-	var targets []string
-	for _, a := range strings.Split(*allow, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			targets = append(targets, a)
+	targets := splitList(*allow)
+	secret, err := serve.LoadSecret(*secretFile)
+	if err != nil {
+		return err
+	}
+	var audit *serve.Audit
+	switch *auditLog {
+	case "":
+	case "-":
+		audit = serve.NewAudit(os.Stderr)
+	default:
+		f, err := os.OpenFile(*auditLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			return err
 		}
+		defer f.Close()
+		audit = serve.NewAudit(f)
 	}
 	s, err := serve.New(ctx, serve.Config{Allow: targets, MaxRate: *maxRate, MaxDuration: *maxDur, MaxStep: *maxStep,
-		MaxConcurrent: *concurrent, Timeout: *timeout, MaxInFlight: *inflight, Label: *label})
+		MaxConcurrent: *concurrent, Timeout: *timeout, MaxInFlight: *inflight, Label: *label,
+		AcceptProven: *acceptProven, AllowPrivate: *allowPrivate, Secret: secret, Cooldown: *cooldown,
+		ResultsDir: *resultsDir, Audit: audit, CORSOrigins: splitList(*corsOrigins)})
 	if err != nil {
 		return err
 	}
@@ -211,9 +232,19 @@ func cmdServe(ctx context.Context, args []string) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	log.Printf("zcbe-load serve on %s, allowed targets %v (no auth: keep it inside the cluster)", *listen, targets)
+	log.Printf("zcbe-load serve on %s, allowed targets %v, proven targets %v (no login: keep it inside the cluster)", *listen, targets, *acceptProven)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, a := range strings.Split(s, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
