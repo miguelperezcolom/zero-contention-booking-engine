@@ -2025,3 +2025,47 @@ one (`/config` → `running`); the Start button looks disabled while a test runs
 destination 2 (100 hotels) by default. `zcbe-load:0.1.1` rolled out, site redeployed. Checked on
 2026-12-07 after a laptop restart: the five `zcbe-demo` pods running, `/config` answers with no test
 running, the public page includes the Stop button.
+
+## 2026-12-07 · Java vs Rust from the public panel, Rust snapshot validation, load machine on demand
+
+**Measurement through the public load service** (same API as the panel, `zcbe-load` 0.1.1, both nodes
+0.3.0 on one cx23 with the generator, each node 1 CPU limit / 2 worker threads / queue 64, demo
+catalog; ladders of 20 s steps, two runs per engine alternated, 95 % served and ≤ 1 % errors):
+
+| destination | Java: max sustained (req/s) | Rust: max sustained | requests per CPU-second, at saturation |
+|---|---|---|---|
+| 2 (100 hotels) | 2,000 · (run 1: 0, cold JVM) | 3,000 · 3,000 (serves 3,530–3,615 saturated) | Java ~3,040 · Rust ~3,540 (+16 %) |
+| 3 (500 hotels) | 600 · 400 | 600 · 600 (serves ~675 saturated) | Java ~610 · Rust ~670 (+10 %) |
+| 4 (1,000 hotels) | 300 · 300 | 300 · 300 | Java ~310 · Rust ~325 (+5 %) |
+
+Both saturate at 1.00 core: throughput here is CPU per request, and the gap closes with the catalog
+size (memory bound at 1,000 hotels, as on 2026-12-06). Latency below saturation is the same (p50
+1–5 ms); Rust's p99 is lower at 500 hotels (5.6–7.9 vs 12–19 ms at 200–400 req/s).
+**Cold start**: the Java target's first test after it started (no load before) failed at 500 req/s:
+12.8 % 503 with only 0.49 cores busy, p99 428 ms (JIT compiling; `-Dzcbe.warmup=5` warms the engine,
+not the HTTP/JSON path). Second run: 2,000 req/s clean. Hence the warm-up below.
+
+**Rust: `HotelSnapshot.validate` ported** (`ports/rust/src/validate.rs`, called by `codec::decode`,
+`DecodeError::Corrupt(check)` with Java's check names). `ports/rust/validate-parity.py`: random
+corruptions of the golden snapshots decoded by Java and Rust (accepted ones also searched in Rust):
+100,000 cases, 5 seeds, 49 different checks hit, same accept/reject and same check name, no panic.
+It found, fixed in every port:
+- `pool index order` did not bound the middle entries of `poolRoomStart` by `lines` (Java AIOOBE,
+  Rust panic, C out-of-bounds read).
+- Java's bit fast paths (`anyWord`) overflowed an int on a huge `words`: AIOOBE instead of
+  IllegalArgumentException (the feed catches RuntimeException, so it was rejected anyway).
+- A currency string with bad UTF-8 is decoded lossily, as Java does (Rust rejected the hotel).
+- C `test_fuzz`: a second "extra bytes" mutation on a full buffer wrote a byte past it (ASan abort;
+  it was failing before these changes).
+Images `zcbe-search-node:0.3.1` and `zcbe-search-node-rust:0.3.1` (amd64 + arm64; 0.3.0 already was
+multi-arch: yesterday's "only the local arch" note was outdated) on the demo and the load targets;
+a check through both public nodes: identical answer.
+
+**Load machine on demand** (`zcbe-load` 0.2.0): `zcbe-load gate` is the public API now, always on, on
+the shared nodes (required anti-affinity with the machine). `GET /config` adds `machine`
+(off/starting/warming/on); `POST /machine/start` scales the generator and both targets to 1; after
+20 min without a test it scales them to 0 and the autoscaler removes the cx23. The generator warms
+both targets up (`--warmup=45s`, unrecorded, destinations 1–4) before it accepts a test, and hands
+results and audit lines to the gate (`--sink`), which keeps them on the volume: result links work with
+the machine off. RBAC: get/patch on the scale of those three deployments only. Panel: "Start the
+test machine" button and progress.
