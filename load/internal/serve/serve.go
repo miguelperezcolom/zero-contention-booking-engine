@@ -50,6 +50,7 @@ type Config struct {
 	ResultsDir  string        // finished results as <id>.json ("" = memory only)
 	Audit       *Audit        // nil = no audit log
 	CORSOrigins []string      // browser origins allowed to call the API ("*" = any)
+	Sink        *Sink         // finished results also go to the gate (nil = none)
 }
 
 // Server holds the tests in memory (the last Keep finished ones) and, with ResultsDir, the results
@@ -67,6 +68,7 @@ type Server struct {
 	running  int
 	busy     map[string]bool      // origin → a test is running on it
 	coolTill map[string]time.Time // origin → no new test before
+	warming  bool                 // WarmUp running: tests refused
 }
 
 // New validates the configuration. ctx cancels every running test.
@@ -194,6 +196,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	}
 	run := []running{}
 	s.mu.Lock()
+	warming := s.warming
 	for _, id := range s.order {
 		if t := s.tests[id]; !t.isDone() {
 			run = append(run, running{t.id, t.target, t.created, t.req.Rates, t.req.StepS, "/tests/" + t.id + "/events"})
@@ -210,7 +213,8 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		"max_concurrent":  s.cfg.MaxConcurrent,
 		"cooldown_s":      s.cfg.Cooldown.Seconds(),
 		"label":           s.cfg.Label,
-		"results_persist": s.cfg.ResultsDir != "",
+		"results_persist": s.cfg.ResultsDir != "" || s.cfg.Sink != nil,
+		"warming":         warming,
 	})
 }
 
@@ -303,6 +307,9 @@ func (s *Server) validate(tr *TestRequest) (string, error) {
 
 // admitLocked says whether a test on origin may start now; if not, the seconds to wait.
 func (s *Server) admitLocked(origin string, now time.Time) (int, string) {
+	if s.warming {
+		return 15, "the target nodes are warming up after the machine started, retry in a few seconds"
+	}
 	if s.running >= s.cfg.MaxConcurrent {
 		return 10, "another test is running, retry later"
 	}
@@ -446,6 +453,13 @@ func (s *Server) run(ctx context.Context, t *test, cfg runner.Config) {
 	}
 	if err := s.store.save(rec); err != nil {
 		log.Printf("test %s: result not saved: %v", t.id, err)
+	}
+	if s.cfg.Sink != nil {
+		go func() { // retries: must not hold the test slot
+			if err := s.cfg.Sink.SaveResult(rec); err != nil {
+				log.Printf("test %s: result not handed to the gate: %v", t.id, err)
+			}
+		}()
 	}
 	if err != nil {
 		t.finish("error", map[string]string{"error": err.Error()}, rec)

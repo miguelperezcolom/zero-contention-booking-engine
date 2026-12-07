@@ -73,3 +73,13 @@ func (s store) load(id string) ([]byte, error) {
 	}
 	return os.ReadFile(s.path(id))
 }
+
+// Results is the result store for other packages (the gate keeps the results of a machine that is
+// switched off when idle).
+type Results struct{ s store }
+
+// NewResults stores in dir, which must exist.
+func NewResults(dir string) Results { return Results{store{dir}} }
+
+func (r Results) Save(rec *Record) error         { return r.s.save(rec) }
+func (r Results) Load(id string) ([]byte, error) { return r.s.load(id) }

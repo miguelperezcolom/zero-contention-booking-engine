@@ -26,6 +26,10 @@ import { REFERENCE_HOTELS } from '../data/load-references';
         <button class="btn ghost" id="connect" type="button">Connect</button>
       </div>
       <div class="status" id="svc-status">Not connected.</div>
+      <div class="controls" id="machine" hidden>
+        <span class="status grow" id="machine-status"></span>
+        <button class="btn" id="machine-start" type="button" hidden>Start the test machine</button>
+      </div>
 
       <div class="controls" id="test-form" hidden>
         <label class="grow">Target
@@ -155,8 +159,58 @@ import { REFERENCE_HOTELS } from '../data/load-references';
     const api = () => apiInput.value.trim().replace(/\/+$/, '');
 
     interface Running { id: string; target: string; created: string; rates: number[]; step_s: number; }
-    interface Cfg { running?: Running[]; targets: string[]; accept_proven: boolean; max_rate: number; max_duration_s: number; max_step_s: number; cooldown_s: number; label: string; results_persist: boolean; }
+    interface Cfg { running?: Running[]; targets: string[]; accept_proven: boolean; max_rate: number; max_duration_s: number; max_step_s: number; cooldown_s: number; label: string; results_persist: boolean;
+      machine?: 'off' | 'starting' | 'warming' | 'on'; machine_since?: string; idle_off_s?: number; idle_s?: number; }
     let cfg: Cfg | null = null;
+
+    // The public service has a gate (zcbe-load gate): the test machine is switched off when nobody has
+    // run a test for a while, and started on demand. A plain zcbe-load serve has no "machine": always on.
+    let machinePoll: number | undefined;
+    function showMachine(c: Cfg): boolean {
+      const box = $('machine');
+      const text = $('machine-status');
+      const btn = $<HTMLButtonElement>('machine-start');
+      window.clearTimeout(machinePoll);
+      if (!c.machine || c.machine === 'on') {
+        box.hidden = !c.machine;
+        btn.hidden = true;
+        if (c.machine) {
+          const mins = Math.round((c.idle_s ?? 0) / 60);
+          text.textContent = `Test machine on. It switches itself off after ${mins} min without a test`
+            + ` (now in ${Math.max(1, Math.round((c.idle_off_s ?? 0) / 60))} min).`;
+        }
+        return true;
+      }
+      box.hidden = false;
+      $('test-form').hidden = true;
+      $('form-note').hidden = true;
+      const since = c.machine_since ? Math.round((Date.now() - Date.parse(c.machine_since)) / 1000) : 0;
+      if (c.machine === 'off') {
+        text.textContent = 'The test machine is off: it runs only while someone is testing (it costs money while it exists). '
+          + 'Starting it takes about 3–4 minutes: a server is added to the cluster, the two target nodes load the catalog from Kafka and are warmed up.';
+        btn.hidden = false;
+        btn.disabled = false;
+        return false;
+      }
+      btn.hidden = true;
+      text.textContent = c.machine === 'starting'
+        ? `Starting the test machine (${since} s): adding a server and starting the nodes…`
+        : `Warming up the target nodes (${since} s), so that the first test does not measure a cold JIT…`;
+      machinePoll = window.setTimeout(connect, 5000);
+      return false;
+    }
+    $('machine-start').addEventListener('click', async () => {
+      const btn = $<HTMLButtonElement>('machine-start');
+      btn.disabled = true;
+      try {
+        const rs = await fetch(`${api()}/machine/start`, { method: 'POST' });
+        if (!rs.ok) throw new Error((await rs.json().catch(() => ({}))).error ?? `HTTP ${rs.status}`);
+        connect();
+      } catch (e) {
+        $('machine-status').textContent = `Could not start it: ${(e as Error).message}`;
+        btn.disabled = false;
+      }
+    });
 
     async function connect() {
       const svc = $('svc-status');
@@ -167,6 +221,7 @@ import { REFERENCE_HOTELS } from '../data/load-references';
         if (!rs.ok) throw new Error(`HTTP ${rs.status}`);
         cfg = await rs.json() as Cfg;
         localStorage.setItem('zcbe-load-api', api());
+        if (!showMachine(cfg)) { svc.textContent = 'Connected.'; return; }
         svc.textContent = `Connected${cfg.label ? ` · generator runs on ${cfg.label}` : ''} · up to ${fmt(cfg.max_rate)} req/s, `
           + `${cfg.max_step_s} s per rate, ${cfg.max_duration_s} s per test, ${cfg.cooldown_s} s cool-down per target`
           + (cfg.accept_proven ? ' · other engines accepted with an ownership proof' : ' · only our own nodes')
@@ -426,7 +481,12 @@ import { REFERENCE_HOTELS } from '../data/load-references';
         if (runningId || !cfg || !api()) return;
         try {
           const rs = await fetch(`${api()}/config`);
-          if (rs.ok) watchRunning(((await rs.json()) as Cfg).running ?? []);
+          if (rs.ok) {
+            const c = (await rs.json()) as Cfg;
+            if (c.machine && c.machine !== 'on') { connect(); return; } // switched off meanwhile
+            if (c.machine) showMachine(c);
+            watchRunning(c.running ?? []);
+          }
         } catch { /* the next connect shows the problem */ }
         if (!runningId) schedulePoll();
       }, 5000);

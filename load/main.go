@@ -11,16 +11,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"zcbe-load/internal/gate"
 	"zcbe-load/internal/mix"
 	"zcbe-load/internal/runner"
 	"zcbe-load/internal/serve"
@@ -30,6 +33,7 @@ const usage = `zcbe-load: constant-rate load ladder for GET /v2/hotel/available
 
   zcbe-load run   --target URL [flags]   run a ladder from this machine, print a table, write JSON
   zcbe-load serve --allow-target URL     hosted mode: POST /tests, GET /tests/{id}/events (SSE), GET /results/{id}
+  zcbe-load gate  --backend URL          always-on front of a load machine switched off when idle (Kubernetes)
 
 Run "zcbe-load run -h" or "zcbe-load serve -h" for the flags.
 `
@@ -47,6 +51,8 @@ func main() {
 		err = cmdRun(ctx, os.Args[2:])
 	case "serve":
 		err = cmdServe(ctx, os.Args[2:])
+	case "gate":
+		err = cmdGate(ctx, os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -198,6 +204,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	resultsDir := fs.String("results-dir", "", "persist finished results as <id>.json here, served at GET /results/{id} (\"\": memory only)")
 	auditLog := fs.String("audit-log", "-", "audit log, JSON lines (\"-\": stderr, \"\": off)")
 	corsOrigins := fs.String("cors-origin", "", "comma-separated browser origins allowed to call the API (e.g. http://localhost:4321; \"*\": any)")
+	warmup := fs.Duration("warmup", 0, "load every allowed target this long, unrecorded, before accepting tests (0: off)")
+	warmupWait := fs.Duration("warmup-wait", 10*time.Minute, "how long to wait for a target's /health before its warm-up")
+	sinkURL := fs.String("sink", "", "the gate's internal URL (zcbe-load gate): finished results and audit lines are also posted there")
 	fs.Parse(args)
 
 	targets := splitList(*allow)
@@ -205,26 +214,36 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var audit *serve.Audit
+	var sink *serve.Sink
+	var auditOut []io.Writer
+	if *sinkURL != "" {
+		sink = serve.NewSink(strings.TrimRight(*sinkURL, "/"))
+		auditOut = append(auditOut, sink)
+	}
 	switch *auditLog {
 	case "":
 	case "-":
-		audit = serve.NewAudit(os.Stderr)
+		auditOut = append(auditOut, os.Stderr)
 	default:
 		f, err := os.OpenFile(*auditLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		audit = serve.NewAudit(f)
+		auditOut = append(auditOut, f)
+	}
+	var audit *serve.Audit
+	if len(auditOut) > 0 {
+		audit = serve.NewAudit(io.MultiWriter(auditOut...))
 	}
 	s, err := serve.New(ctx, serve.Config{Allow: targets, MaxRate: *maxRate, MaxDuration: *maxDur, MaxStep: *maxStep,
 		MaxConcurrent: *concurrent, Timeout: *timeout, MaxInFlight: *inflight, Label: *label,
 		AcceptProven: *acceptProven, AllowPrivate: *allowPrivate, Secret: secret, Cooldown: *cooldown,
-		ResultsDir: *resultsDir, Audit: audit, CORSOrigins: splitList(*corsOrigins)})
+		ResultsDir: *resultsDir, Audit: audit, CORSOrigins: splitList(*corsOrigins), Sink: sink})
 	if err != nil {
 		return err
 	}
+	s.WarmUp(ctx, *warmup, *warmupWait)
 	srv := &http.Server{Addr: *listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -234,6 +253,71 @@ func cmdServe(ctx context.Context, args []string) error {
 	}()
 	log.Printf("zcbe-load serve on %s, allowed targets %v, proven targets %v (no login: keep it inside the cluster)", *listen, targets, *acceptProven)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func cmdGate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("gate", flag.ExitOnError)
+	listen := fs.String("listen", ":8090", "public listen address (behind the ingress)")
+	internal := fs.String("internal-listen", ":8091", "listen address for the generator only (results and audit lines); never expose it")
+	backend := fs.String("backend", "", "the generator's base URL (zcbe-load serve), e.g. http://zcbe-load (required)")
+	generator := fs.String("generator", "zcbe-load", "the generator's deployment")
+	deployments := fs.String("deployments", "zcbe-load", "comma-separated deployments of the machine (generator and targets), scaled together")
+	namespace := fs.String("namespace", "", "their namespace (\"\": the gate's own)")
+	idle := fs.Duration("idle", 20*time.Minute, "switch the machine off after this long without a test")
+	poll := fs.Duration("poll", 10*time.Second, "state refresh")
+	resultsDir := fs.String("results-dir", "", "results kept here, served at GET /results/{id} (required)")
+	auditLog := fs.String("audit-log", "", "audit log, JSON lines (\"\": stderr)")
+	corsOrigins := fs.String("cors-origin", "", "comma-separated browser origins allowed to call the API")
+	fs.Parse(args)
+	if *backend == "" || *resultsDir == "" {
+		return errors.New("gate needs --backend and --results-dir")
+	}
+	if err := os.MkdirAll(*resultsDir, 0o755); err != nil {
+		return err
+	}
+	var audit io.Writer = os.Stderr
+	if *auditLog != "" {
+		f, err := os.OpenFile(*auditLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		audit = f
+	}
+	kube, err := gate.InCluster(*namespace)
+	if err != nil {
+		return err
+	}
+	deps := splitList(*deployments)
+	if !slices.Contains(deps, *generator) {
+		deps = append(deps, *generator)
+	}
+	g, err := gate.New(gate.Config{Backend: *backend, Generator: *generator, Deployments: deps, Idle: *idle, Poll: *poll,
+		Scaler: kube, Results: serve.NewResults(*resultsDir), Audit: audit, CORSOrigins: splitList(*corsOrigins)})
+	if err != nil {
+		return err
+	}
+	go g.Run(ctx)
+	pub := &http.Server{Addr: *listen, Handler: g.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	in := &http.Server{Addr: *internal, Handler: g.InternalHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pub.Shutdown(sctx)
+		in.Shutdown(sctx)
+	}()
+	go func() {
+		if err := in.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("internal listener: %v", err)
+		}
+	}()
+	log.Printf("zcbe-load gate on %s (internal %s): backend %s, deployments %v in %s, off after %v idle",
+		*listen, *internal, *backend, deps, kube.Namespace, *idle)
+	if err := pub.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
