@@ -356,7 +356,7 @@ static zc_status validate(const zc_hotel *h) {
     }
     REQUIRE(h->pool_room_start[0] == 0 && h->pool_room_start[N * R] == L, ZC_E_INDEX);
     for (int64_t k = 0; k < N * R; k++) {
-        REQUIRE(h->pool_room_start[k] <= h->pool_room_start[k + 1], ZC_E_INDEX);
+        REQUIRE(h->pool_room_start[k] <= h->pool_room_start[k + 1] && h->pool_room_start[k + 1] <= L, ZC_E_INDEX);
         for (int64_t j = h->pool_room_start[k]; j < h->pool_room_start[k + 1]; j++) {
             REQUIRE(in_range(h->line_order[j], 0, L - 1) && h->line_room[h->line_order[j]] == k % R, ZC_E_INDEX);
         }

@@ -47,6 +47,9 @@ static size_t mutate(uint8_t *buf, size_t len, size_t cap) {
         case 3:                                  /* truncated */
             return below(len);
         default: {                               /* extra bytes */
+            if (len >= cap) {                    /* a second mutation may find the buffer full */
+                return len;
+            }
             size_t extra = 1 + below(cap - len);
             for (size_t k = 0; k < extra; k++) {
                 buf[len + k] = (uint8_t) next();

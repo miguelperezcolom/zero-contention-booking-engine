@@ -833,7 +833,7 @@ public final class HotelSnapshot {
     private boolean[] lineSpecial(long[] bits) {
         boolean[] special = new boolean[Math.max(0, lines)];
         for (int line = 0; line < special.length; line++) {
-            special[line] = anyWord(bits, bitsFreeSale + line * words) || anyWord(bits, bitsOnRequest + line * words);
+            special[line] = anyWord(bits, bitsFreeSale + (long) line * words) || anyWord(bits, bitsOnRequest + (long) line * words);
         }
         return special;
     }
@@ -841,18 +841,18 @@ public final class HotelSnapshot {
     private boolean[] roomStops(long[] bits) {
         boolean[] stops = new boolean[Math.max(0, rooms)];
         for (int r = 0; r < stops.length; r++) {
-            stops[r] = anyWord(bits, bitsRoomStop + r * words);
+            stops[r] = anyWord(bits, bitsRoomStop + (long) r * words);
         }
         return stops;
     }
 
     /** Any bit set in the {@code words} words from {@code base}; true (the slow, checked path) when out of range. */
-    private boolean anyWord(long[] bits, int base) {
+    private boolean anyWord(long[] bits, long base) {   // long: a corrupt words must not overflow
         if (base < 0 || words < 0 || base + words > bits.length) {
             return true;
         }
         for (int k = 0; k < words; k++) {
-            if (bits[base + k] != 0) {
+            if (bits[(int) base + k] != 0) {
                 return true;
             }
         }
@@ -1582,7 +1582,7 @@ public final class HotelSnapshot {
         }
         check(poolRoomStart[0] == 0 && poolRoomStart[pools * rooms] == lines, "pool index");
         for (int k = 0; k < pools * rooms; k++) {
-            check(poolRoomStart[k] <= poolRoomStart[k + 1], "pool index order");
+            check(poolRoomStart[k] <= poolRoomStart[k + 1] && poolRoomStart[k + 1] <= lines, "pool index order");
             for (int j = poolRoomStart[k]; j < poolRoomStart[k + 1]; j++) {
                 check(in(lineOrder[j], 0, lines - 1) && lineRoom[lineOrder[j]] == k % rooms, "pool line");
             }

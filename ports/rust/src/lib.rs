@@ -26,6 +26,7 @@ pub mod request;
 pub mod result;
 pub mod rules;
 pub mod snapshot;
+pub mod validate;
 pub mod valuation;
 
 pub use catalog::{Catalog, CatalogRef};

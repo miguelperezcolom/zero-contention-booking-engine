@@ -23,10 +23,11 @@ pub enum DecodeError {
     UnsupportedVersion(i32),
     Truncated,
     CorruptLength(i32),
-    BadString,
     InventoryMismatch,
     TrailingBytes,
     NegativeAllotment,
+    /// A check of [`HotelSnapshot::validate`] failed (Java: "corrupt snapshot of hotel N: <check>").
+    Corrupt(&'static str),
 }
 
 impl fmt::Display for DecodeError {
@@ -36,10 +37,10 @@ impl fmt::Display for DecodeError {
             DecodeError::UnsupportedVersion(v) => write!(f, "unsupported format {v}"),
             DecodeError::Truncated => write!(f, "truncated input"),
             DecodeError::CorruptLength(n) => write!(f, "corrupt array length {n}"),
-            DecodeError::BadString => write!(f, "invalid UTF-8 string"),
             DecodeError::InventoryMismatch => write!(f, "inventory does not match the hotel"),
             DecodeError::TrailingBytes => write!(f, "trailing bytes"),
             DecodeError::NegativeAllotment => write!(f, "negative allotment"),
+            DecodeError::Corrupt(what) => write!(f, "corrupt snapshot: {what}"),
         }
     }
 }
@@ -90,7 +91,8 @@ impl<'a> Reader<'a> {
 
     pub fn string(&mut self) -> Result<String> {
         let n = self.length(1)?;
-        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| DecodeError::BadString)
+        // lossy, as Java's new String(bytes, UTF_8): a bad currency code is not a reason to drop the hotel
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
     }
 
     pub fn bytes(&mut self) -> Result<Arc<[i8]>> {
@@ -137,6 +139,7 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded> {
     let hotel_version = r.long()?;
     let snapshot = HotelSnapshot::read(&mut r)?;
     r.require_end()?;
+    snapshot.validate()?;
     Ok(Decoded { snapshot, hotel_version })
 }
 
