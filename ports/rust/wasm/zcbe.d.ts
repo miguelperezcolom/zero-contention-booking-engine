@@ -30,6 +30,16 @@ export interface SearchParams {
   channel?: number;
   market?: number;
   bookingDate?: string;     // default: today
+  // model v3 (all optional)
+  bookingMinute?: number;   // booking instant, epoch minutes (overrides bookingDate)
+  extraRooms?: string;      // mixed occupancies: rooms after the first, "adults/age.age;adults/" (rooms is then ignored)
+  client?: number;          // buyer: client and client group ids (0 = anonymous), agent type, sale scope (0..63)
+  clientGroup?: number;
+  agentType?: number;
+  saleScope?: number;
+  promo?: number;           // promo code index (0 = none)
+  loyalty?: number;         // loyalty tier (0 = not a member, 1..63)
+  extras?: string;          // optional extras "code:quantity;..."
   limit?: number;           // 1..1000, default 50
   offset?: number;
 }

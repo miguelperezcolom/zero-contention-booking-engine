@@ -1,5 +1,13 @@
 # Public demo on Kubernetes: search node + TEST bookings
 
+> **Switched off since 2026-12-07, to save costs.** The demo ran from 2026-11-28 to 2026-12-07 and
+> worked as described below (measurements in `docs/results/JOURNAL.md`). Every deployment and
+> statefulset in `zcbe-demo` and `zcbe-write` is scaled to 0 (the volumes are kept); the Netlify site
+> stays up with a notice (`web/src/components/OfflineNotice.astro`) and the in-browser WASM page still
+> works. To bring it back: scale `zcbe-write` up first (postgres, kafka, orchestrator, backoffice),
+> then `search-node`, `search-node-rust` and `zcbe-load-gate` in `zcbe-demo` (the gate starts the load
+> machine on demand), and set `LIVE_DEMO_OFF` to false in that component.
+
 What runs where:
 
 | Piece | Where | URL |
@@ -9,6 +17,8 @@ What runs where:
 | Booking API through the site's proxy | Netlify rewrite `/api/booking/*` | https://zcbe-demo.netlify.app/api/booking/v2/hotel/prebook |
 | Search node (`search-node`) | Hetzner Kubernetes cluster (context `cloudfleet-hetzner`), namespace `zcbe-demo`, existing ingress-nginx + cert-manager | https://zcbe.ec1.mateu.io/v2/destinations |
 | Write side (`deploy/demo/write-side.yaml`) | same cluster, namespace `zcbe-write` | https://zcbe-booking.ec1.mateu.io (five paths only) |
+| Rust search node (`deploy/demo/search-node-rust.yaml`), same catalog and contract | namespace `zcbe-demo` | https://zcbe-rust.ec1.mateu.io/v2/destinations, site: `/api/rust/*`, search page `?engine=rust` |
+| Load-test service + two target nodes (`deploy/demo/load.yaml`) | namespace `zcbe-demo`, a machine of their own | https://zcbe-load.ec1.mateu.io/config, site page `/load-test` |
 
 The write side holds the synthetic benchmark catalog (1660 hotels; destinations of 10, 50, 100, 500
 and 1000 hotels, the names and ids the search node always had) in Postgres. The search node starts
@@ -177,5 +187,29 @@ kubectl --context cloudfleet-hetzner -n zcbe-demo scale deploy/search-node --rep
 ```
 
 Remove everything: `kubectl --context cloudfleet-hetzner delete namespace zcbe-demo`.
+
+## Rust node and load-test panel
+
+`search-node-rust.yaml`: the Rust port (`ports/rust`, image `miguelperezcolom/zcbe-search-node-rust`,
+built from `ports/rust` with its Dockerfile) with the Java node's limits (2 search threads, queue 64,
+pages ≤ 100, 20 req/s per client, `repeat` ≤ 5). It reads the same topics, so both engines show the same
+hotels, prices and TEST holds. Java stays the site's default engine.
+
+`load.yaml`: `zcbe-load serve` and two **dedicated** targets (`load-target-java`, `load-target-rust`,
+same images, fed by the same topics). The panel never loads the public demo nodes: the targets carry
+`app: zcbe-bench`, which the demo nodes' anti-affinity keeps on other machines. Only those two targets
+are allowed (no `--accept-proven-targets`: engines that are not ours cannot be loaded until there is a
+login). Caps: one test at a time, ≤ 5,000 req/s, ≤ 20 s per step, ≤ 2 min per test, 1 min cool-down.
+
+**The machine runs only while someone tests.** The public API is `zcbe-load gate` (always on, ~10 m CPU,
+on the shared nodes, never on the test machine). The three machine deployments are at 0 replicas;
+`POST /machine/start` (the panel's "Start the test machine") scales them to 1, the autoscaler adds a
+cx23, the targets load the catalog from Kafka and the generator warms them up for 45 s before accepting
+a test (`machine`: off → starting → warming → on in `GET /config`, 3–4 min from scratch). After 20 min
+without a test the gate scales them back to 0 and the autoscaler removes the machine. Results and the
+audit log live on the gate's 10 Gi volume (`/data`), so result links work while the machine is off.
+Only `/config`, `/machine/start`, `/tests*` and `/results*` are routed by the ingress; the browser calls
+it directly (CORS for the site's origin only), not through Netlify, because the event stream lasts
+minutes.
 
 The website is redeployed separately: see `deploy/netlify/README.md`.

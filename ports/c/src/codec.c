@@ -15,7 +15,7 @@
 
 #define SNAPSHOT_MAGIC 0x5342435A   /* "ZCBS" little-endian */
 #define INVENTORY_MAGIC 0x4942435A  /* "ZCBI" */
-#define FORMAT_VERSION 1
+#define FORMAT_VERSION 2
 
 /* ------------------------------------------------------------------ memory blocks */
 
@@ -141,7 +141,8 @@ static void read_fields(reader *r, zc_hotel *h, arena *c, arena *i) {
     ARR(int16_t, cal, c);
     ARR(uint64_t, masks, c);
     INT(plan_base); INT(rs_base); INT(plan_order_base); INT(bound_blocks); INT(restriction_sets);
-    INT(mask_plan_channels); INT(mask_plan_markets); INT(mask_closed_channels);
+    INT(mask_plan_channels); INT(mask_plan_markets); INT(mask_plan_agent_types); INT(mask_plan_sale_scopes);
+    INT(mask_closed_channels);
     ARR(int16_t, markup_bp, c);
     ARR(int32_t, markup_fixed, c);
     ARR(int16_t, allotment, i);
@@ -183,6 +184,37 @@ static void read_fields(reader *r, zc_hotel *h, arena *c, arena *i) {
     ARR(int8_t, cx_basis, c);
     ARR(int32_t, cx_value, c);
     INT(tax_cents); INT(tax_min_age); INT(tax_max_nights);
+    INT(lines); INT(pools);
+    ARR(int16_t, line_room, c);
+    ARR(int16_t, line_use, c);
+    ARR(int16_t, line_fallback, c);
+    ARR(int32_t, pool_room_start, c);
+    ARR(int16_t, line_order, c);
+    ARR(uint64_t, use_masks, c);
+    ARR(int8_t, pool_flags, c);
+    ARR(int16_t, off_group, c);
+    ARR(int8_t, off_weekdays, c);
+    ARR(int32_t, off_client, c);
+    ARR(int32_t, off_client_group, c);
+    ARR(uint64_t, off_agent_types, c);
+    ARR(uint64_t, off_sale_scopes, c);
+    ARR(uint64_t, off_markets, c);
+    ARR(int32_t, off_promo, c);
+    ARR(uint64_t, off_loyalty, c);
+    ARR(int8_t, off_min_rooms, c);
+    ARR(int8_t, off_max_rooms, c);
+    ARR(int8_t, off_min_guests, c);
+    ARR(int8_t, off_max_guests, c);
+    ARR(int8_t, off_guest_type, c);
+    ARR(uint64_t, off_occupancy, c);
+    ARR(int8_t, off_target, c);
+    ARR(int32_t, pkg_per_band, c);
+    ARR(int32_t, pkg_per_infant, c);
+    ARR(int32_t, pkg_flat_per_guest, c);
+    ARR(uint64_t, pkg_occupancy, c);
+    ARR(int32_t, pkg_extra, c);
+    ARR(int8_t, cx_type, c);
+    ARR(uint64_t, cx_payment, c);
 }
 
 /* ------------------------------------------------------------------ validation */
@@ -208,7 +240,7 @@ static int values_in(const int32_t *a, int64_t start, int64_t count, int64_t lo,
 }
 
 static int slots_of(int mode) {
-    return mode == 0 ? 2 : mode == 1 ? 1 : ZC_MAX_SLOTS;
+    return mode == 0 ? 2 : mode == 1 ? 1 : mode == 3 ? ZC_MAX_SLOTS : 6 + ZC_MAX_BANDS;
 }
 
 /*
@@ -223,6 +255,10 @@ static int slots_of(int mode) {
  *   bound x wMain x keepBp <= (1e7 x 60) x 9.2e5 x 1e4                         = 5.5e18  (tightest)
  *   packages     <= 32 x (1e7 x 37 x 60 + 1e7) x BP                           < 7.2e15
  *   x 9 rooms, x markup bp (<= BP), percent offer x bp (<= BP): all < 1e18.
+ * Model v3: packages (per band, infant, per guest and stay, x 99 extras) stay < 7.2e17 per room, so
+ * (accommodation + packages) x 9 rooms < 6.5e18. The exchange rate (up to 1e9 ppm), markup, VAT and
+ * the sums of a mixed booking are not bounded: search.c computes them with wrapping arithmetic, as
+ * Java's long does.
  */
 static zc_status validate(const zc_hotel *h) {
     REQUIRE(in_range(h->destination_id, 0, ZC_MAX_DESTINATION_ID - 1), ZC_E_RANGE);
@@ -255,8 +291,19 @@ static zc_status validate(const zc_hotel *h) {
     REQUIRE(region(hn, h->plan_order_base, P) && values_in(hdr, h->plan_order_base, P, 0, P - 1), ZC_E_INDEX);
     for (int64_t p = 0; p < P; p++) {
         const int32_t *o = hdr + h->plan_base + p * PLAN_STRIDE;
-        REQUIRE(in_range(o[PL_MODE], 0, 2) && o[PL_SLOTS] == slots_of(o[PL_MODE]), ZC_E_RANGE);
+        REQUIRE(in_range(o[PL_MODE], 0, 3) && o[PL_SLOTS] == slots_of(o[PL_MODE]), ZC_E_RANGE);
         REQUIRE(in_range(o[PL_INFANT_PCT], 0, ZC_BP) && in_range(o[PL_INFANT_FACTOR], 0, ZC_BP), ZC_E_RANGE);
+        REQUIRE(o[PL_CLIENT] >= 0 && o[PL_CLIENT_GROUP] >= 0, ZC_E_RANGE);
+        REQUIRE(in_range(o[PL_POS_FLAGS], 0, 3) && in_range(o[PL_OWN_BANDS], 0, ZC_MAX_BANDS)
+                && in_range(o[PL_INFANT_MAX], -1, 5), ZC_E_RANGE);
+        for (int64_t band = 0, from = (int64_t) o[PL_INFANT_MAX] + 1; band < o[PL_OWN_BANDS]; band++) {
+            REQUIRE(in_range(o[PL_BAND_TO + band], from, 17), ZC_E_RANGE);
+            from = (int64_t) o[PL_BAND_TO + band] + 1;
+        }
+        REQUIRE(o[PL_SELL_FROM] < o[PL_SELL_TO], ZC_E_RANGE);
+        REQUIRE(o[PL_MARKUP_MIN] >= 0 && o[PL_MARKUP_MAX] >= 0
+                && (o[PL_MARKUP_MAX] == 0 || o[PL_MARKUP_MAX] >= o[PL_MARKUP_MIN])
+                && in_range(o[PL_FX_PPM], 1, 1000000000) && in_range(o[PL_VAT_BP], 0, ZC_BP), ZC_E_RANGE);
         REQUIRE(values_in(o, PL_CHILD_PCT, ZC_MAX_BANDS, 0, ZC_BP), ZC_E_RANGE);
         REQUIRE(values_in(o, PL_ADULT_FACTOR, 5, 0, 3 * ZC_BP), ZC_E_RANGE);
         REQUIRE(values_in(o, PL_CHILD_FACTOR, 2 * ZC_MAX_BANDS, 0, ZC_BP), ZC_E_RANGE);
@@ -283,21 +330,54 @@ static zc_status validate(const zc_hotel *h) {
         }
     }
 
-    REQUIRE(h->mask_plan_channels == R && h->mask_plan_markets == R + P && h->mask_closed_channels == R + 2 * P
-            && h->masks_n == R + 2 * P + S, ZC_E_SHAPE);
+    const int64_t plan_mask_words = P * (3 + ZC_MARKET_WORDS);
+    REQUIRE(h->mask_plan_channels == R && h->mask_plan_markets == R + P
+            && h->mask_plan_agent_types == R + P + P * ZC_MARKET_WORDS
+            && h->mask_plan_sale_scopes == h->mask_plan_agent_types + P && h->mask_closed_channels == R + plan_mask_words
+            && h->masks_n == R + plan_mask_words + S, ZC_E_SHAPE);
     REQUIRE(h->markup_bp_n == P * ZC_MAX_CHANNELS && h->markup_fixed_n == P * ZC_MAX_CHANNELS, ZC_E_SHAPE);
     for (int64_t k = 0; k < P * ZC_MAX_CHANNELS; k++) {
         REQUIRE(in_range(h->markup_bp[k], 0, ZC_BP) && in_range(h->markup_fixed[k], 0, ZC_MAX_PRICE_CENTS), ZC_E_RANGE);
     }
 
-    REQUIRE(h->allotment_n == R * D && h->bits_n == W + 3 * R * W, ZC_E_SHAPE);
-    REQUIRE(h->bits_room_stop == W && h->bits_free_sale == W + R * W && h->bits_on_request == W + 2 * R * W, ZC_E_SHAPE);
+    /* inventory lines and pools */
+    const int64_t L = h->lines, N = h->pools;
+    REQUIRE(L >= R && L <= ZC_MAX_LINES && N >= 1 && N <= ZC_MAX_POOLS, ZC_E_SHAPE);
+    REQUIRE(h->allotment_n == L * D && h->bits_n == W + R * W + 2 * L * W, ZC_E_SHAPE);
+    REQUIRE(h->bits_room_stop == W && h->bits_free_sale == W + R * W && h->bits_on_request == W + R * W + L * W, ZC_E_SHAPE);
+    REQUIRE(h->line_room_n == L && h->line_use_n == L && h->line_fallback_n == L && h->pool_flags_n == N
+            && h->use_masks_n >= 1 && h->use_masks_n <= ZC_MAX_USES && h->use_masks[0] == 0
+            && h->pool_room_start_n == N * R + 1 && h->line_order_n == L, ZC_E_SHAPE);
+    for (int64_t k = 0; k < L; k++) {
+        REQUIRE(in_range(h->line_room[k], 0, R - 1) && in_range(h->line_use[k], 0, h->use_masks_n - 1)
+                && (h->line_fallback[k] == -1 || (in_range(h->line_fallback[k], 0, L - 1) && h->line_fallback[k] != k)),
+                ZC_E_INDEX);
+        REQUIRE(k >= R || (h->line_room[k] == k && h->line_use[k] == 0), ZC_E_INDEX);
+    }
+    REQUIRE(h->pool_room_start[0] == 0 && h->pool_room_start[N * R] == L, ZC_E_INDEX);
+    for (int64_t k = 0; k < N * R; k++) {
+        REQUIRE(h->pool_room_start[k] <= h->pool_room_start[k + 1] && h->pool_room_start[k + 1] <= L, ZC_E_INDEX);
+        for (int64_t j = h->pool_room_start[k]; j < h->pool_room_start[k + 1]; j++) {
+            REQUIRE(in_range(h->line_order[j], 0, L - 1) && h->line_room[h->line_order[j]] == k % R, ZC_E_INDEX);
+        }
+    }
+    for (int64_t p = 0; p < P; p++) {
+        const int32_t *o = hdr + h->plan_base + p * PLAN_STRIDE;
+        REQUIRE(in_range(o[PL_POOL], 0, N - 1) && in_range(o[PL_SHARE], 1, ZC_BP), ZC_E_INDEX);
+    }
 
     int32_t np = h->pkg_plans_n;
     REQUIRE(np <= ZC_MAX_PACKAGES && h->pkg_rooms_n == np && h->pkg_boards_n == np && h->pkg_from_n == np
             && h->pkg_to_n == np && h->pkg_rhythm_n == np && h->pkg_weekdays_n == np && h->pkg_per_room_n == np
             && h->pkg_per_adult_n == np && h->pkg_per_child_n == np && h->pkg_flat_n == np, ZC_E_SHAPE);
+    REQUIRE(h->pkg_per_band_n == np * ZC_MAX_BANDS && h->pkg_per_infant_n == np && h->pkg_flat_per_guest_n == np
+            && h->pkg_occupancy_n == np && h->pkg_extra_n == np, ZC_E_SHAPE);
     for (int32_t k = 0; k < np; k++) {
+        REQUIRE(in_range(h->pkg_rhythm[k], 0, 3) && in_range(h->pkg_per_infant[k], 0, ZC_MAX_PRICE_CENTS)
+                && in_range(h->pkg_flat_per_guest[k], 0, ZC_MAX_PRICE_CENTS) && h->pkg_extra[k] >= 0, ZC_E_RANGE);
+        for (int32_t band = 0; band < ZC_MAX_BANDS; band++) {
+            REQUIRE(in_range(h->pkg_per_band[k * ZC_MAX_BANDS + band], 0, ZC_MAX_PRICE_CENTS), ZC_E_RANGE);
+        }
         REQUIRE(in_range(h->pkg_per_room[k], 0, ZC_MAX_PRICE_CENTS) && in_range(h->pkg_per_adult[k], 0, ZC_MAX_PRICE_CENTS)
                 && in_range(h->pkg_per_child[k], 0, ZC_MAX_PRICE_CENTS) && in_range(h->pkg_flat[k], 0, ZC_MAX_PRICE_CENTS),
                 ZC_E_RANGE);
@@ -310,8 +390,22 @@ static zc_status validate(const zc_hotel *h) {
             && h->off_min_nights_n == no && h->off_max_nights_n == no && h->off_min_advance_n == no
             && h->off_max_advance_n == no && h->off_value_n == no && h->off_stay_n == no && h->off_pay_n == no,
             ZC_E_SHAPE);
+    REQUIRE(h->off_group_n == no && h->off_weekdays_n == no && h->off_client_n == no && h->off_client_group_n == no
+            && h->off_agent_types_n == no && h->off_sale_scopes_n == no && h->off_markets_n == (int64_t) no * ZC_MARKET_WORDS
+            && h->off_promo_n == no && h->off_loyalty_n == no && h->off_min_rooms_n == no && h->off_max_rooms_n == no
+            && h->off_min_guests_n == no && h->off_max_guests_n == no && h->off_guest_type_n == no
+            && h->off_occupancy_n == no && h->off_target_n == no, ZC_E_SHAPE);
     for (int32_t o = 0; o < no; o++) {
-        REQUIRE(in_range(h->off_type[o], 0, 4) && in_range(h->off_effect[o], 0, 3), ZC_E_RANGE);
+        REQUIRE(in_range(h->off_type[o], 0, 4) && in_range(h->off_effect[o], 0, 6), ZC_E_RANGE);
+        REQUIRE(in_range(h->off_group[o], 0, no - 1) && in_range(h->off_weekdays[o], 0, 127) && h->off_client[o] >= 0
+                && h->off_client_group[o] >= 0 && h->off_promo[o] >= 0 && in_range(h->off_min_rooms[o], 0, ZC_MAX_ROOMS)
+                && in_range(h->off_max_rooms[o], 0, ZC_MAX_ROOMS) && in_range(h->off_min_guests[o], 0, 127)
+                && in_range(h->off_max_guests[o], 0, 127) && in_range(h->off_guest_type[o], 0, 2), ZC_E_RANGE);
+        if (h->off_effect[o] == 4) {            /* ROOM_UPGRADE */
+            REQUIRE(in_range(h->off_target[o], 0, R - 1), ZC_E_INDEX);
+        } else if (h->off_effect[o] == 5) {     /* BOARD_UPGRADE */
+            REQUIRE(in_range(h->off_target[o], 0, B - 1), ZC_E_INDEX);
+        }
         switch (h->off_effect[o]) {
             case 0:
                 REQUIRE(in_range(h->off_value[o], 0, ZC_BP), ZC_E_RANGE);
@@ -326,7 +420,10 @@ static zc_status validate(const zc_hotel *h) {
 
     int32_t nc = h->cx_from_n;
     REQUIRE(h->cx_plan_start_n == P + 1 && h->cx_days_n == nc && h->cx_date_n == nc && h->cx_basis_n == nc
-            && h->cx_value_n == nc, ZC_E_SHAPE);
+            && h->cx_value_n == nc && h->cx_type_n == nc && h->cx_payment_n == nc, ZC_E_SHAPE);
+    for (int32_t k = 0; k < nc; k++) {
+        REQUIRE(in_range(h->cx_type[k], 0, 2), ZC_E_RANGE);
+    }
     for (int64_t p = 0; p <= P; p++) {
         REQUIRE(in_range(h->cx_plan_start[p], p == 0 ? 0 : h->cx_plan_start[p - 1], nc), ZC_E_INDEX);
     }

@@ -47,8 +47,8 @@ import Base from '../layouts/Base.astro';
         <thead>
           <tr>
             <th>Destination</th><th>Hotels evaluated</th><th>Available</th>
-            <th>Compute (median)</th><th>p90</th><th>Minimum</th><th>Per hotel</th>
-            <th>Back to back (median)</th><th>Round trip (median)</th><th></th>
+            <th>Compute (median)</th><th class="bar-head">vs. slowest</th><th>p90</th><th>Minimum</th><th>Per hotel</th>
+            <th>Back to back (median)</th><th>Round trip (median)</th>
           </tr>
         </thead>
         <tbody id="b-rows">
@@ -60,7 +60,8 @@ import Base from '../layouts/Base.astro';
     <div class="prose">
       <p class="note">
         <strong>How to read it.</strong> “Compute” is the time measured inside the node around the search:
-        evaluating the hotels and picking the cheapest option at each one. “Round trip” is measured by your
+        evaluating the hotels and picking the cheapest option at each one. The bar next to it shows each destination's
+        median compute relative to the slowest one, which fills the column. “Round trip” is measured by your
         browser and includes the network to the server and the website's proxy, so almost all of it is distance,
         not engine. The first two searches of each destination are discarded as warm-up.
         “Back to back” is the same search run again at once on the server (the node runs each search five
@@ -157,12 +158,12 @@ import Base from '../layouts/Base.astro';
           el('td', undefined, fmt(r.evaluated || r.d.hotels)),
           el('td', undefined, c.length ? `~${fmt(avail)}` : '…'),
           el('td', undefined, c.length ? micros(medians[i]) : '…'),
+          barCell,
           el('td', undefined, c.length ? micros(quantile(c, 0.9)) : '…'),
           el('td', undefined, c.length ? micros(c[0]) : '…'),
           el('td', undefined, c.length ? `${fmt(medians[i] / Math.max(1, r.evaluated))} ns` : '…'),
           el('td', undefined, wm.length ? micros(quantile(wm, 0.5)) : c.length ? '—' : '…'),
           el('td', undefined, t.length ? `${fmt(quantile(t, 0.5))} ms` : '…'),
-          barCell,
         );
         return tr;
       }));

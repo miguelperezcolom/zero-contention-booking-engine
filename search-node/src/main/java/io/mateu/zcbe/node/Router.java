@@ -27,8 +27,14 @@ import java.util.concurrent.Executors;
  *       map), or every group in turn until one does not answer 404 when the map has no hotel ids;</li>
  *   <li>{@code /v2/destinations} → one replica of every group, lists concatenated in map order
  *       (cached for {@code zcbe.router.destinationsTtlMs}, 1000 ms);</li>
- *   <li>{@code /v2/admin/status} → the router's own shard map.</li>
+ *   <li>{@code /v2/admin/status} → the router's own shard map;</li>
+ *   <li>{@code /health} → the router's own liveness (200, tiny JSON, nothing forwarded).</li>
  * </ul>
+ * <b>Engines.</b> With {@code -Dzcbe.shards.rust=<file>} the router holds a second shard map, the
+ * nodes of the Rust port (same HTTP contract, see ports/rust): a request with {@code engine=rust} in
+ * its query goes to that map, {@code engine=java} or no {@code engine} to the default one, so a reader
+ * can compare both engines live on the same catalog. The parameter is forwarded as is (nodes ignore
+ * it). {@code engine=rust} without a Rust map, or any other engine, gets {@code 404}.
  * One virtual thread per exchange, blocking calls on one shared {@link HttpClient} (HTTP/1.1,
  * keep-alive connection pool). Bodies are passed through as byte arrays, never parsed (only the
  * destinations lists are spliced).
@@ -46,17 +52,26 @@ import java.util.concurrent.Executors;
 public final class Router {
 
     final ShardMap map;
+    /** Shard map of the Rust nodes ({@code engine=rust}), or null. */
+    final ShardMap rustMap;
     private final HttpClient client;
     private final Duration timeout;
     private final long destinationsTtlNanos;
     private volatile byte[] destinationsCache;
     private volatile long destinationsAt;
+    private volatile byte[] rustDestinationsCache;
+    private volatile long rustDestinationsAt;
     private final java.util.concurrent.Semaphore inFlight =
             new java.util.concurrent.Semaphore(Integer.getInteger("zcbe.router.maxInFlight", 256));
     private static final byte[] OVERLOADED = "{\"error\":\"overloaded, retry later\"}".getBytes(StandardCharsets.US_ASCII);
 
     Router(ShardMap map) {
+        this(map, null);
+    }
+
+    Router(ShardMap map, ShardMap rustMap) {
         this.map = map;
+        this.rustMap = rustMap;
         this.timeout = Duration.ofMillis(Long.getLong("zcbe.router.timeoutMs", 2000));
         this.destinationsTtlNanos = Long.getLong("zcbe.router.destinationsTtlMs", 1000) * 1_000_000;
         this.client = HttpClient.newBuilder()
@@ -66,6 +81,9 @@ public final class Router {
     }
 
     public static void main(String[] args) throws IOException {
+        // TCP_NODELAY on accepted connections (the JDK server leaves Nagle on): on Linux a response written
+        // in two segments otherwise waits for the client's delayed ACK, ~40 ms per request (JOURNAL 2026-12-05)
+        System.setProperty("sun.net.httpserver.nodelay", System.getProperty("sun.net.httpserver.nodelay", "true"));
         String file = System.getProperty("zcbe.shards");
         if (file == null) {
             throw new IllegalArgumentException("-Dzcbe.shards=<shard map file> required");
@@ -78,23 +96,42 @@ public final class Router {
             System.out.println("nginx configuration written to " + nginx);
             return;
         }
-        Router router = new Router(map);
+        String rustFile = System.getProperty("zcbe.shards.rust");
+        Router router = new Router(map, rustFile == null ? null : ShardMap.load(Path.of(rustFile)));
         HttpServer server = router.start(Integer.getInteger("zcbe.port", 8080));
         System.out.printf("router listening on http://localhost:%d, %d groups%n",
                 server.getAddress().getPort(), router.map.groups.length);
         for (ShardMap.Group g : router.map.groups) {
             System.out.printf("  group %s: destinations %s, %d replicas%n", g.name, g.destinations, g.replicas.length);
         }
+        if (router.rustMap != null) {
+            for (ShardMap.Group g : router.rustMap.groups) {
+                System.out.printf("  engine=rust group %s: destinations %s, %d replicas%n", g.name, g.destinations, g.replicas.length);
+            }
+        }
+    }
+
+    /**
+     * One virtual thread per task (Java 21). Looked up by reflection so the module also compiles for
+     * Java 11 (the Raspberry Pi build); there, a cached pool of platform threads.
+     */
+    static ExecutorService virtualThreads() {
+        try {
+            return (ExecutorService) Executors.class.getMethod("newVirtualThreadPerTaskExecutor").invoke(null);
+        } catch (ReflectiveOperationException e) {
+            return Executors.newCachedThreadPool();
+        }
     }
 
     HttpServer start(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 4096);
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        ExecutorService pool = virtualThreads();
         server.setExecutor(pool);
         server.createContext("/v2/hotel/available", ex -> admitted(ex, this::available));
         server.createContext("/v2/hotel/valuation", ex -> admitted(ex, this::valuation));
         server.createContext("/v2/destinations", this::destinations);
         server.createContext("/v2/admin/status", this::status);
+        server.createContext("/health", this::health);
         server.start();
         return server;
     }
@@ -116,6 +153,11 @@ public final class Router {
 
     private void available(HttpExchange ex) throws IOException {
         String q = ex.getRequestURI().getRawQuery();
+        ShardMap map = mapOf(q);
+        if (map == null) {
+            reply(ex, 404, error("unknown engine"));
+            return;
+        }
         int destination = intParam(q, "destination=");
         ShardMap.Group g = destination < 0 ? null : map.groupOf(destination);
         if (g == null) {
@@ -127,6 +169,11 @@ public final class Router {
 
     private void valuation(HttpExchange ex) throws IOException {
         String q = ex.getRequestURI().getRawQuery();
+        ShardMap map = mapOf(q);
+        if (map == null) {
+            reply(ex, 404, error("unknown engine"));
+            return;
+        }
         int hotel = intParam(q, "rateId=h");
         if (hotel < 0) {
             reply(ex, 400, error("malformed rateId"));
@@ -154,8 +201,14 @@ public final class Router {
     }
 
     private void destinations(HttpExchange ex) throws IOException {
-        byte[] cached = destinationsCache;
-        if (cached != null && System.nanoTime() - destinationsAt < destinationsTtlNanos) {
+        ShardMap map = mapOf(ex.getRequestURI().getRawQuery());
+        if (map == null) {
+            reply(ex, 404, error("unknown engine"));
+            return;
+        }
+        boolean rust = map != this.map;
+        byte[] cached = rust ? rustDestinationsCache : destinationsCache;
+        if (cached != null && System.nanoTime() - (rust ? rustDestinationsAt : destinationsAt) < destinationsTtlNanos) {
             reply(ex, 200, cached);
             return;
         }
@@ -186,19 +239,71 @@ public final class Router {
             }
         }
         byte[] merged = ("{\"destinations\":[" + items + "]" + tail).getBytes(StandardCharsets.UTF_8);
-        destinationsCache = merged;
-        destinationsAt = System.nanoTime();
+        if (rust) {
+            rustDestinationsCache = merged;
+            rustDestinationsAt = System.nanoTime();
+        } else {
+            destinationsCache = merged;
+            destinationsAt = System.nanoTime();
+        }
         reply(ex, 200, merged);
     }
 
+    private static final byte[] HEALTH_OK = "{\"status\":\"ok\",\"router\":true}".getBytes(StandardCharsets.US_ASCII);
+
+    /** The router's own liveness: constant answer, no upstream call, outside admission control. */
+    private void health(HttpExchange ex) throws IOException {
+        if (!"/health".equals(ex.getRequestURI().getRawPath())) {
+            reply(ex, 404, error("not found"));
+            return;
+        }
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        reply(ex, 200, HEALTH_OK);
+    }
+
     private void status(HttpExchange ex) throws IOException {
-        StringBuilder sb = new StringBuilder("{\"router\":true,\"groups\":[");
-        for (int i = 0; i < map.groups.length; i++) {
-            ShardMap.Group g = map.groups[i];
+        StringBuilder sb = new StringBuilder("{\"router\":true,\"groups\":");
+        groups(sb, map);
+        if (rustMap != null) {
+            groups(sb.append(",\"rustGroups\":"), rustMap);
+        }
+        reply(ex, 200, sb.append('}').toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void groups(StringBuilder sb, ShardMap m) {
+        sb.append('[');
+        for (int i = 0; i < m.groups.length; i++) {
+            ShardMap.Group g = m.groups[i];
             sb.append(i == 0 ? "" : ",").append("{\"name\":\"").append(g.name).append("\",\"destinations\":\"")
                     .append(g.destinations).append("\",\"replicas\":").append(g.replicas.length).append('}');
         }
-        reply(ex, 200, sb.append("]}").toString().getBytes(StandardCharsets.UTF_8));
+        sb.append(']');
+    }
+
+    /**
+     * The shard map a request asks for with {@code engine=}: the default map without it or with
+     * {@code engine=java}, the Rust map with {@code engine=rust}; null for an engine this router lacks.
+     */
+    ShardMap mapOf(String query) {
+        String engine = param(query, "engine=");
+        if (engine == null || engine.equals("java")) {
+            return map;
+        }
+        return engine.equals("rust") ? rustMap : null;
+    }
+
+    /** Raw value of {@code key} ({@code key} must start the query or follow '&'), or null. */
+    static String param(String query, String key) {
+        if (query == null) {
+            return null;
+        }
+        for (int at = query.indexOf(key); at >= 0; at = query.indexOf(key, at + 1)) {
+            if (at == 0 || query.charAt(at - 1) == '&') {
+                int end = query.indexOf('&', at);
+                return query.substring(at + key.length(), end < 0 ? query.length() : end);
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ forwarding

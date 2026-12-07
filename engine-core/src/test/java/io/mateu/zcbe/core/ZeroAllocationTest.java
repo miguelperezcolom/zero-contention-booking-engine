@@ -59,6 +59,38 @@ class ZeroAllocationTest {
         assertEquals(0, allocated, "bytes allocated by 50,000 searches + valuations");
     }
 
+    @Test
+    void mixedOccupanciesDoNotAllocateEither() {
+        HotelSnapshot[] hotels = new HotelSnapshot[5];
+        for (int i = 0; i < hotels.length; i++) {
+            hotels[i] = hotel(i, DEST, 2)
+                    .plan(1, PricingMode.POSITIONAL, CommercialModel.NET)
+                    .price(1, ALL, AD, FIRST_DAY, LAST_DAY_EXCL, 20_000, 15_000, 0, 0, 6_000)
+                    .markup(FLEX, ALL, 1_000, 0).markupLimits(FLEX, 500, 4_000)
+                    .add(HotelSnapshotBuilder.OfferDef.roomUpgrade(FAM).rooms(1L << DBL).combinable(true))
+                    .add(new HotelSnapshotBuilder.OfferDef(OfferType.OTHER, OfferEffect.PERCENT, 1_000).requestRooms(2, 0))
+                    .add(new HotelSnapshotBuilder.PackageDef().perRoom(1_000).extra(1))
+                    .allotment(DBL, CHECK_IN, CHECK_IN + 1, 1)
+                    .build();
+        }
+        SearchEngine engine = engine(hotels);
+        SearchRequest[] requests = {
+                request(3, 2).room(3),
+                request(4, 2, 6).room(1).room(2, 9, 3),
+                request(3, 1).room(2).extra(1, 1),
+                request(5, 2).room(4),
+        };
+        SearchResult out = new SearchResult(hotels.length);
+        ValuationGrid grid = new ValuationGrid();
+        long checksum = run(engine, requests, out, grid, 20_000);
+        long thread = Thread.currentThread().getId();
+        long before = THREADS.getThreadAllocatedBytes(thread);
+        checksum += run(engine, requests, out, grid, 5_000);
+        long allocated = THREADS.getThreadAllocatedBytes(thread) - before;
+        assertTrue(checksum > 0);
+        assertEquals(0, allocated, "bytes allocated by 5,000 mixed searches + valuations");
+    }
+
     private static long run(SearchEngine engine, SearchRequest[] requests, SearchResult out, ValuationGrid grid, int n) {
         long checksum = 0;
         for (int i = 0; i < n; i++) {
@@ -67,8 +99,10 @@ class ZeroAllocationTest {
             for (int k = 0; k < found; k++) {
                 checksum += out.totalCents(k);
             }
-            if (found > 0 && Valuator.valuate(req, out, 0, grid)) {
-                checksum += grid.totalCents();
+            for (int k = 0; found > 0 && k < Math.max(1, out.mixedRooms(0)); k++) {
+                if (Valuator.valuateRoom(req, out, 0, k, grid)) {
+                    checksum += grid.totalCents();
+                }
             }
         }
         return checksum;

@@ -1,0 +1,15 @@
+---
+// The live servers (search nodes, test bookings, load test) were switched off on 2026-12-07 to save costs.
+// To bring them back: scale the deployments up (deploy/demo/README.md) and set LIVE_DEMO_OFF to false.
+const LIVE_DEMO_OFF = true;
+---
+{LIVE_DEMO_OFF && (
+  <div class="offline-notice" role="status">
+    <strong>The live demo is switched off.</strong>{" "}
+    It ran on a small cloud cluster from 28 November to 7 December 2026, searching 1,660 hotels and taking
+    test bookings and load tests, and has been stopped to save costs. Searches, bookings and the load test
+    no longer answer. <a href="/try-in-your-browser">The engine in your browser</a> still works, and every
+    measurement the live demo gave is in the{" "}
+    <a href="https://github.com/miguelperezcolom/zero-contention-booking-engine/blob/main/docs/results/JOURNAL.md" rel="noopener">journal</a>.
+  </div>
+)}

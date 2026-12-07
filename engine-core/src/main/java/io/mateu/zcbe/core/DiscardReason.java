@@ -13,5 +13,7 @@ public enum DiscardReason {
     CLOSED_TO_DEPARTURE,
     LENGTH_OF_STAY,
     ADVANCE,
-    NOT_FOR_SALE
+    NOT_FOR_SALE,
+    /** The request asks for an optional extra this option does not provide. */
+    NO_EXTRA
 }

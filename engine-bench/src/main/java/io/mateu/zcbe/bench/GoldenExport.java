@@ -3,6 +3,7 @@ package io.mateu.zcbe.bench;
 import io.mateu.zcbe.core.Catalog;
 import io.mateu.zcbe.core.CatalogRef;
 import io.mateu.zcbe.core.HotelSnapshot;
+import io.mateu.zcbe.core.RandomHotels;
 import io.mateu.zcbe.core.SearchEngine;
 import io.mateu.zcbe.core.SearchRequest;
 import io.mateu.zcbe.core.SearchResult;
@@ -35,17 +36,33 @@ import java.util.List;
  * <ul>
  *   <li>{@code catalog/index.csv}: hotelIndex,hotelId,destinationId,file — catalog order (results follow it);</li>
  *   <li>{@code catalog/hotel-<id>.zcbs}: {@link SnapshotCodec#encode} with hotelVersion 1;</li>
- *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market
- *       (days are epoch days);</li>
- *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable
- *       — one line per available hotel, in result order.</li>
+ *   <li>{@code requests.csv}: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
+ *       bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras,extraRooms (extras:
+ *       code:quantity separated by ';'; extraRooms: the rooms after the first of a mixed-occupancy
+ *       request, adults/childAges separated by ';', the ages by '.'; days are epoch days, bookingMinute epoch minutes;
+ *       bookingDay is the day of bookingMinute);</li>
+ *   <li>{@code expected.csv}: requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,
+ *       pricedRoom,pricedBoard,mixed (mixed: per room of a mixed-occupancy option,
+ *       room/pricedRoom/board/line separated by ';'; empty otherwise)
+ *       — one line per available hotel, in result order ({@code line}: the inventory line sold from).</li>
  * </ul>
  * After the synthetic catalog and its requests come the hand-built {@link GoldenEdgeCases} (hotels
  * in destinations 100+, requests with the next ids): rules the synthetic data does not exercise.
+ * Last, a random section ({@link RandomHotels}, destinations 900 and 901): the scenarios on which
+ * the oracle test certifies the Java engine, so every port is checked on them too.
  */
 public final class GoldenExport {
 
     static final int[] NIGHTS = {1, 3, 7, 14};
+    /**
+     * The random section ({@link RandomHotels}: every feature, horizon edges, ties, mixed occupancies),
+     * the same scenarios the oracle test of engine-core certifies the Java engine on.
+     */
+    static final long RANDOM_SEED = 20261205L;
+    static final int RANDOM_HOTELS = 110;
+    static final int RANDOM_REQUESTS = 2_000;
+    static final int RANDOM_DESTINATION = 900;
+    static final int RANDOM_FIRST_ID = 900_001;
     static final int PER_COMBINATION = 25;
 
     private GoldenExport() {
@@ -62,6 +79,12 @@ public final class GoldenExport {
             all.add(synthetic.hotel(i));
         }
         all.addAll(edge.hotels);                        // after the synthetic ones: their indexes do not move
+        java.util.SplittableRandom rnd = new java.util.SplittableRandom(RANDOM_SEED);
+        List<HotelSnapshot> random = new ArrayList<>();
+        for (int i = 0; i < RANDOM_HOTELS; i++) {     // last: the indexes before them do not move either
+            random.add(RandomHotels.randomHotel(rnd, RANDOM_FIRST_ID + i, i % 10 == 9 ? RANDOM_DESTINATION + 1 : RANDOM_DESTINATION));
+        }
+        all.addAll(random);
         Catalog catalog = new Catalog(all);
 
         Path dir = out.resolve("catalog");
@@ -81,8 +104,10 @@ public final class GoldenExport {
         int id = 0;
         long lines = 0;
         try (PrintWriter requests = writer(out.resolve("requests.csv")); PrintWriter expected = writer(out.resolve("expected.csv"))) {
-            requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market");
-            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable");
+            requests.println("id,destination,checkIn,nights,bookingDay,adults,childAges,rooms,channel,market,"
+                    + "bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras,extraRooms");
+            expected.println("requestId,hotelId,plan,room,board,offers,netCents,sellingCents,taxCents,onRequest,refundable,line,"
+                    + "pricedRoom,pricedBoard,mixed");
             for (int d = 0; d < spec.destinations(); d++) {
                 for (int nights : NIGHTS) {
                     for (Occupancy occupancy : Occupancy.values()) {
@@ -93,6 +118,11 @@ public final class GoldenExport {
                 }
             }
             for (SearchRequest req : edge.requests) {   // edge cases last: the synthetic part stays byte-identical
+                lines += export(engine, req, id++, result, requests, expected);
+            }
+            for (int k = 0; k < RANDOM_REQUESTS; k++) { // then the random section: the parts before stay byte-identical
+                int dest = k % 20 == 19 ? RANDOM_DESTINATION + 1 : RANDOM_DESTINATION;
+                SearchRequest req = k % 4 == 3 ? RandomHotels.randomMixedRequest(rnd, dest) : RandomHotels.randomRequest(rnd, dest);
                 lines += export(engine, req, id++, result, requests, expected);
             }
         }
@@ -108,15 +138,46 @@ public final class GoldenExport {
         }
         requests.println(id + "," + req.destinationId() + "," + req.checkIn() + "," + req.nights() + ","
                 + req.bookingDay() + "," + req.adults() + "," + ages + "," + req.rooms() + ","
-                + req.channel() + "," + req.market());
+                + req.channel() + "," + req.market() + "," + req.bookingMinute() + "," + req.client() + ","
+                + req.clientGroup() + "," + req.agentType() + "," + req.saleScope() + "," + req.promo() + ","
+                + req.loyaltyTier() + "," + extras(req) + "," + extraRooms(req));
         int found = engine.search(req, result);
         for (int i = 0; i < found; i++) {
             expected.println(id + "," + result.hotelId(i) + "," + result.plan(i) + "," + result.room(i) + ","
                     + result.board(i) + "," + result.offers(i) + "," + result.netCents(i) + ","
                     + result.sellingCents(i) + "," + result.taxCents(i) + "," + (result.onRequest(i) ? 1 : 0)
-                    + "," + (result.refundable(i) ? 1 : 0));
+                    + "," + (result.refundable(i) ? 1 : 0) + "," + result.line(i)
+                    + "," + result.pricedRoom(i) + "," + result.pricedBoard(i) + "," + mixed(result, i));
         }
         return found;
+    }
+
+    private static String extras(SearchRequest req) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < req.extraCount(); i++) {
+            sb.append(i == 0 ? "" : ";").append(req.extraCode(i)).append(':').append(req.extraQuantity(i));
+        }
+        return sb.toString();
+    }
+
+    private static String extraRooms(SearchRequest req) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 1; k <= req.extraRooms(); k++) {
+            sb.append(k == 1 ? "" : ";").append(req.roomAdults(k)).append('/');
+            for (int c = 0; c < req.roomChildCount(k); c++) {
+                sb.append(c == 0 ? "" : ".").append(req.roomChildAge(k, c));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String mixed(SearchResult r, int i) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < r.mixedRooms(i); k++) {
+            sb.append(k == 0 ? "" : ";").append(r.room(i, k)).append('/').append(r.pricedRoom(i, k)).append('/')
+                    .append(r.board(i, k)).append('/').append(r.line(i, k));
+        }
+        return sb.toString();
     }
 
     private static PrintWriter writer(Path p) throws IOException {

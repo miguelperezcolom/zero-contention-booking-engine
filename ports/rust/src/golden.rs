@@ -44,20 +44,53 @@ pub fn load_catalog(golden: &Path) -> io::Result<Catalog> {
     Ok(Catalog::new(hotels))
 }
 
-/// `requests.csv`: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market
+/// `requests.csv`: id,destination,checkIn,nights,bookingDay,adults,childAges(;),rooms,channel,market,
+/// bookingMinute,client,clientGroup,agentType,saleScope,promo,loyalty,extras(code:qty;),extraRooms(adults/age.age;)
 pub fn load_requests(golden: &Path) -> io::Result<Vec<SearchRequest>> {
     let text = fs::read_to_string(golden.join("requests.csv"))?;
     let mut out = Vec::new();
     for line in text.lines().skip(1) {
         let f: Vec<&str> = line.split(',').collect();
-        let num = |i: usize| f[i].parse::<i32>().map_err(|_| invalid(format!("requests.csv: {line}")));
-        let mut req = SearchRequest::default();
-        req.set(num(1)?, num(2)?, num(3)?, num(4)?, num(5)?).map_err(|e| invalid(format!("{e:?}: {line}")))?;
-        for age in f[6].split(';').filter(|a| !a.is_empty()) {
-            req.add_child(age.parse().map_err(|_| invalid(line.to_string()))?).map_err(|e| invalid(format!("{e:?}")))?;
+        let bad = || invalid(format!("requests.csv: {line}"));
+        if f.len() != 19 {
+            return Err(bad());
         }
-        req.set_rooms(num(7)?).map_err(|e| invalid(format!("{e:?}")))?;
-        req.set_channel(num(8)?, num(9)?).map_err(|e| invalid(format!("{e:?}")))?;
+        let num = |i: usize| f[i].parse::<i32>().map_err(|_| bad());
+        let parse = |v: &str| v.parse::<i32>().map_err(|_| bad());
+        let err = |e: crate::request::RequestError| invalid(format!("{e:?}: {line}"));
+        let mut req = SearchRequest::default();
+        req.set(num(1)?, num(2)?, num(3)?, num(4)?, num(5)?).map_err(err)?;
+        for age in f[6].split(';').filter(|a| !a.is_empty()) {
+            req.add_child(parse(age)?).map_err(err)?;
+        }
+        if f[18].is_empty() {
+            req.set_rooms(num(7)?).map_err(err)?;
+        } else {
+            let mut ages = Vec::new();
+            for room in f[18].split(';') {
+                let (adults, children) = room.split_once('/').ok_or_else(bad)?;
+                ages.clear();
+                for age in children.split('.').filter(|a| !a.is_empty()) {
+                    ages.push(parse(age)?);
+                }
+                req.room(parse(adults)?, &ages).map_err(err)?;
+            }
+            if req.rooms != num(7)? {
+                return Err(bad());
+            }
+        }
+        req.set_channel(num(8)?, num(9)?).map_err(err)?;
+        req.booking_time(num(10)?);
+        req.buyer(num(11)?, num(12)?, num(13)?, num(14)?).map_err(err)?;
+        req.set_promo(num(15)?).map_err(err)?;
+        req.set_loyalty(num(16)?).map_err(err)?;
+        for extra in f[17].split(';').filter(|e| !e.is_empty()) {
+            let (code, qty) = extra.split_once(':').ok_or_else(bad)?;
+            req.extra(parse(code)?, parse(qty)?).map_err(err)?;
+        }
+        if req.booking_day != num(4)? {
+            return Err(bad());
+        }
         out.push(req);
     }
     Ok(out)
@@ -66,15 +99,24 @@ pub fn load_requests(golden: &Path) -> io::Result<Vec<SearchRequest>> {
 /// Appends the result lines of one request in the format of `expected.csv`.
 pub fn format_result(request_id: usize, r: &SearchResult, out: &mut String) {
     for i in 0..r.size() {
-        writeln!(out, "{},{},{},{},{},{},{},{},{},{},{}", request_id, r.hotel_id[i], r.plan[i], r.room[i], r.board[i],
-                 r.offers[i], r.net_cents[i], r.selling_cents[i], r.tax_cents[i], r.on_request(i) as u8,
-                 r.refundable(i) as u8).unwrap();
+        write!(out, "{},{},{},{},{},{},{},{},{},{},{},{},{},{},", request_id, r.hotel_id[i], r.plan[i], r.room[i],
+               r.board[i], r.offers[i], r.net_cents[i], r.selling_cents[i], r.tax_cents[i], r.on_request(i) as u8,
+               r.refundable(i) as u8, r.line[i], r.priced_room[i], r.priced_board[i]).unwrap();
+        for k in 0..r.mixed_rooms(i) {
+            write!(out, "{}{}/{}/{}/{}", if k == 0 { "" } else { ";" }, r.room_of(i, k), r.priced_room_of(i, k),
+                   r.board_of(i, k), r.line_of(i, k)).unwrap();
+        }
+        out.push('\n');
     }
 }
 
 /// Same fields as `requests.csv`, for comparing generated requests.
 pub fn format_request(id: usize, q: &SearchRequest) -> String {
-    let ages: Vec<String> = q.children().iter().map(i32::to_string).collect();
-    format!("{},{},{},{},{},{},{},{},{},{}", id, q.destination_id, q.check_in, q.nights, q.booking_day, q.adults,
-            ages.join(";"), q.rooms, q.channel, q.market)
+    let join = |v: &[i32], sep: &str| v.iter().map(i32::to_string).collect::<Vec<_>>().join(sep);
+    let extras: Vec<String> = (0..q.extra_count).map(|i| format!("{}:{}", q.extra_codes[i], q.extra_quantities[i])).collect();
+    let rooms: Vec<String> = (1..=q.extra_room_count)
+        .map(|k| format!("{}/{}", q.room_adults(k), join(q.room_children(k), "."))).collect();
+    format!("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", id, q.destination_id, q.check_in, q.nights,
+            q.booking_day, q.adults, join(q.children(), ";"), q.rooms, q.channel, q.market, q.booking_minute, q.client,
+            q.client_group, q.agent_type, q.sale_scope, q.promo, q.loyalty_tier, extras.join(";"), rooms.join(";"))
 }

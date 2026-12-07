@@ -405,7 +405,8 @@ typedef struct worker {
 static const char *BOARDS[] = {"SA", "AD", "MP", "PC"};
 static const char *ROOMS[] = {"SGL", "DBL", "DBS", "TPL", "FAM", "JSU", "SUI", "QUA"};
 static const char *OFFER_TYPES[] = {"EARLY_BOOKING", "LONG_STAY", "LAST_MINUTE", "FREE_NIGHTS", "OTHER"};
-static const char *OFFER_EFFECTS[] = {"PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY"};
+static const char *OFFER_EFFECTS[] = {"PERCENT", "FREE_NIGHTS", "FIXED_PER_NIGHT", "FIXED_PER_STAY", "ROOM_UPGRADE",
+                                      "BOARD_UPGRADE", "POINTS"};
 
 static int cmp_i64(const void *a, const void *b) {
     int64_t x = *(const int64_t *) a, y = *(const int64_t *) b;
@@ -463,6 +464,18 @@ static int available(worker *w, const zc_catalog *cat, api_error *e) {
         return -1;
     }
     if (zc_request_rooms(req, rooms) || zc_request_channel(req, channel, market)) {
+        return fail(e, 400, "bad request");
+    }
+    /* model v3 buyer (optional; 0 = anonymous): client, clientGroup, agentType, saleScope, promo, loyalty */
+    int buyer[6] = {0, 0, 0, 0, 0, 0};
+    static const char *buyer_params[6] = {"client", "clientGroup", "agentType", "saleScope", "promo", "loyalty"};
+    for (int k = 0; k < 6; k++) {
+        if (get(q, buyer_params[k]) && int_param(q, buyer_params[k], &buyer[k], e)) {
+            return -1;
+        }
+    }
+    if (zc_request_buyer(req, buyer[0], buyer[1], buyer[2], buyer[3]) || zc_request_promo(req, buyer[4])
+            || zc_request_loyalty(req, buyer[5])) {
         return fail(e, 400, "bad request");
     }
     limit = limit < 1 ? 1 : limit > 1000 ? 1000 : limit;

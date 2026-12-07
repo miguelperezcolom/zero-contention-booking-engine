@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::snapshot::HotelSnapshot;
 
-pub const FORMAT_VERSION: i32 = 1;
+pub const FORMAT_VERSION: i32 = 2;
 const SNAPSHOT_MAGIC: i32 = 0x5342_435A; // "ZCBS" little-endian
 const INVENTORY_MAGIC: i32 = 0x4942_435A; // "ZCBI"
 
@@ -23,8 +23,11 @@ pub enum DecodeError {
     UnsupportedVersion(i32),
     Truncated,
     CorruptLength(i32),
-    BadString,
     InventoryMismatch,
+    TrailingBytes,
+    NegativeAllotment,
+    /// A check of [`HotelSnapshot::validate`] failed (Java: "corrupt snapshot of hotel N: <check>").
+    Corrupt(&'static str),
 }
 
 impl fmt::Display for DecodeError {
@@ -34,8 +37,10 @@ impl fmt::Display for DecodeError {
             DecodeError::UnsupportedVersion(v) => write!(f, "unsupported format {v}"),
             DecodeError::Truncated => write!(f, "truncated input"),
             DecodeError::CorruptLength(n) => write!(f, "corrupt array length {n}"),
-            DecodeError::BadString => write!(f, "invalid UTF-8 string"),
             DecodeError::InventoryMismatch => write!(f, "inventory does not match the hotel"),
+            DecodeError::TrailingBytes => write!(f, "trailing bytes"),
+            DecodeError::NegativeAllotment => write!(f, "negative allotment"),
+            DecodeError::Corrupt(what) => write!(f, "corrupt snapshot: {what}"),
         }
     }
 }
@@ -62,6 +67,11 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
+    /// Decoding is strict, as in Java (`In.requireEnd`): nothing may follow the last field.
+    pub fn require_end(&self) -> Result<()> {
+        if self.pos == self.buf.len() { Ok(()) } else { Err(DecodeError::TrailingBytes) }
+    }
+
     pub fn int(&mut self) -> Result<i32> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
@@ -81,7 +91,8 @@ impl<'a> Reader<'a> {
 
     pub fn string(&mut self) -> Result<String> {
         let n = self.length(1)?;
-        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| DecodeError::BadString)
+        // lossy, as Java's new String(bytes, UTF_8): a bad currency code is not a reason to drop the hotel
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
     }
 
     pub fn bytes(&mut self) -> Result<Arc<[i8]>> {
@@ -127,6 +138,8 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded> {
     }
     let hotel_version = r.long()?;
     let snapshot = HotelSnapshot::read(&mut r)?;
+    r.require_end()?;
+    snapshot.validate()?;
     Ok(Decoded { snapshot, hotel_version })
 }
 
@@ -151,6 +164,10 @@ pub fn decode_inventory(bytes: &[u8]) -> Result<Inventory> {
     let hotel_version = r.long()?;
     let allotment = r.shorts()?;
     let bits = r.longs()?;
+    r.require_end()?;
+    if allotment.iter().any(|&a| a < 0) {
+        return Err(DecodeError::NegativeAllotment);
+    }
     Ok(Inventory { hotel_id, hotel_version, allotment, bits })
 }
 
@@ -210,11 +227,11 @@ mod tests {
 
     #[test]
     fn inventory_round_trip() {
-        let bytes = inventory_bytes(42, &[3, -1, 5], &[-1, 9]);
+        let bytes = inventory_bytes(42, &[3, 0, 5], &[-1, 9]);
         let inv = decode_inventory(&bytes).unwrap();
         assert_eq!(inv.hotel_id, 42);
         assert_eq!(inv.hotel_version, 7);
-        assert_eq!(&*inv.allotment, &[3, -1, 5]);
+        assert_eq!(&*inv.allotment, &[3, 0, 5]);
         assert_eq!(&*inv.bits, &[-1, 9]);
     }
 
@@ -224,5 +241,13 @@ mod tests {
         assert_eq!(decode_inventory(&bytes[..bytes.len() - 1]).err(), Some(DecodeError::CorruptLength(1)));
         assert_eq!(decode_inventory(b"ZCBS\x01\0\0\0").err(), Some(DecodeError::BadMagic));
         assert_eq!(decode(b"ZCB").err(), Some(DecodeError::Truncated));
+        let mut trailing = inventory_bytes(42, &[3], &[1]);
+        trailing.push(0);
+        assert_eq!(decode_inventory(&trailing).err(), Some(DecodeError::TrailingBytes));
+        assert_eq!(decode_inventory(&inventory_bytes(42, &[3, -1], &[1])).err(), Some(DecodeError::NegativeAllotment));
+        // a record of the model v2 wire format (format 1) is refused, as SnapshotCodec does
+        let mut v1 = inventory_bytes(42, &[3], &[1]);
+        v1[4..8].copy_from_slice(&1i32.to_le_bytes());
+        assert_eq!(decode_inventory(&v1).err(), Some(DecodeError::UnsupportedVersion(1)));
     }
 }

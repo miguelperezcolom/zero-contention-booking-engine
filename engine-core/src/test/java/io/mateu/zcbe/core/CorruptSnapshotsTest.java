@@ -25,6 +25,14 @@ class CorruptSnapshotsTest {
     }
 
     @Test
+    void aHugeWordCountIsRejectedNotOverflowed() {
+        byte[] bad = SnapshotCodec.encode(UpdatesTest.rich(), 1);
+        bad[47] = 0x6a;     // words (bytes 44..47) ~1.8e9: used to overflow an int in the bit fast paths
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> SnapshotCodec.decode(bad));
+        assertTrue(e.getMessage().endsWith(": words"), e.getMessage());
+    }
+
+    @Test
     void builtSnapshotsPassTheValidation() {
         HotelSnapshot s = UpdatesTest.rich();
         s.validate();

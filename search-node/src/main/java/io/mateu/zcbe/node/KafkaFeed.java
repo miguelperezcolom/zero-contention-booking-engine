@@ -130,7 +130,7 @@ final class KafkaFeed implements Runnable {
             if (n.name().equals("bytes-consumed-total") && n.group().equals("consumer-fetch-manager-metrics")
                     && !n.tags().containsKey("topic")) {
                 Object v = e.getValue().metricValue();
-                return v instanceof Number num ? num.doubleValue() : -1;
+                return v instanceof Number ? ((Number) v).doubleValue() : -1;   // Java 11 (Pi build)
             }
         }
         return -1;

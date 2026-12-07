@@ -24,7 +24,7 @@ public final class HotelProjector {
         return new Projection(c, firstDay, days).run();
     }
 
-    private static final class Projection {
+    static final class Projection {
         final HotelContract c;
         final int first;
         final int end;
@@ -67,6 +67,13 @@ public final class HotelProjector {
                     if (t.plan().equals(code)) {
                         tiers.add(new HotelSnapshotBuilder.CancellationTier(t.from(), t.days(),
                                 t.date() == null ? 0 : (int) t.date().toEpochDay(), t.basis(), t.value()));
+                    }
+                }
+                for (ContractV3.Penalty t : c.v3().penalties()) {
+                    if (t.plan().equals(code)) {
+                        tiers.add(new HotelSnapshotBuilder.CancellationTier(t.from(), t.days(),
+                                t.date() == null ? 0 : (int) t.date().toEpochDay(), t.basis(), t.value())
+                                .type(t.type()).paymentMethods(numberMask(t.paymentMethods())));
                     }
                 }
                 b.cancellation(p, tiers.toArray(new HotelSnapshotBuilder.CancellationTier[0]));
@@ -128,6 +135,7 @@ public final class HotelProjector {
             if (c.touristTax() != null) {
                 b.touristTax(c.touristTax().cents(), c.touristTax().minAge(), c.touristTax().maxNights());
             }
+            new ProjectorV3(this).run();
             return b.build();
         }
 
@@ -155,7 +163,7 @@ public final class HotelProjector {
             b.infantFactor(p, rp.infantFactor());
         }
 
-        private void restriction(RestrictionPeriod r) {
+        void restriction(RestrictionPeriod r) {
             int p = plan(r.plan());
             int room = room(r.room());
             int v = (int) r.value();
@@ -238,6 +246,10 @@ public final class HotelProjector {
                 m |= 1L << index.applyAsInt(s.trim());
             }
             return m;
+        }
+
+        int boardIndex(String code) {
+            return Board.valueOf(code).ordinal();
         }
 
         int start(LocalDate d) {

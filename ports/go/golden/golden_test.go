@@ -46,7 +46,7 @@ func TestGolden(t *testing.T) {
 		exp := expected[r.ID]
 		ok := n == len(exp)
 		for k := 0; k < n; k++ {
-			got := FormatOption(r.ID, &res.Options[k])
+			got := FormatOption(r.ID, res, k)
 			if k < len(exp) && got == exp[k] {
 				lines++
 				continue

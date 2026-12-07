@@ -1,0 +1,586 @@
+---
+import Base from '../layouts/Base.astro';
+import { REFERENCE_HOTELS } from '../data/load-references';
+---
+<Base title="Load test">
+  <div class="wrap page">
+    <h1>How many searches a second does it take?</h1>
+    <p class="lead">
+      A load test of a booking engine's search: <code>zcbe-load</code> sends the benchmark searches
+      (<code>GET /v2/hotel/available</code>) at a constant rate, step by step, until the engine saturates, and
+      streams what it measures second by second. Next to it, the machines we measured, with the same tool or
+      an older one, taken from our results journal.
+    </p>
+    <p class="note load-honesty" role="note">
+      <strong>Test traffic only.</strong> The generator only searches: it never pre-books or books, and every booking
+      anywhere on this demo is a TEST booking. Latency is measured from the moment each request was due (open model,
+      no coordinated omission) and includes the network between the generator and the engine.
+    </p>
+
+    <div class="panel" id="run-panel">
+      <h2 class="panel-title">Run a test</h2>
+      <div class="controls">
+        <label class="grow">Load service (zcbe-load serve)
+          <input id="api" type="text" placeholder="https://load.example or /load-api" spellcheck="false" />
+        </label>
+        <button class="btn ghost" id="connect" type="button">Connect</button>
+      </div>
+      <div class="status" id="svc-status">Not connected.</div>
+      <div class="controls" id="machine" hidden>
+        <span class="status grow" id="machine-status"></span>
+        <button class="btn" id="machine-start" type="button" hidden>Start the test machine</button>
+      </div>
+
+      <div class="controls" id="test-form" hidden>
+        <label class="grow">Target
+          <select id="target"></select>
+        </label>
+        <label class="grow" id="other-wrap" hidden>Engine base URL
+          <input id="other" type="url" placeholder="https://engine.example" spellcheck="false" />
+        </label>
+        <label>Hotels in the destination
+          <input id="hotels" type="number" min="1" step="1" value="100" style="width: 7em" />
+        </label>
+        <label>Destination id
+          <input id="dest" type="number" min="0" step="1" value="2" style="width: 5em" />
+        </label>
+        <label>Rates (req/s)
+          <input id="rates" type="text" value="250,500,1000,2000" style="width: 13em" spellcheck="false" />
+        </label>
+        <label>Seconds per rate
+          <input id="step" type="number" min="1" step="1" value="10" style="width: 5em" />
+        </label>
+        <button class="btn" id="start" type="button">Start</button>
+        <button class="btn ghost" id="stop" type="button" hidden>Stop</button>
+      </div>
+      <p class="note" id="form-note" hidden>
+        The destination id depends on the engine's catalog; the hotel count is what makes results comparable. On our
+        search node with <code>-Dzcbe.hotels=10,100,1000</code> (or the golden catalog) destination 1 has 100 hotels and
+        2 has 1000; with its default catalog (10/50/100/500/1000) 1 has 50 and 2 has 100. Our two targets here use the demo catalog, the default one: destination 2 = 100 hotels, 4 = 1000.
+      </p>
+      <div id="proof" class="proof" hidden></div>
+      <div class="status" id="run-status"></div>
+    </div>
+
+    <div class="panel" id="result-panel" hidden>
+      <h2 class="panel-title" id="result-title">Result</h2>
+      <dl class="summary" id="summary"></dl>
+      <div id="share" class="share" hidden></div>
+    </div>
+
+    <div class="panel" id="charts" hidden>
+      <h3 class="chart-title">Searches per second: offered and served (2xx)</h3>
+      <div class="legend" id="lg-thr"></div>
+      <div class="chart-box" id="c-thr"></div>
+      <h3 class="chart-title">Latency, p50 and p99 (ms, log scale)</h3>
+      <div class="legend" id="lg-lat"></div>
+      <div class="chart-box" id="c-lat"></div>
+      <h3 class="chart-title">Errors: responses that were not 2xx (%)</h3>
+      <div class="chart-box" id="c-err"></div>
+      <p class="note" id="chart-note"></p>
+      <div class="scroll-x">
+        <table class="bench" id="steps-table">
+          <thead>
+            <tr>
+              <th>Offered/s</th><th>Sent/s</th><th>Served/s</th><th>2xx</th><th>503</th><th>Other</th><th>Timeouts</th>
+              <th>p50 ms</th><th>p99 ms</th><th>p99.9 ms</th><th>Max ms</th><th>Node cores</th><th>Req/CPU-s</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="steps"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="panel-title">Our reference machines</h2>
+      <div class="controls">
+        <label>Destination size
+          <select id="ref-hotels">
+            {REFERENCE_HOTELS.map((h) => <option value={h} selected={h === 100}>{h} hotels</option>)}
+          </select>
+        </label>
+      </div>
+      <div class="scroll-x">
+        <table class="bench refs">
+          <thead>
+            <tr><th>Machine</th><th>Engine</th><th>Load from</th><th>Max sustained</th><th class="bar-head">vs. highest</th><th>At the limit</th></tr>
+          </thead>
+          <tbody id="refs"></tbody>
+        </table>
+      </div>
+      <p class="note">
+        “Max sustained” is the highest offered rate that passed: at least 95 % served with a 2xx and at most 1 % errors
+        (the M3 rows were read the same way from vegeta's table). “≥” means the ladder ended before the node saturated.
+        Every figure is from <code>docs/results/JOURNAL.md</code>; the entry is named under each row. Loopback rows ran the
+        generator on the same machine as the node, so it took CPU from it; cluster-network rows were bound by the network,
+        not the engine. A result from this page also crosses the network between our generator and your engine: compare
+        its RTT before comparing its numbers.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    import { renderChart, renderLegend, type Series } from '../scripts/loadchart';
+    import { REFERENCES } from '../data/load-references';
+
+    // ---------------------------------------------------------------- types (zcbe-load JSON)
+    interface Lat { p50_ms: number; p90_ms: number; p99_ms: number; p999_ms: number; max_ms: number; }
+    interface Step {
+      index: number; offered_rate: number; duration_s: number; sent_rate: number; served_rate: number; ok_2xx: number;
+      status_503: number; status_other: number; timeouts: number; errors: number; errors_pct: number; latency: Lat;
+      node_cores?: number; req_per_cpu_s?: number; saturated: boolean; reason?: string; sent: number;
+    }
+    interface Tick { t: number; step: number; offered_rate: number; responses: number; ok_2xx: number; p50_ms: number; p99_ms: number; errors_pct: number; }
+    interface Result {
+      target: string; request_set: string; start: string; step_s: number; steps: Step[];
+      max_sustained_rate: number; max_sustained_served: number; stop_reason: string;
+      machine: { hostname: string; os: string; arch: string; cpus: number; label?: string };
+      rtt: { url: string; fallback?: boolean; median_ms: number; min_ms: number; max_ms: number; error?: string };
+      node?: { model?: string; cpus?: number; engine?: string };
+    }
+    interface Rec { id?: string; target: string; proof?: string; request?: { hotels?: number; destination?: number }; result?: Result; ticks?: Tick[]; error?: string; note?: string; }
+    interface Pt { t: number; step: number; offered: number; served: number; p50: number | null; p99: number | null; err: number; }
+
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const fmt = (n: number, d = 0) => n.toLocaleString('en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
+    const fmtMs = (v: number) => (v >= 100 || (v >= 1 && Number.isInteger(v)) ? fmt(v) : v >= 10 ? fmt(v, 1) : fmt(v, 2));
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    };
+
+    // ---------------------------------------------------------------- service
+    const DEFAULT_API = (import.meta.env.PUBLIC_LOAD_API as string | undefined) ?? (import.meta.env.DEV ? '/load-api' : '');
+    const params = new URLSearchParams(location.search);
+    const apiInput = $<HTMLInputElement>('api');
+    apiInput.value = params.get('api') ?? localStorage.getItem('zcbe-load-api') ?? DEFAULT_API;
+    const api = () => apiInput.value.trim().replace(/\/+$/, '');
+
+    interface Running { id: string; target: string; created: string; rates: number[]; step_s: number; }
+    interface Cfg { running?: Running[]; targets: string[]; accept_proven: boolean; max_rate: number; max_duration_s: number; max_step_s: number; cooldown_s: number; label: string; results_persist: boolean;
+      machine?: 'off' | 'starting' | 'warming' | 'on'; machine_since?: string; idle_off_s?: number; idle_s?: number; }
+    let cfg: Cfg | null = null;
+
+    // The public service has a gate (zcbe-load gate): the test machine is switched off when nobody has
+    // run a test for a while, and started on demand. A plain zcbe-load serve has no "machine": always on.
+    let machinePoll: number | undefined;
+    function showMachine(c: Cfg): boolean {
+      const box = $('machine');
+      const text = $('machine-status');
+      const btn = $<HTMLButtonElement>('machine-start');
+      window.clearTimeout(machinePoll);
+      if (!c.machine || c.machine === 'on') {
+        box.hidden = !c.machine;
+        btn.hidden = true;
+        if (c.machine) {
+          const mins = Math.round((c.idle_s ?? 0) / 60);
+          text.textContent = `Test machine on. It switches itself off after ${mins} min without a test`
+            + ` (now in ${Math.max(1, Math.round((c.idle_off_s ?? 0) / 60))} min).`;
+        }
+        return true;
+      }
+      box.hidden = false;
+      $('test-form').hidden = true;
+      $('form-note').hidden = true;
+      const since = c.machine_since ? Math.round((Date.now() - Date.parse(c.machine_since)) / 1000) : 0;
+      if (c.machine === 'off') {
+        text.textContent = 'The test machine is off: it runs only while someone is testing (it costs money while it exists). '
+          + 'Starting it takes about 3–4 minutes: a server is added to the cluster, the two target nodes load the catalog from Kafka and are warmed up.';
+        btn.hidden = false;
+        btn.disabled = false;
+        return false;
+      }
+      btn.hidden = true;
+      text.textContent = c.machine === 'starting'
+        ? `Starting the test machine (${since} s): adding a server and starting the nodes…`
+        : `Warming up the target nodes (${since} s), so that the first test does not measure a cold JIT…`;
+      machinePoll = window.setTimeout(connect, 5000);
+      return false;
+    }
+    $('machine-start').addEventListener('click', async () => {
+      const btn = $<HTMLButtonElement>('machine-start');
+      btn.disabled = true;
+      try {
+        const rs = await fetch(`${api()}/machine/start`, { method: 'POST' });
+        if (!rs.ok) throw new Error((await rs.json().catch(() => ({}))).error ?? `HTTP ${rs.status}`);
+        connect();
+      } catch (e) {
+        $('machine-status').textContent = `Could not start it: ${(e as Error).message}`;
+        btn.disabled = false;
+      }
+    });
+
+    async function connect() {
+      const svc = $('svc-status');
+      if (!api()) { svc.textContent = 'No load service configured: enter the URL of a zcbe-load serve.'; return; }
+      svc.textContent = 'Connecting…';
+      try {
+        const rs = await fetch(`${api()}/config`);
+        if (!rs.ok) throw new Error(`HTTP ${rs.status}`);
+        cfg = await rs.json() as Cfg;
+        localStorage.setItem('zcbe-load-api', api());
+        if (!showMachine(cfg)) { svc.textContent = 'Connected.'; return; }
+        svc.textContent = `Connected${cfg.label ? ` · generator runs on ${cfg.label}` : ''} · up to ${fmt(cfg.max_rate)} req/s, `
+          + `${cfg.max_step_s} s per rate, ${cfg.max_duration_s} s per test, ${cfg.cooldown_s} s cool-down per target`
+          + (cfg.accept_proven ? ' · other engines accepted with an ownership proof' : ' · only our own nodes')
+          + (cfg.results_persist ? '' : ' · results are not persisted (memory only)') + '.';
+        const sel = $<HTMLSelectElement>('target');
+        sel.replaceChildren(...cfg.targets.map((t) => { const o = el('option', undefined, `${t} (ours)`); o.value = t; return o; }));
+        if (cfg.accept_proven) { const o = el('option', undefined, 'Another engine (needs an ownership proof)…'); o.value = ''; sel.append(o); }
+        $('test-form').hidden = false;
+        $('form-note').hidden = false;
+        onTarget();
+        watchRunning(cfg.running ?? []);
+      } catch (e) {
+        svc.textContent = `Cannot reach the load service at ${api()}/config (${(e as Error).message}).`;
+      }
+    }
+    function onTarget() {
+      $('other-wrap').hidden = $<HTMLSelectElement>('target').value !== '';
+      $('proof').hidden = true;
+    }
+    $<HTMLSelectElement>('target').addEventListener('change', onTarget);
+    $('connect').addEventListener('click', connect);
+    $<HTMLInputElement>('hotels').addEventListener('change', () => {
+      const h = Number($<HTMLInputElement>('hotels').value);
+      const sel = $<HTMLSelectElement>('ref-hotels');
+      if ([...sel.options].some((o) => Number(o.value) === h)) { sel.value = String(h); renderRefs(); }
+    });
+
+    // ---------------------------------------------------------------- live state
+    let pts: Pt[] = [];
+    let steps: Step[] = [];
+    let current: Rec | null = null;
+    let hotels = 0;
+    let es: EventSource | null = null;
+
+    function fromTicks(ticks: Tick[]): Pt[] {
+      return ticks.map((k) => ({ t: k.t, step: k.step, offered: k.offered_rate, served: k.ok_2xx,
+        p50: k.responses > 0 ? k.p50_ms : null, p99: k.responses > 0 ? k.p99_ms : null, err: k.errors_pct }));
+    }
+    function fromSteps(ss: Step[], stepS: number): Pt[] {
+      // a result without the per-second series (zcbe-load run --out): one point per step, in its middle
+      return ss.map((s, i) => ({ t: (i + 0.5) * stepS, step: i, offered: s.offered_rate, served: s.served_rate,
+        p50: s.latency.p50_ms, p99: s.latency.p99_ms, err: s.errors_pct }));
+    }
+
+    let perStepMode = false;
+
+    function draw(perStep = perStepMode) {
+      perStepMode = perStep;
+      $('charts').hidden = false;
+      const xsAll = pts.map((p) => p.t);
+      const bands: { from: number; to: number; label: string; step: number }[] = [];
+      if (perStep) {
+        const s = current?.result?.step_s ?? 10;
+        pts.forEach((p, i) => bands.push({ from: i * s, to: (i + 1) * s, label: `${fmt(p.offered)}/s`, step: i }));
+      } else {
+        for (const p of pts) {
+          const b = bands[bands.length - 1];
+          if (b && b.step === p.step) b.to = p.t;
+          else bands.push({ from: p.t - 1, to: p.t, label: `${fmt(p.offered)}/s`, step: p.step });
+        }
+      }
+      const thr: Series[] = [
+        { name: 'offered', color: '#8a8a8a', dashed: true, values: pts.map((p) => p.offered) },
+        { name: 'served', color: '#257de0', values: pts.map((p) => p.served) },
+      ];
+      const lat: Series[] = [
+        { name: 'p50', color: '#257de0', values: pts.map((p) => p.p50) },
+        { name: 'p99', color: '#f47230', values: pts.map((p) => p.p99) },
+      ];
+      const fx = (v: number) => `${fmt(v)} s`;
+      const range = perStep ? { xMin: 0, xMax: pts.length * (current?.result?.step_s ?? 10) } : {};
+      renderLegend($('lg-thr'), thr);
+      renderLegend($('lg-lat'), lat);
+      renderChart($('c-thr'), { ...range, xs: xsAll, series: thr, fmtY: (v) => fmt(v), fmtX: fx, bands, ariaLabel: 'Offered and served requests per second over time' });
+      renderChart($('c-lat'), { ...range, xs: xsAll, series: lat, yLog: true, fmtY: (v) => `${fmtMs(v)}`, fmtX: fx, bands, ariaLabel: 'p50 and p99 latency in milliseconds over time' });
+      renderChart($('c-err'), { ...range, xs: xsAll, height: 140, series: [{ name: 'errors', color: '#ec4647', values: pts.map((p) => p.err) }],
+        yMax: Math.max(5, ...pts.map((p) => p.err)), fmtY: (v) => `${fmt(v, v < 10 ? 1 : 0)} %`, fmtX: fx, bands, ariaLabel: 'Non-2xx responses in percent over time' });
+      $('chart-note').textContent = perStep
+        ? 'This result has no per-second series (a file written by zcbe-load run): one point per step (the whole step), drawn in the middle of it.'
+        : 'One point per second, counted by completion time. Shaded bands are the ladder steps (offered rate on top). Hover for values.';
+      renderSteps();
+    }
+
+    function renderSteps() {
+      $('steps').replaceChildren(...steps.map((s) => {
+        const tr = el('tr', s.saturated ? 'sat' : undefined);
+        const pct = (n: number) => s.sent > 0 ? `${fmt((100 * n) / s.sent, 1)} %` : '—';
+        const cells = [fmt(s.offered_rate), fmt(s.sent_rate), fmt(s.served_rate), pct(s.ok_2xx), pct(s.status_503),
+          pct(s.status_other), fmt(s.timeouts), fmtMs(s.latency.p50_ms), fmtMs(s.latency.p99_ms), fmtMs(s.latency.p999_ms),
+          fmtMs(s.latency.max_ms), s.node_cores ? fmt(s.node_cores, 2) : '—', s.req_per_cpu_s ? fmt(s.req_per_cpu_s) : '—',
+          s.saturated ? `saturated: ${s.reason ?? ''}` : ''];
+        tr.append(...cells.map((c) => el('td', undefined, c)));
+        return tr;
+      }));
+    }
+
+    function renderSummary(rec: Rec) {
+      const r = rec.result;
+      $('result-panel').hidden = false;
+      const dl = $('summary');
+      dl.replaceChildren();
+      const add = (k: string, v: string) => { dl.append(el('dt', undefined, k), el('dd', undefined, v)); };
+      add('Target', rec.target);
+      add('Requests', r ? r.request_set : '—');
+      add('Destination size', hotels > 0 ? `${fmt(hotels)} hotels (as stated by whoever ran the test)` : 'not stated');
+      if (rec.proof) add('Admitted by', rec.proof === 'allow-list' ? 'allow-list (one of our nodes)' : `ownership proof (${rec.proof})`);
+      if (r) {
+        add('Generator', `${r.machine.label ? r.machine.label + ' · ' : ''}${r.machine.hostname}, ${r.machine.os}/${r.machine.arch}, ${r.machine.cpus} CPUs`);
+        add('RTT before the ladder', r.rtt.error ? `failed: ${r.rtt.error}`
+          : `median ${fmtMs(r.rtt.median_ms)} ms (min ${fmtMs(r.rtt.min_ms)}, max ${fmtMs(r.rtt.max_ms)})${r.rtt.fallback ? ' · measured with one search (no /health on the target), so it includes search time' : ' · on /health'}`);
+        if (r.node?.model) add('Node', `${r.node.engine ?? ''} on ${r.node.model} (${r.node.cpus} CPUs)`);
+        add('Max sustained', r.max_sustained_rate > 0 ? `${fmt(r.max_sustained_rate)} req/s offered (${fmt(r.max_sustained_served)} served/s)` : 'none: the first step already saturated');
+        add('Stopped because', r.stop_reason);
+        add('Started', new Date(r.start).toUTCString());
+      }
+      if (rec.error) add('Error', rec.error);
+    }
+
+    function shareLink(id: string) {
+      const u = new URL(location.href);
+      u.search = '';
+      u.searchParams.set('result', id);
+      if (api() !== DEFAULT_API) u.searchParams.set('api', api());
+      const box = $('share');
+      box.hidden = false;
+      const a = el('a', undefined, u.toString());
+      (a as HTMLAnchorElement).href = u.toString();
+      const raw = el('a', undefined, 'JSON');
+      (raw as HTMLAnchorElement).href = `${api()}/results/${id}`;
+      box.replaceChildren(document.createTextNode('Share this result: '), a, document.createTextNode(' · '), raw);
+    }
+
+    // ---------------------------------------------------------------- run
+    async function start() {
+      const status = $('run-status');
+      const sel = $<HTMLSelectElement>('target');
+      const target = sel.value || $<HTMLInputElement>('other').value.trim();
+      hotels = Number($<HTMLInputElement>('hotels').value) || 0;
+      const rates = $<HTMLInputElement>('rates').value.split(',').map((s) => Number(s.trim())).filter((n) => n > 0);
+      const body = { target, rates, step_s: Number($<HTMLInputElement>('step').value) || 10,
+        destination: Number($<HTMLInputElement>('dest').value) || 0, hotels };
+      if (!target) { status.textContent = 'Enter the engine URL.'; return; }
+      setRunning(true, null);
+      status.textContent = 'Starting…';
+      try {
+        const rs = await fetch(`${api()}/tests`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const js = await rs.json();
+        if (rs.status === 403 && !sel.value) { await showChallenge(target, js.error); throw new Error(js.error); }
+        if (!rs.ok) throw new Error(js.error ?? `HTTP ${rs.status}`);
+        if (js.stop_key) stopKeys[js.id] = js.stop_key;
+        sessionStorage.setItem('zcbe-load-stop-keys', JSON.stringify(stopKeys));
+        follow(js.id, target, js.proof);
+      } catch (e) {
+        status.textContent = `Not started: ${(e as Error).message}`;
+        setRunning(false, null);
+      }
+    }
+
+    function follow(id: string, target: string, proof?: string) {
+      pts = []; steps = [];
+      current = { id, target, proof, request: { hotels } };
+      $('proof').hidden = true;
+      $('share').hidden = true;
+      $('result-title').textContent = 'Result (running…)';
+      renderSummary(current);
+      draw(false);
+      renderRefs();
+      const status = $('run-status');
+      status.textContent = `Test ${id} running…`;
+      setRunning(true, id);
+      es?.close();
+      es = new EventSource(`${api()}/tests/${id}/events`);
+      let done = false;
+      es.addEventListener('tick', (ev) => {
+        const k = JSON.parse((ev as MessageEvent).data) as Tick;
+        pts.push(...fromTicks([k]));
+        status.textContent = `Test ${id}: ${fmt(k.offered_rate)} req/s offered, ${fmt(k.ok_2xx)} served in second ${k.t}, p99 ${fmtMs(k.p99_ms)} ms`;
+        draw();
+      });
+      es.addEventListener('step', (ev) => { steps.push(JSON.parse((ev as MessageEvent).data) as Step); renderSteps(); });
+      es.addEventListener('result', (ev) => {
+        done = true;
+        es?.close();
+        const r = JSON.parse((ev as MessageEvent).data) as Result;
+        current = { ...current!, result: r };
+        steps = r.steps;
+        $('result-title').textContent = 'Result';
+        renderSummary(current);
+        draw();
+        renderRefs();
+        shareLink(id);
+        status.textContent = `Done. Max sustained ${fmt(r.max_sustained_rate)} req/s offered.`;
+        setRunning(false, null);
+      });
+      es.addEventListener('error', (ev) => {
+        const data = (ev as MessageEvent).data;
+        if (typeof data === 'string') { // the test's own error event
+          done = true;
+          es?.close();
+          current = { ...current!, error: JSON.parse(data).error };
+          renderSummary(current);
+          status.textContent = `The test failed: ${current.error}`;
+          setRunning(false, null);
+        } else if (!done) { // the connection (EventSource would reconnect and replay; stop instead)
+          es?.close();
+          status.textContent = `Lost the event stream; the result will be at ${api()}/results/${id} when the test ends.`;
+          shareLink(id);
+          setRunning(false, null);
+        }
+      });
+    }
+
+    // ---------------------------------------------------------------- one test at a time, and Stop
+    // The service runs one test at a time: while one runs (ours or anybody's) Start is off and the panel
+    // follows it. Only the browser that started a test holds its stop key, so only it shows Stop.
+    const stopKeys: Record<string, string> = JSON.parse(sessionStorage.getItem('zcbe-load-stop-keys') ?? '{}');
+    let runningId: string | null = null;
+    let poll: number | undefined;
+    function setRunning(on: boolean, id: string | null) {
+      runningId = on ? id : null;
+      $<HTMLButtonElement>('start').disabled = on;
+      const stop = $<HTMLButtonElement>('stop');
+      stop.hidden = !(on && id && stopKeys[id]);
+      stop.disabled = false;
+      stop.textContent = 'Stop';
+      if (!on) schedulePoll();
+    }
+    async function stopTest() {
+      if (!runningId || !stopKeys[runningId]) return;
+      const stop = $<HTMLButtonElement>('stop');
+      stop.disabled = true;
+      stop.textContent = 'Stopping…';
+      try {
+        const rs = await fetch(`${api()}/tests/${runningId}/stop`, { method: 'POST', headers: { 'X-Stop-Key': stopKeys[runningId] } });
+        if (!rs.ok && rs.status !== 202) throw new Error((await rs.json().catch(() => ({}))).error ?? `HTTP ${rs.status}`);
+        // the event stream ends with the result (what was measured until the stop)
+      } catch (e) {
+        $('run-status').textContent = `Could not stop it: ${(e as Error).message}`;
+        stop.disabled = false;
+        stop.textContent = 'Stop';
+      }
+    }
+    $('stop').addEventListener('click', stopTest);
+    function watchRunning(running: Running[]) {
+      const r = running[0];
+      if (!r || r.id === runningId) return;
+      if (es && runningId) return; // already following one
+      const mine = !!stopKeys[r.id];
+      follow(r.id, r.target);
+      $('run-status').textContent = mine ? `Your test ${r.id} is still running…`
+        : `A test started by someone else is running (${r.target}, since ${new Date(r.created).toLocaleTimeString('en-GB')}): following it. Start is available when it ends.`;
+    }
+    // while idle, look every 5 s for a test someone else started
+    function schedulePoll() {
+      window.clearTimeout(poll);
+      poll = window.setTimeout(async () => {
+        if (runningId || !cfg || !api()) return;
+        try {
+          const rs = await fetch(`${api()}/config`);
+          if (rs.ok) {
+            const c = (await rs.json()) as Cfg;
+            if (c.machine && c.machine !== 'on') { connect(); return; } // switched off meanwhile
+            if (c.machine) showMachine(c);
+            watchRunning(c.running ?? []);
+          }
+        } catch { /* the next connect shows the problem */ }
+        if (!runningId) schedulePoll();
+      }, 5000);
+    }
+
+    async function showChallenge(target: string, why: string) {
+      const box = $('proof');
+      box.hidden = false;
+      try {
+        const rs = await fetch(`${api()}/challenges`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }) });
+        const c = await rs.json();
+        if (!rs.ok) throw new Error(c.error ?? `HTTP ${rs.status}`);
+        box.replaceChildren(
+          el('p', undefined, `Prove that ${c.origin} is yours before we send it any load (${why}). Publish this token, then press Start again:`),
+          el('pre', undefined, c.token),
+          el('p', undefined, `As the whole body of a 200 response at ${c.http_url} (no redirects)`
+            + (c.dns_name ? `, or as a DNS TXT record at ${c.dns_name}` : '') + '. It is checked before every test; remove it to revoke.'),
+        );
+      } catch (e) {
+        box.replaceChildren(el('p', undefined, `Cannot get a token: ${(e as Error).message}`));
+      }
+    }
+    $('start').addEventListener('click', start);
+
+    // ---------------------------------------------------------------- shared results
+    async function loadShared() {
+      const id = params.get('result');
+      const json = params.get('json');
+      if (!id && !json) return;
+      const status = $('run-status');
+      const url = id ? `${api()}/results/${encodeURIComponent(id)}` : json!;
+      if (json && !json.startsWith('/')) { status.textContent = 'Only results published on this site can be opened with ?json= (a path starting with /).'; return; }
+      status.textContent = `Loading result ${id ?? json}…`;
+      try {
+        const rs = await fetch(url);
+        const js = await rs.json();
+        if (!rs.ok) throw new Error(js.error ?? `HTTP ${rs.status}`);
+        const rec: Rec = js.steps ? { target: js.target, result: js as Result } : js as Rec;
+        current = rec;
+        hotels = rec.request?.hotels ?? Number(params.get('hotels') ?? 0);
+        steps = rec.result?.steps ?? [];
+        const perStep = !rec.ticks || rec.ticks.length === 0;
+        pts = perStep ? fromSteps(steps, rec.result?.step_s ?? 10) : fromTicks(rec.ticks!);
+        $('result-title').textContent = id ? `Shared result ${id}` : `Published result ${json}`;
+        renderSummary(rec);
+        draw(perStep);
+        if (hotels) {
+          const sel = $<HTMLSelectElement>('ref-hotels');
+          if ([...sel.options].some((o) => Number(o.value) === hotels)) sel.value = String(hotels);
+        }
+        renderRefs();
+        if (id) shareLink(id);
+        status.textContent = '';
+      } catch (e) {
+        status.textContent = `Cannot load the result: ${(e as Error).message}`;
+      }
+    }
+
+    // ---------------------------------------------------------------- references
+    function renderRefs() {
+      const h = Number($<HTMLSelectElement>('ref-hotels').value);
+      const rows = REFERENCES.filter((r) => r.hotels === h);
+      const mine = current?.result && hotels === h ? current.result : null;
+      const top = Math.max(1, ...rows.map((r) => r.sustained), mine?.max_sustained_rate ?? 0);
+      const bar = (v: number) => { const td = el('td', 'bar-cell'); const b = el('div', 'bar'); b.style.width = `${(100 * v) / top}%`; td.append(b); return td; };
+      const trs = rows.map((r) => {
+        const tr = el('tr');
+        const m = el('td'); m.append(document.createTextNode(r.machine), el('div', 'src', r.source));
+        if (r.caveat) m.append(el('div', 'src', r.caveat));
+        const notes = el('td', 'wrap-cell', r.atLimit ?? '');
+        if (r.json) {
+          const a = el('a', undefined, ' View the run') as HTMLAnchorElement;
+          a.href = `?json=${encodeURIComponent(r.json)}&hotels=${r.hotels}`;
+          notes.append(document.createTextNode(' ·'), a);
+        }
+        tr.append(m, el('td', 'wrap-cell', r.engine), el('td', 'wrap-cell', r.generator),
+          el('td', undefined, `${r.lowerBound ? '≥ ' : ''}${fmt(r.sustained)}/s`), bar(r.sustained), notes);
+        return tr;
+      });
+      if (mine) {
+        const tr = el('tr', 'ref-this');
+        const m = el('td'); m.append(document.createTextNode('This test'), el('div', 'src', current!.target));
+        tr.append(m, el('td', 'wrap-cell', mine.node?.engine ?? 'your engine'),
+          el('td', 'wrap-cell', `${mine.machine.label || mine.machine.hostname} (RTT ${fmtMs(mine.rtt.median_ms)} ms)`),
+          el('td', undefined, `${fmt(mine.max_sustained_rate)}/s`), bar(mine.max_sustained_rate), el('td', 'wrap-cell', mine.stop_reason));
+        trs.unshift(tr);
+      }
+      $('refs').replaceChildren(...trs);
+    }
+    $('ref-hotels').addEventListener('change', renderRefs);
+
+    window.addEventListener('resize', () => { if (pts.length) draw(); });
+    renderRefs();
+    if (api()) connect();
+    loadShared();
+  </script>
+</Base>

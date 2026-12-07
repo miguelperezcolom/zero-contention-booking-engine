@@ -5,6 +5,15 @@
 export const API_BASE: string = (import.meta.env.PUBLIC_API_BASE as string | undefined)
   ?? (import.meta.env.PROD ? '/api' : 'http://localhost:8080');
 
+// Engine behind the search: the Java reference node (default) or the Rust port, picked with ?engine=rust.
+// In production Netlify proxies /api/rust/* to the Rust node (netlify.toml); in dev PUBLIC_RUST_API_BASE.
+export type Engine = 'java' | 'rust';
+export const ENGINE: Engine = typeof location !== 'undefined'
+  && new URLSearchParams(location.search).get('engine') === 'rust' ? 'rust' : 'java';
+const RUST_API_BASE: string = (import.meta.env.PUBLIC_RUST_API_BASE as string | undefined)
+  ?? (import.meta.env.PROD ? '/api/rust' : 'http://localhost:8081');
+const BASE = ENGINE === 'rust' ? RUST_API_BASE : API_BASE;
+
 export interface Money { cents: number; amount: number; currency: string; }
 export interface Offer {
   type: 'EARLY_BOOKING' | 'LONG_STAY' | 'LAST_MINUTE' | 'FREE_NIGHTS' | 'OTHER';
@@ -45,14 +54,15 @@ export const CHANNELS = [
 ];
 
 async function get<T>(path: string): Promise<T> {
-  const rs = await fetch(API_BASE + path);
+  const rs = await fetch(BASE + path);
   const body = await rs.json().catch(() => ({}));
   if (!rs.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${rs.status}`);
   return body as T;
 }
 
 export const api = {
-  base: API_BASE,
+  base: BASE,
+  engine: ENGINE,
   destinations: () => get<DestinationsRS>('/v2/destinations'),
   available: (p: SearchParams) =>
     get<AvailableRS>(`/v2/hotel/available?${new URLSearchParams({ ...p }).toString()}`),

@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import OfflineNotice from '../components/OfflineNotice.astro';
 interface Props { title: string; }
 const { title } = Astro.props;
 ---
@@ -28,11 +29,13 @@ const { title } = Astro.props;
         <nav>
           <a href="/">Search</a>
           <a href="/performance">Performance</a>
+          <a href="/load-test">Load test</a>
           <a href="/try-in-your-browser">In your browser</a>
           <a href="https://github.com/miguelperezcolom/zero-contention-booking-engine" rel="noopener">Code</a>
         </nav>
       </div>
     </header>
+    <OfflineNotice />
     <slot />
     <footer>
       <div class="wrap">

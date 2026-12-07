@@ -21,4 +21,50 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <!--
+            Mutation testing of the fast path against the oracle (docs/results/JOURNAL.md, 2026-12-05):
+              mvn -Pmutation -pl engine-core test-compile org.pitest:pitest-maven:mutationCoverage
+            PIT plants small bugs in SearchEngine and Rules and counts how many the oracle tests catch.
+        -->
+        <profile>
+            <id>mutation</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.pitest</groupId>
+                        <artifactId>pitest-maven</artifactId>
+                        <version>1.16.1</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.pitest</groupId>
+                                <artifactId>pitest-junit5-plugin</artifactId>
+                                <version>1.2.1</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <targetClasses>
+                                <param>io.mateu.zcbe.core.SearchEngine*</param>
+                                <param>io.mateu.zcbe.core.Rules*</param>
+                            </targetClasses>
+                            <excludedClasses>
+                                <param>io.mateu.zcbe.core.ReferenceRules*</param>
+                            </excludedClasses>
+                            <targetTests>
+                                <param>io.mateu.zcbe.core.FastPathAgainstOracleTest</param>
+                            </targetTests>
+                            <threads>6</threads>
+                            <timestampedReports>false</timestampedReports>
+                            <outputFormats>
+                                <param>HTML</param>
+                                <param>CSV</param>
+                                <param>XML</param>
+                            </outputFormats>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

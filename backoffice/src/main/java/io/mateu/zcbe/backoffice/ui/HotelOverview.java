@@ -174,6 +174,18 @@ public class HotelOverview implements PostHydrationHandler {
         return UICommand.navigateTo("/inventory/" + id);
     }
 
+    @Toolbar(order = 3)
+    @Label("Contract terms (v3)")
+    public Object terms(HttpRequest httpRequest) {
+        return UICommand.navigateTo("/terms/" + id);
+    }
+
+    @Toolbar(order = 2)
+    @Label("Price simulator")
+    public Object simulator(HttpRequest httpRequest) {
+        return UICommand.navigateTo("/simulator/" + id);
+    }
+
     /** A tariff row was clicked: open its editor. */
     public Object openTariff(HttpRequest httpRequest) {
         return UICommand.navigateTo("/tariffs/" + httpRequest.runActionRq().parameters().get("_rowId"));
@@ -194,7 +206,7 @@ public class HotelOverview implements PostHydrationHandler {
                     new MatrixCell(t.get("status"), draft ? "warning" : "success", false)), false, false));
         }
         return MatrixGrid.builder().id("tariffs").rowHeaderLabel("Tariff").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Tariffs", false, rows)))
+                .sections(List.of(new MatrixSection("all", "", false, rows)))
                 .cellActionId("openTariff").build();
     }
 
@@ -207,7 +219,7 @@ public class HotelOverview implements PostHydrationHandler {
                     MatrixCell.of(r.get("capacity")), MatrixCell.of(r.get("included"))), false, false));
         }
         return MatrixGrid.builder().id("rooms").rowHeaderLabel("Code").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Rooms", false, rows))).build();
+                .sections(List.of(new MatrixSection("all", "", false, rows))).build();
     }
 
     Component offerGrid() {
@@ -220,7 +232,7 @@ public class HotelOverview implements PostHydrationHandler {
                     MatrixCell.of(o.get("plans")), MatrixCell.of(o.get("booking")), MatrixCell.of(o.get("travel"))), false, false));
         }
         return MatrixGrid.builder().id("offers").rowHeaderLabel("Type").columns(columns)
-                .sections(List.of(new MatrixSection("all", "Offers", false, rows))).build();
+                .sections(List.of(new MatrixSection("all", "", false, rows))).build();
     }
 
     private static String mode(String mode) {

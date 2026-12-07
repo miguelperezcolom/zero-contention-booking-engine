@@ -74,6 +74,26 @@ class SearchNodeTest {
     }
 
     @Test
+    void healthAnswersWithoutSearching() throws Exception {
+        HttpResponse<String> rs = get("/health");
+        assertEquals(200, rs.statusCode(), rs.body());
+        assertEquals("{\"status\":\"ok\",\"engine\":\"java\"}", rs.body());
+        assertEquals("*", rs.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertEquals(404, get("/healthz").statusCode());
+
+        SearchNode fed = SearchNode.fed(DatasetSpec.benchmark(10));
+        HttpServer s = fed.start(0, 1);
+        try {
+            HttpResponse<String> starting = CLIENT.send(HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + s.getAddress().getPort() + "/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(503, starting.statusCode(), starting.body());
+        } finally {
+            s.stop(0);
+        }
+    }
+
+    @Test
     void warmUpSearchesEveryDestination() {
         assertTrue(node.warmUp(50_000_000L) > 0);
     }
@@ -92,6 +112,41 @@ class SearchNodeTest {
         assertTrue(grid.body().contains("\"total\":{\"cents\":" + total + ",\"amount\":" + (total / 100) + "."
                 + String.format("%02d", total % 100) + ",\"currency\":\"EUR\"}"), grid.body());
         assertTrue(grid.body().contains("\"cancellation\":["), grid.body());
+    }
+
+    @Test
+    void roomsWithDifferentOccupanciesAreListedAndHaveNoRateId() throws Exception {
+        String q = "/v2/hotel/available?destination=1&checkin=2027-07-10&checkout=2027-07-17&occupancy=2&bookingDate=2027-03-01";
+        HttpResponse<String> rs = get(q + "&extraRooms=" + java.net.URLEncoder.encode("2-5;1", java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(200, rs.statusCode(), rs.body());
+        SearchRequest req = new SearchRequest().set(1, (int) LocalDate.of(2027, 7, 10).toEpochDay(), 7,
+                (int) LocalDate.of(2027, 3, 1).toEpochDay(), 2).room(2, 5).room(1);
+        SearchResult expected = new SearchResult(64);
+        int found = node.engine.search(req, expected);
+        assertTrue(found > 0);
+        assertTrue(rs.body().contains("\"hotelsAvailable\":" + found), rs.body());
+        assertTrue(rs.body().contains("\"total\":{\"cents\":" + expected.totalCents(0) + ","), rs.body());
+        assertTrue(rs.body().contains("\"rooms\":[{\"roomId\":"), rs.body());
+        assertFalse(rs.body().contains("rateId"), "a mixed booking is not re-valuated by rate id");
+        assertEquals(400, get(q + "&extraRooms=2-5&rooms=3").statusCode(), "rooms must count every room");
+        assertEquals(400, get(q + "&extraRooms=x").statusCode());
+    }
+
+    @Test
+    void buyerPromoAndLoyaltyTravelInTheRateId() throws Exception {
+        HttpResponse<String> rs = get("/v2/hotel/available?destination=0&checkin=2027-05-03&checkout=2027-05-06&occupancy=2"
+                + "&bookingDate=2027-01-15&client=5&agentType=2&promo=3&loyalty=1");
+        assertEquals(200, rs.statusCode(), rs.body());
+        Matcher m = Pattern.compile("\"rateId\":\"([^\"]+)\".*?\"total\":\\{\"cents\":(\\d+)").matcher(rs.body());
+        assertTrue(m.find(), rs.body());
+        String rateId = m.group(1);
+        assertTrue(rateId.endsWith("~c5.t2.p3.l1"), rateId);
+        HttpResponse<String> grid = get("/v2/hotel/valuation?rateId=" + rateId);
+        assertEquals(200, grid.statusCode(), grid.body());
+        assertTrue(grid.body().contains("\"total\":{\"cents\":" + m.group(2) + ","), grid.body());
+        assertEquals(400, get("/v2/hotel/valuation?rateId=" + rateId + ".q9").statusCode(), "unknown condition");
+        assertEquals(400, get("/v2/hotel/available?destination=0&checkin=2027-05-03&checkout=2027-05-06&occupancy=2"
+                + "&agentType=64").statusCode(), "agent types are 0..63");
     }
 
     @Test

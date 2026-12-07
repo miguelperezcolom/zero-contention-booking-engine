@@ -8,7 +8,9 @@ import io.mateu.zcbe.core.OfferEffect;
 import io.mateu.zcbe.core.OfferType;
 import io.mateu.zcbe.core.PostingRhythm;
 import io.mateu.zcbe.core.PricingMode;
+import io.mateu.zcbe.projection.ContractV3;
 import io.mateu.zcbe.projection.HotelContract;
+import tools.jackson.databind.json.JsonMapper;
 import io.mateu.zcbe.projection.HotelContract.RestrictionKind;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -109,12 +111,45 @@ public class ContractRepository {
                         date(rs, "travel_to"), rs.getInt("min_nights"), rs.getInt("max_nights"), rs.getInt("min_advance"),
                         rs.getInt("max_advance")), hotelId);
         int taxCents = ((Number) hotel.get("tax_cents")).intValue();
+        ContractV3 v3 = loadV3(hotelId);
         return new HotelContract((int) hotelId, ((Number) hotel.get("destination_id")).intValue(),
                 (String) hotel.get("name"), ((Number) hotel.get("stars")).intValue(), (String) hotel.get("currency"),
                 ((Number) hotel.get("infant_max_age")).intValue(), bands, rooms, plans, markups, cancellation, prices,
                 allotments, modes, stopSales, roomStopSales, restrictions, packages, offers,
                 taxCents == 0 ? null : new HotelContract.TouristTax(taxCents, ((Number) hotel.get("tax_min_age")).intValue(),
-                        ((Number) hotel.get("tax_max_nights")).intValue()));
+                        ((Number) hotel.get("tax_max_nights")).intValue()), v3);
+    }
+
+    // ================================================================ model v3 part
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** The hotel's v3 part, {@link ContractV3#EMPTY} if it has none. */
+    @Transactional(readOnly = true)
+    public ContractV3 loadV3(long hotelId) {
+        List<String> doc = jdbc.queryForList("select document from contract_v3 where hotel_id = ?", String.class, hotelId);
+        return doc.isEmpty() ? ContractV3.EMPTY : fromJson(doc.get(0));
+    }
+
+    /** Replaces the hotel's v3 part (in the caller's transaction; publishing is the caller's). */
+    @Transactional
+    public void saveV3(long hotelId, ContractV3 v3) {
+        jdbc.update("delete from contract_v3 where hotel_id = ?", hotelId);
+        jdbc.update("insert into contract_v3 (hotel_id, document, updated_at) values (?, ?, ?)", hotelId, toJson(v3),
+                java.sql.Timestamp.from(java.time.Instant.now()));
+    }
+
+    public static String toJson(ContractV3 v3) {
+        return JSON.writerWithDefaultPrettyPrinter().writeValueAsString(v3);
+    }
+
+    /** @throws IllegalArgumentException if the document is not a v3 contract part */
+    public static ContractV3 fromJson(String json) {
+        try {
+            return JSON.readValue(json, ContractV3.class);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new IllegalArgumentException("not a valid v3 contract: " + e.getOriginalMessage());
+        }
     }
 
     // ================================================================ insert (seed)
