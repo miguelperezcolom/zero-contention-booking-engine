@@ -2018,3 +2018,10 @@ and `cargo test --release` green):
 - Image builds: rustc and Go crashed (SIGSEGV) compiling amd64 under QEMU on the arm64 laptop; both
   Dockerfiles now cross-compile from the build platform (`--platform=$BUILDPLATFORM`).
 - Extra cost: one more cx23 while the load stack runs, plus a 10 Gi volume.
+
+**Load test 0.1.1** (same evening, `a79199c`): a running test can be stopped, only by the browser that
+started it (stop key kept in `sessionStorage`); one test at a time, and every open panel sees the running
+one (`/config` → `running`); the Start button looks disabled while a test runs or during the cool-down;
+destination 2 (100 hotels) by default. `zcbe-load:0.1.1` rolled out, site redeployed. Checked on
+2026-12-07 after a laptop restart: the five `zcbe-demo` pods running, `/config` answers with no test
+running, the public page includes the Stop button.
