@@ -18,11 +18,15 @@ answers more than a thousand searches per second, with a complete contract model
 
 What numbers does yours deliver? Everything here is reproducible.
 
-**Try it:** [zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) (a demo hotel site on a live
-search node) and [the engine in your browser](https://zcbe-demo.netlify.app/try-in-your-browser/)
-(the Rust port compiled to WebAssembly, no server involved). You can also make a **test booking** on
-the demo (hold, book, cancel) and watch the room leave the search results. Hotels, prices and
-bookings are fictional test data: nothing is ever reserved or charged, and the demo resets nightly.
+**Try it:** [the engine in your browser](https://zcbe-demo.netlify.app/try-in-your-browser/)
+(the Rust port compiled to WebAssembly, no server involved).
+
+**The live demo (switched off):** from 28 November to 7 December 2026,
+[zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) was a demo hotel site on live Java and Rust
+search nodes (1,660 hotels), with **test bookings** (hold, book, cancel: the room left the search
+results), a server-timings page and a public load test. It worked as described, and its
+measurements are in [the journal](docs/results/JOURNAL.md); the servers have been switched off to
+save costs. `deploy/demo/` has everything to run it again.
 
 **Read it:** [the full article on dev.to](https://dev.to/miguel_prezcolom_34723e/a-2012-raspberry-pi-prices-a-hotel-in-76-us-and-answers-130-searches-per-second-what-does-your-3936)
 — the method, the numbers, the failures.

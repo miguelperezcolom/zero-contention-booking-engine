@@ -275,7 +275,7 @@ Caveat: one worker thread is not one core. The dispatcher thread, the garbage co
 
 ### Why a lone search on the live demo is slower than the benchmark
 
-The public demo reports the compute time of every search, and at first it looked several times slower than the benchmarks. Explaining it took some probing, and both causes are worth knowing before you compare numbers:
+The public demo reported the compute time of every search, and at first it looked several times slower than the benchmarks. Explaining it took some probing, and both causes are worth knowing before you compare numbers:
 
 - **Same instance type, different CPU.** The cloud server behind the benchmarks happened to get an AMD EPYC; the demo's node got an Intel Skylake, about half as fast for this code. JMH on the demo's own node gives 179 µs for 100 hotels, not 81.
 - **Cold caches.** A benchmark runs searches back to back, so the destination stays in the CPU caches. A visitor's search arrives alone, on a shared virtual CPU whose caches the rest of the host has just filled with other work. Timing only the search, in process, with no HTTP:
@@ -286,7 +286,7 @@ The public demo reports the compute time of every search, and at first it looked
 | 200 ms | 740 µs | 6.4 ms |
 | 2 s | 798 µs | 7.3 ms |
 
-So the engine on the demo is exactly as fast as the benchmark says for that CPU; what a lone request pays is getting its data back into the cache. A node under real traffic sits in the first row. The demo's performance page now shows both figures: the first search, and the median of the same search repeated right after it.
+So the engine on the demo is exactly as fast as the benchmark says for that CPU; what a lone request pays is getting its data back into the cache. A node under real traffic sits in the first row. The demo's performance page showed both figures: the first search, and the median of the same search repeated right after it.
 
 The same probe answers the question "why not gRPC?". On the demo node, writing the JSON of a 20-hotel page takes 76 to 100 µs: 6 % of a request on a 100-hotel destination and under 2 % on a 1,000-hotel one. Most of the rest is the search and the HTTP server and kernel sending the bytes, which a binary protocol would not remove.
 
@@ -338,7 +338,7 @@ Everything above was measured on the contract model described at the start (v2).
 
 v3 is a superset of the contracting model a large hotel chain runs in production: buyers (client, client group, agent type, sale scope) with plans restricted by audience, 256 markets, sell windows down to the minute, several rooms with different occupancies in one request, guests priced by position (first adult, second child), shared allotments with shares and fallbacks between room types, extras, and offers with about twenty kinds of condition and several benefits each. Everything v2 could express is a special case of it.
 
-On the same requests as before, in process, v3 started 15 to 34 % slower on destinations that fit in the CPU cache (at 1,000 hotels the difference was lost in the noise). Four fast paths that keep v2-shaped data on its v2 cost (an offer with no v3 condition stops after the v2 checks, a room with a single line reads it directly, inventory lines with no free-sale or on-request night skip those checks, and so do rooms with no stop sale) brought it to **12 to 14 % above v2**. Over HTTP on a 2-vCPU cloud server, v2 and v3 nodes were indistinguishable: a few microseconds per search disappear in a request that costs one to two milliseconds of HTTP, JSON and kernel. The live demo now runs v3.
+On the same requests as before, in process, v3 started 15 to 34 % slower on destinations that fit in the CPU cache (at 1,000 hotels the difference was lost in the noise). Four fast paths that keep v2-shaped data on its v2 cost (an offer with no v3 condition stops after the v2 checks, a room with a single line reads it directly, inventory lines with no free-sale or on-request night skip those checks, and so do rooms with no stop sale) brought it to **12 to 14 % above v2**. Over HTTP on a 2-vCPU cloud server, v2 and v3 nodes were indistinguishable: a few microseconds per search disappear in a request that costs one to two milliseconds of HTTP, JSON and kernel. The live demo ran v3 from then until it was switched off.
 
 That same run found a trap worth knowing. Over loopback on Linux every response took 42 ms, at any load: the JDK's built-in HTTP server leaves Nagle's algorithm on and writes headers and body separately, so the body waited for the client's delayed ACK. macOS never showed it. One system property (`sun.net.httpserver.nodelay=true`) took p50 from 42 to 1.4 ms; the node now sets it itself.
 
@@ -431,15 +431,15 @@ So: what numbers does yours deliver?
 
 ## Check it yourself
 
-Every number here can be checked, three ways:
+Every number here can be checked:
 
 - **In your browser, with no server:** [zcbe-demo.netlify.app/try-in-your-browser](https://zcbe-demo.netlify.app/try-in-your-browser) loads the Rust port compiled to WebAssembly with a 100-hotel destination (about 730 KB) and times searches on your own CPU. Since December it runs the v3 model.
-- **Against a live node:** [zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) is a demo hotel website searching a Java node with 1,660 hotels (model v3 since December) on one shared cloud core; its performance page shows the server-side time of every search. The site is static (built with Astro): Netlify serves prebuilt pages and only forwards `/api/*` to the node, so there is no application server between the browser and the engine. It is a demo, rate-limited, not a benchmark.
+- **Against a live node (switched off):** from 28 November to 7 December 2026, [zcbe-demo.netlify.app](https://zcbe-demo.netlify.app) was a demo hotel website searching a Java node with 1,660 hotels (model v3 from December) on one shared cloud core, with a performance page showing the server-side time of every search, test bookings that took real locks, a Rust node beside the Java one and a public load test. The site is static (built with Astro): Netlify serves prebuilt pages and only forwarded `/api/*` to the node, so there was no application server between the browser and the engine. It worked as described, and every figure it gave is in the journal; the servers have since been switched off to save costs. The site and the Kubernetes manifests (`deploy/demo/`) are in the repository to run it yourself.
 - **On your machine:** the repository has the engine, the backoffice, the Go, Rust and C ports, the benchmarks, and a journal of every measurement, failed attempts and mistakes included.
 
 ![The demo site: a 1,000-hotel destination, cheapest first, 20 per page](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/demo-search.jpg)
 
-*The demo site searches a live node: every hotel of the destination is evaluated, and one page of the cheapest comes back.*
+*The demo site searching the live node, while it ran: every hotel of the destination is evaluated, and one page of the cheapest comes back.*
 
 ![The engine compiled to WebAssembly, benchmarked in the browser](https://raw.githubusercontent.com/miguelperezcolom/zero-contention-booking-engine/main/docs/article/images/demo-wasm.jpg)
 

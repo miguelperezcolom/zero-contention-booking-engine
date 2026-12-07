@@ -1,5 +1,13 @@
 # Public demo on Kubernetes: search node + TEST bookings
 
+> **Switched off since 2026-12-07, to save costs.** The demo ran from 2026-11-28 to 2026-12-07 and
+> worked as described below (measurements in `docs/results/JOURNAL.md`). Every deployment and
+> statefulset in `zcbe-demo` and `zcbe-write` is scaled to 0 (the volumes are kept); the Netlify site
+> stays up with a notice (`web/src/components/OfflineNotice.astro`) and the in-browser WASM page still
+> works. To bring it back: scale `zcbe-write` up first (postgres, kafka, orchestrator, backoffice),
+> then `search-node`, `search-node-rust` and `zcbe-load-gate` in `zcbe-demo` (the gate starts the load
+> machine on demand), and set `LIVE_DEMO_OFF` to false in that component.
+
 What runs where:
 
 | Piece | Where | URL |

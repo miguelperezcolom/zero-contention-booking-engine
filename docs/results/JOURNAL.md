@@ -2069,3 +2069,18 @@ both targets up (`--warmup=45s`, unrecorded, destinations 1–4) before it accep
 results and audit lines to the gate (`--sink`), which keeps them on the volume: result links work with
 the machine off. RBAC: get/patch on the scale of those three deployments only. Panel: "Start the
 test machine" button and progress.
+
+## 2026-12-07 · Public demo switched off to save costs
+
+The public demo ran from 2026-11-28 to 2026-12-07 and worked as designed: the Java search node
+(1,660 hotels, bootstrapped from Kafka in about 8 s, model v3 from 2026-12-05), the Rust node beside
+it, TEST bookings through the write side (holds, sagas, nightly reset), the server-timings page and
+the public load test with its machine on demand. Every figure it gave is in the entries above.
+
+It has been switched off for cost reasons, not because anything failed: every deployment and
+statefulset in `zcbe-demo` (search nodes, load targets, generator, gate) and `zcbe-write` (Postgres,
+Kafka, orchestrator, backoffice) is at 0 replicas, and the `demo-reset` CronJob is suspended. Kept:
+the three 10 Gi volumes (write-side Postgres and Kafka, load results), so it can come back with its
+data; how is in `deploy/demo/README.md`. The Netlify site stays up with a notice on every page
+(`web/src/components/OfflineNotice.astro`); the in-browser WASM page needs no server and still works.
+The article (`docs/article/devto.md`) and the README now describe the live demo in the past tense.
