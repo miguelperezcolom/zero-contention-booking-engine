@@ -51,7 +51,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: node
-          image: miguelperezcolom/zcbe-search-node:0.3.0
+          image: miguelperezcolom/zcbe-search-node:0.3.1
           ports: [{ name: http, containerPort: 8080 }]
           env:
             - name: JAVA_OPTS
@@ -111,7 +111,7 @@ spec:
       terminationGracePeriodSeconds: 5
       containers:
         - name: node
-          image: miguelperezcolom/zcbe-search-node-rust:0.3.0
+          image: miguelperezcolom/zcbe-search-node-rust:0.3.1
           ports: [{ name: http, containerPort: 8080 }]
           env:
             - { name: ZCBE_KAFKA, value: "kafka.zcbe-write.svc.cluster.local:9092" }
